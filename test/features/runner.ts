@@ -46,20 +46,23 @@ import { type Matched, matching, type Steps } from "./steps/registry.ts";
 export const FEATURES = "test/features";
 
 // The drivers a scenario's @driver tag may name, besides the one an entry
-// runs: in-process (#582), sandbox (#583), ci and live (ADR 22, decision 7).
-// ci and live are known before either has an entry, so a spec can be tagged
-// for them; until it has one, nothing runs the scenario there. A tag naming
+// runs: in-process (#582), sandbox (#583), ci and live (ADR 22, decision 7),
+// and container, which runs sandbox.feature's sessions in a real Docker or
+// Podman (#726). ci and live were known before either had an entry, so a
+// spec can be tagged for a driver before it runs anywhere. A tag naming
 // anything else fails, since nothing would run it.
-export const DRIVERS: ReadonlyArray<string> = ["in-process", "sandbox", "ci", "live"];
+export const DRIVERS: ReadonlyArray<string> = ["in-process", "sandbox", "ci", "live", "container"];
 
 const DRIVER_TAG = "@driver:";
 
 // A way of running chernabog behind the domain layer. `open` sets one up for
 // a scenario, and closing the scope it is opened in takes it down.
-export type Driver = {
+// D is the domain layer it opens: the review loop's (domain.ts) unless a
+// feature names its own.
+export type Driver<D = Domain> = {
   // What a scenario's tag calls it: @driver:<name>.
   readonly name: string;
-  readonly open: Effect.Effect<Domain, DomainFailed, Scope.Scope | BunServices.BunServices>;
+  readonly open: Effect.Effect<D, DomainFailed, Scope.Scope | BunServices.BunServices>;
   // How long one scenario may take, in milliseconds.
   readonly timeout: number;
 };
@@ -72,27 +75,27 @@ export class ScenarioFailed extends Schema.TaggedError<
   message: Schema.String,
 }) {}
 
-export type PlannedStep<S> = {
+export type PlannedStep<S, D = Domain> = {
   // The step as the feature says it, keyword and all.
   readonly text: string;
   // Where it is: the feature file and line.
   readonly at: string;
-  readonly matched: Matched<S>;
+  readonly matched: Matched<S, D>;
 };
 
 // A scenario this entry's driver runs, or one that can't run, which fails.
-export type PlannedScenario<S> = {
+export type PlannedScenario<S, D = Domain> = {
   readonly name: string;
   readonly at: string;
-  readonly steps: ReadonlyArray<PlannedStep<S>>;
+  readonly steps: ReadonlyArray<PlannedStep<S, D>>;
   // Why it can't run; it runs when there are none.
   readonly problems: ReadonlyArray<string>;
 };
 
-export type Plan<S> = {
+export type Plan<S, D = Domain> = {
   // The feature's name, or its file's when it has none.
   readonly title: string;
-  readonly scenarios: ReadonlyArray<PlannedScenario<S>>;
+  readonly scenarios: ReadonlyArray<PlannedScenario<S, D>>;
   // Why the feature as a whole can't run.
   readonly problems: ReadonlyArray<string>;
 };
@@ -144,17 +147,17 @@ const located = (index: Map<string, Located>, id: string) =>
 
 const noDefinition = (at: string, text: string) => `${at}: no step definition matches "${text}"`;
 
-const ambiguous = <S>(at: string, text: string, found: ReadonlyArray<Matched<S>>) =>
+const ambiguous = <S, D>(at: string, text: string, found: ReadonlyArray<Matched<S, D>>) =>
   `${at}: "${text}" matches more than one step definition: ${found
     .map((match) => `${match.definition.keyword}(${match.definition.pattern})`)
     .join(", ")}`;
 
-const stepPlanned = <S>(
-  steps: Steps<S>,
+const stepPlanned = <S, D>(
+  steps: Steps<S, D>,
   index: Map<string, Located>,
   uri: string,
   step: PickleStep,
-): Result.Result<PlannedStep<S>, string> => {
+): Result.Result<PlannedStep<S, D>, string> => {
   const { keyword, line } = located(index, step.astNodeIds[0]);
   const text = `${keyword}${step.text}`;
   const at = `${uri}:${line}`;
@@ -211,12 +214,12 @@ const nameOf = (pickle: Pickle) => {
   return pickle.name;
 };
 
-const scenarioPlanned = <S>(
-  steps: Steps<S>,
+const scenarioPlanned = <S, D>(
+  steps: Steps<S, D>,
   index: Map<string, Located>,
   uri: string,
   pickle: Pickle,
-): PlannedScenario<S> => {
+): PlannedScenario<S, D> => {
   const planned = pickle.steps.map((step) => stepPlanned(steps, index, uri, step));
 
   return {
@@ -251,40 +254,42 @@ const parsed = (uri: string, source: string) =>
     catch: (error) => parseProblem(uri, String(error)),
   });
 
-const scenariosOf = <S>(
+const scenariosOf = <S, D>(
   uri: string,
   driver: string,
-  steps: Steps<S>,
+  steps: Steps<S, D>,
   document: GherkinDocument,
   feature: Feature,
 ) => {
   const index = locations(feature);
 
-  return compile(document, uri, IdGenerator.uuid()).flatMap((pickle): Array<PlannedScenario<S>> => {
-    const at = `${uri}:${lineOf(pickle)}`;
-    const tags = driversOf(pickle, driver, at);
+  return compile(document, uri, IdGenerator.uuid()).flatMap(
+    (pickle): Array<PlannedScenario<S, D>> => {
+      const at = `${uri}:${lineOf(pickle)}`;
+      const tags = driversOf(pickle, driver, at);
 
-    if (tags.problems.length > 0) {
-      return [{ name: nameOf(pickle), at, steps: [], problems: tags.problems }];
-    }
+      if (tags.problems.length > 0) {
+        return [{ name: nameOf(pickle), at, steps: [], problems: tags.problems }];
+      }
 
-    if (tags.runsHere) {
-      return [scenarioPlanned(steps, index, uri, pickle)];
-    }
+      if (tags.runsHere) {
+        return [scenarioPlanned(steps, index, uri, pickle)];
+      }
 
-    return [];
-  });
+      return [];
+    },
+  );
 };
 
-const plannedFeature = <S>(
+const plannedFeature = <S, D>(
   uri: string,
   driver: string,
-  steps: Steps<S>,
+  steps: Steps<S, D>,
   document: GherkinDocument,
-): Plan<S> =>
+): Plan<S, D> =>
   Option.match(Option.fromUndefinedOr(document.feature), {
-    onNone: (): Plan<S> => ({ title: uri, scenarios: [], problems: [`${uri}: has no Feature`] }),
-    onSome: (feature): Plan<S> => {
+    onNone: (): Plan<S, D> => ({ title: uri, scenarios: [], problems: [`${uri}: has no Feature`] }),
+    onSome: (feature): Plan<S, D> => {
       const scenarios = scenariosOf(uri, driver, steps, document, feature);
 
       const title = Option.liftPredicate(feature.name, (name) => name !== "").pipe(
@@ -303,15 +308,20 @@ const plannedFeature = <S>(
 
 // What an entry for `driver` runs of the feature at `uri` whose text is
 // `source`: each scenario it runs, or why it can't.
-export const plan = <S>(uri: string, source: string, driver: string, steps: Steps<S>): Plan<S> =>
+export const plan = <S, D>(
+  uri: string,
+  source: string,
+  driver: string,
+  steps: Steps<S, D>,
+): Plan<S, D> =>
   Result.match(parsed(uri, source), {
-    onFailure: (problem): Plan<S> => ({ title: uri, scenarios: [], problems: [problem] }),
+    onFailure: (problem): Plan<S, D> => ({ title: uri, scenarios: [], problems: [problem] }),
     onSuccess: (document) => plannedFeature(uri, driver, steps, document),
   });
 
-const stepRun = <S>(
-  scenario: { readonly domain: Domain; readonly state: S },
-  step: PlannedStep<S>,
+const stepRun = <S, D>(
+  scenario: { readonly domain: D; readonly state: S },
+  step: PlannedStep<S, D>,
 ) =>
   Effect.suspend(() => step.matched.definition.run(scenario, step.matched.captures)).pipe(
     Effect.catchCause((cause) =>
@@ -325,7 +335,11 @@ const stepRun = <S>(
 
 // Runs a planned scenario on a freshly opened driver, step by step, failing
 // at the first step that fails with that step's file and line.
-export const runScenario = <S>(scenario: PlannedScenario<S>, driver: Driver, steps: Steps<S>) =>
+export const runScenario = <S, D>(
+  scenario: PlannedScenario<S, D>,
+  driver: Driver<D>,
+  steps: Steps<S, D>,
+) =>
   Effect.gen(function* () {
     if (scenario.problems.length > 0) {
       return yield* new ScenarioFailed({ message: scenario.problems.join("\n") });
@@ -355,9 +369,9 @@ const sourceOf = (path: string) =>
 // Registers the feature file at `path` (relative to the repo root) as one
 // describe block, with a test for each scenario `driver` runs and a failing
 // test for each problem.
-export const featureAt = <S>(path: string, driver: Driver, steps: Steps<S>) => {
+export const featureAt = <S, D>(path: string, driver: Driver<D>, steps: Steps<S, D>) => {
   const planned = Result.match(sourceOf(path), {
-    onFailure: (problem): Plan<S> => ({ title: path, scenarios: [], problems: [problem] }),
+    onFailure: (problem): Plan<S, D> => ({ title: path, scenarios: [], problems: [problem] }),
     onSuccess: (source) => plan(path, source, driver.name, steps),
   });
 
@@ -373,6 +387,6 @@ export const featureAt = <S>(path: string, driver: Driver, steps: Steps<S>) => {
 };
 
 // Registers test/features/<name>.feature.
-export const feature = <S>(name: string, driver: Driver, steps: Steps<S>) => {
+export const feature = <S, D>(name: string, driver: Driver<D>, steps: Steps<S, D>) => {
   featureAt(`${FEATURES}/${name}.feature`, driver, steps);
 };
