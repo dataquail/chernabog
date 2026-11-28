@@ -21,9 +21,10 @@ import * as Predicate from "effect/Predicate";
 import type { Domain, DomainFailed } from "../domain.ts";
 
 // What a step's body is given: the domain layer and the scenario's state,
-// which starts fresh for each scenario.
-export type Scenario<S> = {
-  readonly domain: Domain;
+// which starts fresh for each scenario. A feature whose world is not the
+// review loop's (sandbox.feature's) names its own domain layer as D.
+export type Scenario<S, D = Domain> = {
+  readonly domain: D;
   readonly state: S;
 };
 
@@ -42,22 +43,22 @@ export type Captures<P extends string> = P extends `${string}{${infer K}}${infer
 
 export type Keyword = "Given" | "When" | "Then";
 
-export type StepDefinition<S> = {
+export type StepDefinition<S, D = Domain> = {
   readonly keyword: Keyword;
   // The pattern as written, to name the definition in an error.
   readonly pattern: string;
   // The captures from a step's text, when the definition matches it.
   readonly match: (text: string) => Option.Option<ReadonlyArray<Capture>>;
   readonly run: (
-    scenario: Scenario<S>,
+    scenario: Scenario<S, D>,
     captures: ReadonlyArray<Capture>,
   ) => Effect.Effect<void, DomainFailed>;
 };
 
 // A feature's step definitions, and the state each scenario starts with.
-export type Steps<S> = {
+export type Steps<S, D = Domain> = {
   readonly initial: () => S;
-  readonly definitions: ReadonlyArray<StepDefinition<S>>;
+  readonly definitions: ReadonlyArray<StepDefinition<S, D>>;
 };
 
 const PLACEHOLDERS: Record<Placeholder, { readonly source: string; readonly int: boolean }> = {
@@ -119,15 +120,15 @@ export type CapturesOf<P extends string | RegExp> = P extends string
   ? Captures<P>
   : ReadonlyArray<string>;
 
-type Body<S, C extends ReadonlyArray<Capture>> = (
-  scenario: Scenario<S>,
+type Body<S, D, C extends ReadonlyArray<Capture>> = (
+  scenario: Scenario<S, D>,
   ...captures: C
 ) => Effect.Effect<void, DomainFailed>;
 
-type Define<S> = <const P extends string | RegExp>(
+type Define<S, D> = <const P extends string | RegExp>(
   pattern: P,
-  body: Body<S, CapturesOf<P>>,
-) => StepDefinition<S>;
+  body: Body<S, D, CapturesOf<P>>,
+) => StepDefinition<S, D>;
 
 // Whether captures are the ones a pattern's matcher makes, which they always
 // are: the check is what lets their type follow the pattern's.
@@ -139,7 +140,7 @@ const fits = <P extends string | RegExp>(
   captures.every((capture, index) => Predicate.isNumber(capture) === (ints[index] === true));
 
 const define =
-  <S>(keyword: Keyword): Define<S> =>
+  <S, D>(keyword: Keyword): Define<S, D> =>
   (pattern, body) => {
     const pieces = compiled(pattern);
 
@@ -157,10 +158,10 @@ const define =
     };
   };
 
-export type Keywords<S> = {
-  readonly Given: Define<S>;
-  readonly When: Define<S>;
-  readonly Then: Define<S>;
+export type Keywords<S, D = Domain> = {
+  readonly Given: Define<S, D>;
+  readonly When: Define<S, D>;
+  readonly Then: Define<S, D>;
 };
 
 // A feature's step definitions, over state of type S that `initial` makes
@@ -170,21 +171,21 @@ export type Keywords<S> = {
 //     Given("{word} is a persona on this machine", ({ domain }, login) => domain.personas([login])),
 //     Then("there are {int} issues", ({ domain }, count) => ...),
 //   ]);
-export const defineSteps = <S>(
+export const defineSteps = <S, D = Domain>(
   initial: () => S,
-  definitions: (keywords: Keywords<S>) => ReadonlyArray<StepDefinition<S>>,
-): Steps<S> => ({
+  definitions: (keywords: Keywords<S, D>) => ReadonlyArray<StepDefinition<S, D>>,
+): Steps<S, D> => ({
   initial,
   definitions: definitions({ Given: define("Given"), When: define("When"), Then: define("Then") }),
 });
 
-export type Matched<S> = {
-  readonly definition: StepDefinition<S>;
+export type Matched<S, D = Domain> = {
+  readonly definition: StepDefinition<S, D>;
   readonly captures: ReadonlyArray<Capture>;
 };
 
 // Every definition a step's text matches, with what each captures.
-export const matching = <S>(steps: Steps<S>, text: string): ReadonlyArray<Matched<S>> =>
+export const matching = <S, D>(steps: Steps<S, D>, text: string): ReadonlyArray<Matched<S, D>> =>
   steps.definitions.flatMap((definition) =>
     Option.toArray(
       definition.match(text).pipe(Option.map((captures) => ({ definition, captures }))),

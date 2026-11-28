@@ -78,7 +78,7 @@ Feature: inherited
 
     expect(runnable(planned(source))).toEqual(["memory"]);
     expect(problemsOf(planned(source, "in-process"))[0]).toContain(
-      "names no known driver: @driver:memory (known: in-process, sandbox, ci, live)",
+      "names no known driver: @driver:memory (known: in-process, sandbox, ci, live, container)",
     );
   });
 
@@ -184,7 +184,7 @@ describe("what can't run fails, naming the file and line", () => {
 `;
 
     expect(problemsOf(planned(source))).toEqual([
-      `${URI}:3: "half known" names no known driver: @driver:nonesuch (known: in-process, sandbox, ci, live, memory)`,
+      `${URI}:3: "half known" names no known driver: @driver:nonesuch (known: in-process, sandbox, ci, live, container, memory)`,
     ]);
   });
 

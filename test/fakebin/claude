@@ -21,6 +21,12 @@
 // its session, the persona its token is for, the branch and commit it starts on, and when.
 // FAKE_AGENT_PERSONAS: a file of "<sha256 of a token> <login>" lines, for a real token's persona,
 // which names no login as fakebin/gh's do.
+// .fake-claude.json in the worktree: what it tries as each persona, for a session in a real
+// container, whose env holds only the session's own variables. {"<login>": {"wait": true}} does
+// nothing until its terminal closes; "read": "<path>" tries to read that file; "callOutside": true
+// calls another session's answer route and the daemon's commands with its own session's token.
+// What it tried goes in fake-claude-tried.json, committed with its change: {"read": {"text": …}} or
+// {"read": {"error": "<code>"}}, and each call's HTTP status, 0 when nothing answered.
 // In a session with a person that `chernabog start` opened, it commits, then
 // finishes as its prompt says: it drafts with `chernabog open-pr --draft` and
 // asks the person the question that prints, through the question hook from
@@ -80,6 +86,35 @@ if (hang && existsSync(hang)) {
 
 const hold = process.env.FAKE_CLAUDE_HOLD;
 while (hold && existsSync(hold)) await Bun.sleep(100);
+
+const planFile = join(cwd, '.fake-claude.json');
+type Plan = { wait?: boolean; read?: string; callOutside?: boolean };
+const plan: Plan = (existsSync(planFile) ? JSON.parse(readFileSync(planFile, 'utf8')) : {})[persona ?? ''] ?? {};
+// Until its terminal closes, as a session waiting on a person does; never forever.
+for (let waited = 0; plan.wait && waited < 10 * 60; waited += 1) await Bun.sleep(1000);
+
+const tried: Record<string, unknown> = {};
+if (plan.read) {
+  try {
+    tried.read = { text: readFileSync(plan.read, 'utf8') };
+  } catch (error) {
+    tried.read = { error: (error as { code?: string }).code ?? String(error) };
+  }
+}
+const sessionUrl = process.env.CHERNABOG_SESSION_URL;
+if (plan.callOutside && sessionUrl) {
+  const call = async (url: string, method: string) => {
+    try {
+      const response = await fetch(url, { method, headers: { authorization: `Bearer ${process.env.CHERNABOG_SESSION_TOKEN ?? ''}`, 'content-type': 'application/json' }, body: '{}' });
+      return response.status;
+    } catch {
+      return 0;
+    }
+  };
+  tried.otherSession = await call(`${sessionUrl.replace(/\/sessions\/[^/]+$/, `/sessions/${crypto.randomUUID()}`)}/answer`, 'PUT');
+  tried.commands = await call(`${new URL(sessionUrl).origin}/commands/CancelRunCommand`, 'POST');
+}
+if (Object.keys(tried).length > 0) writeFileSync(join(cwd, 'fake-claude-tried.json'), `${JSON.stringify(tried)}\n`);
 
 // Asked whether to address a review, it decides without touching the code:
 // address it, or $FAKE_CLAUDE_CONSIDER (decline), or decline as a login in
