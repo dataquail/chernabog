@@ -3,11 +3,12 @@ Feature: A session runs in a sandbox
   alice is a persona on this machine, and the repo she works on runs its
   agent sessions in a container: its sandbox is docker or podman, and its
   image is built from the repo's own sandbox directory. The agent sees its
-  worktree, the repo's common git dir and its own session's directory, at
-  the same paths as on the host, and nothing else of the machine. It
-  reaches chernabog only through its session's routes on the hub. A sandbox
-  that can't start refuses the run rather than running the agent on the
-  host, and a run that ends leaves no container behind.
+  worktree, the repo's common git dir, and its session's own Claude config
+  dir and settings file, at the same paths as on the host, and nothing else
+  of the machine. It reaches chernabog only through its session's routes
+  on the hub. A sandbox that can't start refuses the run rather than
+  running the agent on the host, and a run that ends leaves no container
+  behind.
 
   Background:
     Given alice is a persona on this machine
