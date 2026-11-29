@@ -868,6 +868,26 @@ describe("what a checking trigger holds and reports", () => {
     );
   }
 
+  // A work item names only the records its data numbers: one that names an
+  // issue alone isn't held by a forged record on a thread no pull request
+  // number names, nor one that names a pull request alone by an issue's.
+  const unnamed = [
+    ["an issue", { issue: 3 }, "pr-undefined"],
+    ["a pull request", { pullRequest: PULL }, "issue-undefined"],
+    ["a pull request", { pullRequest: PULL }, "epic-undefined"],
+  ] as const;
+
+  for (const [kind, data, item] of unnamed) {
+    effect(`an item that names ${kind} alone isn't held by ${item}'s anomaly`, () =>
+      Effect.gen(function* () {
+        const { fake } = forged(item, P.changesAsked);
+        const work = { key: "the-work", title: "the work", data };
+
+        expect(yield* checked(fake, [], [work])).toEqual([work]);
+      }),
+    );
+  }
+
   test("an anomaly's key is its item's, with its record's short version", () => {
     expect(
       Ledger.anomalyKey({
