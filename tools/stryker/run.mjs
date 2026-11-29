@@ -2,7 +2,9 @@
 // stryker/. It runs in place, so leave the tree alone until it ends.
 
 import { spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+
+import { forgetStaticSurvivors } from "../../scripts/mutation-state.ts";
 
 const modules = readdirSync("stryker")
   .filter((file) => file.endsWith(".conf.mjs"))
@@ -16,6 +18,15 @@ if (name === undefined || !modules.includes(name)) {
     `Usage: bun run mutation <module> [stryker options]\nModules: ${modules.join(", ")}`,
   );
   process.exit(2);
+}
+
+// The incremental state the config names (stryker/base.mjs), less the static
+// survivors Stryker would otherwise never test again.
+const incremental = `reports/mutation/${name}/stryker-incremental.json`;
+
+if (existsSync(incremental)) {
+  const state = JSON.parse(readFileSync(incremental, "utf8"));
+  writeFileSync(incremental, JSON.stringify(forgetStaticSurvivors(state)));
 }
 
 const run = spawnSync("stryker", ["run", `stryker/${name}.conf.mjs`, ...rest], {

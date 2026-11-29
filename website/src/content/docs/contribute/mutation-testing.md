@@ -40,7 +40,7 @@ That is the file and line, Stryker's mutator, and the code before and after. **n
 bun run mutation progress
 ```
 
-runs one module (`bun run mutation` with no module lists them). Open `reports/mutation/progress/mutation.html` for the report: every mutant, its status, and the tests that covered it. A run is incremental, so a second one re-tests only what changed. Add `--force` for a cold run, or `--mutate 'path/to/file.ts:603-603'` to mutate only some lines.
+runs one module (`bun run mutation` with no module lists them). Open `reports/mutation/progress/mutation.html` for the report: every mutant, its status, and the tests that covered it. A run is incremental, so a second one re-tests only what changed. Static mutants, the ones that act as a module loads, have no per-test coverage, so `bun run mutation` forgets each one that survived before the run starts and tests it again: a test added since would otherwise never count against it. Add `--force` for a cold run, or `--mutate 'path/to/file.ts:603-603'` to mutate only some lines.
 
 **A run rewrites the tree in place.** Stryker edits the files it mutates while it runs, and restores them from `.stryker-tmp/` when it ends. Don't edit files, switch branches or run other tests until it finishes. If one is interrupted, check `git status` before going on.
 
