@@ -44,7 +44,7 @@
     },
     "packages/core": {
       "name": "@chernabog/core",
-      "version": "2.0.0",
+      "version": "3.0.0",
       "peerDependencies": {
         "effect": "4.0.5",
       },
@@ -71,7 +71,7 @@
     },
     "packages/sdk": {
       "name": "@chernabog/sdk",
-      "version": "0.14.0",
+      "version": "0.15.0",
       "devDependencies": {
         "@chernabog/core": "workspace:*",
       },
