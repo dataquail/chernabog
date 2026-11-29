@@ -4,8 +4,9 @@
 // commits a change in the worktree.
 // With -p it answers in stream-json with structured output. Without, it is an
 // interactive session: it sends its answer with the curl command its prompt
-// gives, calls the Stop hook from --settings as Claude does (an HTTP hook,
-// POSTing the hook's input with its headers' $VARs taken from its env), and
+// gives, calls the Stop hook from --settings as Claude does (an HTTP hook on
+// loopback alone, POSTing the hook's input with its headers' $VARs taken from
+// its env, or a command hook, run by sh with the input on stdin), and
 // keeps running until killed.
 // FAKE_CLAUDE_HANG_ONCE: if this file exists, remove it and hang, so a test can kill the run.
 // FAKE_CLAUDE_WOKEN_AFTER: after answering, a background task wakes the session and it ends in a text-only result.
@@ -35,6 +36,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import { join } from 'node:path';
 
 // Closing the session sends a hangup, often while the Stop hook it was waiting on
@@ -160,18 +163,57 @@ appendFileSync(transcript, `${JSON.stringify(working)}\n`);
 const gateway = process.env.FAKE_HOST_GATEWAY;
 const CONTAINER_HOSTS = ['host.docker.internal', 'host.containers.internal'];
 const viaGateway = (url: string) => (gateway ? CONTAINER_HOSTS.reduce((at, name) => at.replace(`//${name}:`, `//${gateway}:`), url) : url);
-const answerCommand = /```sh\n(curl [^\n]*<<'ANSWER')\n[^\n]*\nANSWER\n```/.exec(prompt)?.[1]?.replace(/^curl /, gateway ? `curl ${CONTAINER_HOSTS.map((name) => `--connect-to ${name}::${gateway}:`).join(' ')} ` : 'curl ');
+const viaGatewayCurl = (command: string) => command.replace(/^curl /, gateway ? `curl ${CONTAINER_HOSTS.map((name) => `--connect-to ${name}::${gateway}:`).join(' ')} ` : 'curl ');
+const answerCommand = (() => {
+  const found = /```sh\n(curl [^\n]*<<'ANSWER')\n[^\n]*\nANSWER\n```/.exec(prompt)?.[1];
+  return found && viaGatewayCurl(found);
+})();
 
 const settings = JSON.parse(readFileSync(flag('--settings')!, 'utf8'));
 const log = (line: string) => process.env.FAKE_CLAUDE_LOG && appendFileSync(process.env.FAKE_CLAUDE_LOG, `${line}\n`);
 const sh = (command: string, input?: string) => spawnSync('/bin/sh', ['-c', command], { cwd, input, encoding: 'utf8' });
 
-// Calls a hook as Claude Code does: only HTTP hooks, which chernabog writes,
-// POSTed with the hook's input; a header's $VAR is read from the env when the
-// hook allows it, and is empty otherwise. What it answers is the hook's output.
-type Hook = { type: string; url: string; headers?: Record<string, string>; allowedEnvVars?: Array<string> };
+// Claude Code runs an HTTP hook only on loopback: it refuses one whose host
+// resolves to a private or link-local address, as every container's name for
+// the host does (#774). Checked before the fake container's gateway stands in.
+const LOOPBACK = (address: string) => /^127\./.test(address) || address === '::1' || address === '::ffff:127.0.0.1';
+// Inside a container a name for the host is its gateway, a private address,
+// whatever this machine's own /etc/hosts says of it.
+const CONTAINER_GATEWAY = '192.168.65.254';
+const httpHookRefusal = async (url: string) => {
+  const host = new URL(url).hostname.replace(/^\[|\]$/g, '');
+  const addresses = CONTAINER_HOSTS.includes(host)
+    ? [CONTAINER_GATEWAY]
+    : isIP(host)
+      ? [host]
+      : await lookup(host, { all: true }).then((found) => found.map(({ address }) => address), () => [] as Array<string>);
+  if (addresses.length > 0 && addresses.every(LOOPBACK)) return undefined;
+  return `HTTP hook blocked: ${host} resolves to ${addresses[0] ?? 'a private address'} (private/link-local address). Loopback (127.0.0.1, ::1) is allowed for local dev.`;
+};
+
+// A command hook as Claude Code runs one: `sh -c` with the hook's input on
+// stdin and the session's env; on exit 0 its stdout is the hook's output, and
+// any other exit but 2 is a non-blocking error. In a fake container, its curl
+// reaches the host's names at the gateway, as the answer command's does.
+const runCommandHook = (command: string, payload: object) => {
+  const ran = spawnSync('/bin/sh', ['-c', viaGatewayCurl(command)], { cwd, input: JSON.stringify(payload), encoding: 'utf8' });
+  if (ran.status === 0) return ran.stdout;
+  log(`hook-error exited ${ran.status}: ${JSON.stringify(ran.stderr.slice(0, 200))}`);
+  return '';
+};
+
+// Calls a hook as Claude Code does. An HTTP hook is POSTed the hook's input;
+// a header's $VAR is read from the env when the hook allows it, and is empty
+// otherwise. What it answers is the hook's output.
+type Hook = { type: string; url: string; command?: string; headers?: Record<string, string>; allowedEnvVars?: Array<string> };
 const callHook = async (hook: Hook, payload: object) => {
-  if (hook.type !== 'http') throw new Error(`fake claude runs only HTTP hooks, not ${hook.type}`);
+  if (hook.type === 'command') return runCommandHook(hook.command ?? '', payload);
+  if (hook.type !== 'http') throw new Error(`fake claude runs only HTTP and command hooks, not ${hook.type}`);
+  const refused = await httpHookRefusal(hook.url);
+  if (refused) {
+    log(`hook-blocked ${sessionId}: ${refused}`);
+    return '';
+  }
   const allowed = new Set(hook.allowedEnvVars ?? []);
   const headers = Object.fromEntries(
     Object.entries(hook.headers ?? {}).map(([name, value]) => [
