@@ -208,10 +208,11 @@ describe("the commits a claim is made of", () => {
 });
 
 describe("reading a claim a writer left half moved", () => {
-  // Ten writers each won the lease ref on the claim commit before theirs and stopped before moving the claim ref.
-  const chain = (fake: Fake) => {
+  // `writers` writers (ten unless said) each won the lease ref on the claim
+  // commit before theirs and stopped before moving the claim ref.
+  const chain = (fake: Fake, writers = 10) => {
     heldBy(fake, FUTURE);
-    const shas = ["held0000", ...Array.from({ length: 10 }, (_, at) => `moved${at + 1}`)];
+    const shas = ["held0000", ...Array.from({ length: writers }, (_, at) => `moved${at + 1}`)];
 
     shas.slice(1).forEach((sha, at) => {
       fake.commits.set(
@@ -252,6 +253,116 @@ describe("reading a claim a writer left half moved", () => {
       expect(Option.map(holderOf(fake), (named) => named.runId)).toEqual(Option.some("writer-10"));
       expect(fake.refs.get(ISSUE_REF)).not.toBe("held0000");
       expect(leaseRefs(fake)).toEqual([]);
+    }),
+  );
+
+  effect("follows no more than 32 of them, and takes the claim the 32nd made as current", () =>
+    Effect.gen(function* () {
+      const fake = makeFake("approve");
+      chain(fake, 40);
+
+      const found = yield* onFake(fake, Claims.holder(CLAIM));
+
+      expect(Option.map(found, (named) => named.runId)).toEqual(Option.some("writer-32"));
+      expect(fake.refs.get(ISSUE_REF)).toBe("held0000");
+    }),
+  );
+
+  effect(
+    "a writer that finds the claim ref further behind the claim it read than 32 moves leaves the claim ref there",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFake("approve");
+        // The claim ref is at writer 1's commit, so a read follows 32 moves to writer 33's.
+        chain(fake, 33);
+        fake.refs.set(ISSUE_REF, "moved1");
+
+        // Once writer 33 has read its claim, the claim ref reads one commit
+        // further back: 33 moves behind it, more than a reader follows.
+        const fartherBack = (github: GitHub["Service"]) => ({
+          createCommit: (commit: NewCommit) =>
+            Effect.sync(() => fake.refs.set(ISSUE_REF, "held0000")).pipe(
+              Effect.andThen(github.createCommit(commit)),
+            ),
+        });
+
+        const renewal = yield* asRun(
+          fake,
+          "writer-33",
+          withGitHub(fake, fartherBack, Claims.renew(CLAIM, "writer-33", Duration.hours(2))),
+        );
+
+        expect(renewal.status).toBe("lost");
+        expect(fake.refs.get(ISSUE_REF)).toBe("held0000");
+        expect(leaseRefs(fake)).not.toContain("refs/chernabog/leases/issue-3/moved33");
+      }),
+  );
+
+  effect(
+    "the writer that finishes their moves leaves the lease ref a later writer made on its claim",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFake("approve");
+        chain(fake);
+        const own = "refs/chernabog/leases/issue-3/moved10";
+        let made = false;
+
+        // A writer that read the claim at writer 10's commit before this one
+        // moved it makes its lease ref just after this one lets go of its own.
+        const leasedAfter = (github: GitHub["Service"]) => ({
+          deleteRef: (ref: string) =>
+            github.deleteRef(ref).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  if (ref === own && !made) {
+                    made = true;
+                    fake.commits.set("stale000", Claims.messageOf(TAKER));
+                    fake.refs.set(own, "stale000");
+                  }
+                }),
+              ),
+            ),
+        });
+
+        const renewal = yield* asRun(
+          fake,
+          "writer-10",
+          withGitHub(fake, leasedAfter, Claims.renew(CLAIM, "writer-10", Duration.hours(2))),
+        );
+
+        expect(renewal.status).toBe("renewed");
+        // That writer finds the claim ref moved, and lets its lease ref go itself.
+        expect(leaseRefs(fake)).toEqual([own]);
+        expect(fake.refs.get(own)).toBe("stale000");
+      }),
+  );
+
+  effect("the writer that finishes their moves stops at a lease ref already gone", () =>
+    Effect.gen(function* () {
+      const fake = makeFake("approve");
+      chain(fake);
+      const gone = "refs/chernabog/leases/issue-3/moved5";
+
+      // The lease ref on writer 5's commit goes once this writer has moved the claim ref.
+      const goneMeanwhile = (github: GitHub["Service"]) => ({
+        updateRef: (ref: string, sha: string) =>
+          github
+            .updateRef(ref, sha)
+            .pipe(Effect.tap(() => Effect.sync(() => fake.refs.delete(gone)))),
+      });
+
+      const renewal = yield* asRun(
+        fake,
+        "writer-10",
+        withGitHub(fake, goneMeanwhile, Claims.renew(CLAIM, "writer-10", Duration.hours(2))),
+      );
+
+      expect(renewal.status).toBe("renewed");
+      expect(Option.map(holderOf(fake), (named) => named.runId)).toEqual(Option.some("writer-10"));
+      // The lease refs past the gap lead nowhere it can follow, so it leaves them.
+      expect(leaseRefs(fake)).toEqual(
+        [6, 7, 8, 9].map((at) => `refs/chernabog/leases/issue-3/moved${at}`),
+      );
     }),
   );
 
