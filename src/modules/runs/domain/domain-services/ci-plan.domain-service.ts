@@ -369,6 +369,7 @@ export type FlowApp = {
 // entry whose flow acts as an App names its role and Environment.
 const MatrixText = Schema.fromJsonString(
   Schema.Array(
+    // Stryker disable next-line ObjectLiteral: Struct({}) passes its input through, and matrix only encodes entries of this shape
     Schema.Struct({
       flow: Schema.String,
       persona: Schema.String,
@@ -386,6 +387,7 @@ const matrix = (start: ReadonlyArray<Entry>, apps: Readonly<Record<string, FlowA
       persona: entry.persona,
       item: entry.item,
       ...Option.match(Record.get(apps, entry.flow), {
+        // Stryker disable next-line ArrowFunction: { ...undefined } and { ...{} } spread to the same object
         onNone: () => ({}),
         onSome: (app) => ({ role: app.role, environment: app.environment }),
       }),
