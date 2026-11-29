@@ -1,10 +1,11 @@
 // Claude Code as an ordinary interactive session under a launcher, never
 // `claude -p`. The session reaches its hub's session API (ADR 24): the agent
-// sends its answer to the answer route, and Claude's Stop hook, an HTTP hook
-// on the stop route, marks the session done once that answer is valid. A
-// hook needs nothing from the `chernabog` binary. Meanwhile the transcript
-// feeds the run log. A session still running when the daemon restarts is
-// waited on again, never started twice.
+// sends its answer to the answer route, and Claude's Stop hook on the stop
+// route (an HTTP hook on the host, a curl command in a container) marks the
+// session done once that answer is valid. A hook needs nothing from the
+// `chernabog` binary. Meanwhile the transcript feeds the run log. A session
+// still running when the daemon restarts is waited on again, never started
+// twice.
 
 import { createHash } from "node:crypto";
 
@@ -35,7 +36,7 @@ import {
   type SessionEndpoint,
 } from "../../../../../platform/session-api-access.ts";
 import { type Launcher, launcherFor } from "../launchers.ts";
-import { shellCommand } from "../launchers/launcher.ts";
+import { shellCommand, shellQuote } from "../launchers/launcher.ts";
 import { LaunchSpecJson } from "../launchers/shim.ts";
 import { type AdapterContext, promptFor, resumingOrStarting } from "./adapter.ts";
 import {
@@ -152,7 +153,9 @@ const HOOK_TIMEOUT_SECONDS = 120;
 // Claude Code's HTTP hook on one of the session's routes: it POSTs the
 // hook's input there and reads the hook's output from the reply. The token
 // is interpolated into the header from the session's env, never written down.
-const hook = (url: string, route: string) => ({
+// Claude Code refuses one whose host resolves to a private or link-local
+// address and allows only loopback, so only a session on the host has one.
+const httpHook = (url: string, route: string): Json => ({
   type: "http",
   url: `${url}/${route}`,
   headers: { Authorization: `Bearer $${SESSION_TOKEN_ENV}` },
@@ -160,10 +163,49 @@ const hook = (url: string, route: string) => ({
   timeout: HOOK_TIMEOUT_SECONDS,
 });
 
+// Under the hook's timeout, so curl gives up, and the session goes on,
+// before Claude Code cancels the hook.
+export const HOOK_CURL_MAX_TIME_SECONDS = HOOK_TIMEOUT_SECONDS - 10;
+
+// The command a sandboxed session's hook runs (#774): curl POSTs the hook's
+// input, on stdin, to the route and prints the reply, which Claude Code
+// applies as the hook's output. The shell expands the token from the
+// session's env, so the settings file holds none. A refusal, or a hub that
+// doesn't answer, prints nothing and exits 1: a non-blocking error, never 2,
+// Claude Code's one blocking code, so a hub that is down never traps the
+// session.
+export const hookCommand = (url: string, route: string) =>
+  [
+    "curl -sS --fail",
+    `--max-time ${HOOK_CURL_MAX_TIME_SECONDS}`,
+    `-X POST ${shellQuote(`${url}/${route}`)}`,
+    `-H "Authorization: Bearer $${SESSION_TOKEN_ENV}"`,
+    "-H 'Content-Type: application/json'",
+    "--data-binary @-",
+    "|| exit 1",
+  ].join(" ");
+
+// A container reaches the hub at its host gateway, never at loopback, so its
+// hooks are commands, which Claude Code puts no address check on.
+const commandHook = (url: string, route: string): Json => ({
+  type: "command",
+  command: hookCommand(url, route),
+  timeout: HOOK_TIMEOUT_SECONDS,
+});
+
+const hookFor = (sandboxed: boolean) => {
+  if (sandboxed) {
+    return commandHook;
+  }
+
+  return httpHook;
+};
+
 // The session's settings: its Stop hook on the stop route, and with a person
 // its AskUserQuestion hooks on the question route. Whether a person is in the
 // session the hub reads from its launch record, never from the request.
-export const sessionSettings = (url: string, withPerson: boolean) => {
+export const sessionSettings = (url: string, withPerson: boolean, sandboxed: boolean) => {
+  const hook = hookFor(sandboxed);
   const stop = [{ hooks: [hook(url, "stop")] }];
 
   if (!withPerson) {
@@ -368,7 +410,10 @@ const start = (
       onNone: () => fs.remove(files.schema, { force: true }),
       onSome: (json) => fs.writeFileString(files.schema, printJson(json)),
     });
-    yield* fs.writeFileString(files.settings, sessionSettings(endpoint.url, withPerson));
+    yield* fs.writeFileString(
+      files.settings,
+      sessionSettings(endpoint.url, withPerson, context.sandbox.name !== "none"),
+    );
 
     // In a container, the session's environment and mounts are its own (ADR 24).
     let inContainer = Option.none<Effect.Success<ReturnType<typeof sandboxedLaunch>>>();
@@ -523,7 +568,11 @@ export const runInteractiveClaude = (
       // run's routes, which refuse it now: it could never finish. It is
       // closed, and resumed below with this run's.
       for (const left of Option.toArray(live)) {
-        const settings = sessionSettings(endpoint.url, request.withPerson === true);
+        const settings = sessionSettings(
+          endpoint.url,
+          request.withPerson === true,
+          context.sandbox.name !== "none",
+        );
 
         if (!Option.contains(yield* readText(files.settings), settings)) {
           yield* context.log(

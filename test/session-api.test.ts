@@ -15,6 +15,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
@@ -28,7 +29,10 @@ import {
   type SessionApi,
 } from "../src/interface/daemon/session-api.server.ts";
 import {
+  HOOK_CURL_MAX_TIME_SECONDS,
+  hookCommand,
   NO_SESSION_URL,
+  sessionSettings,
   withAnswerFile,
 } from "../src/modules/runs/infrastructure/runtime/agents/claude-interactive.ts";
 import {
@@ -877,6 +881,190 @@ describe("the session API's commands", () => {
       const ended = yield* call(api, { path, body, token: tokenFor(api, RUN, SESSION) });
       expect(ended.status).toBe(410);
       expect(yield* fs.exists(files.draft)).toBe(false);
+    }),
+  );
+});
+
+const HookSetting = Schema.Struct({
+  type: Schema.String,
+  url: Schema.optionalKey(Schema.String),
+  command: Schema.optionalKey(Schema.String),
+  headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  allowedEnvVars: Schema.optionalKey(Schema.Array(Schema.String)),
+  timeout: Schema.Finite,
+});
+
+const HookSettings = Schema.fromJsonString(
+  Schema.Struct({
+    hooks: Schema.Record(
+      Schema.String,
+      Schema.Array(
+        Schema.Struct({
+          matcher: Schema.optionalKey(Schema.String),
+          hooks: Schema.Array(HookSetting),
+        }),
+      ),
+    ),
+  }),
+);
+
+// Each hook the settings give, with the session route it is meant to reach.
+const hooksOf = (settings: string) =>
+  Object.entries(Schema.decodeSync(HookSettings)(settings).hooks).flatMap(([event, entries]) =>
+    entries.flatMap((entry) =>
+      entry.hooks.map((hook) => ({
+        event,
+        route: Match.value(event).pipe(
+          Match.when("Stop", () => "stop"),
+          Match.orElse(() => "question"),
+        ),
+        hook,
+      })),
+    ),
+  );
+
+const baseUrl = (port: number) => `http://127.0.0.1:${port}/runs/${RUN}/sessions/${SESSION}`;
+
+// Runs a hook's command as Claude Code does (#774): `sh -c`, the hook's input
+// on stdin, the session's env. Exec spawns it, so the session API in this
+// process answers it meanwhile.
+const runHookCommand = (command: string, input: string, token: string) =>
+  Effect.gen(function* () {
+    const exec = yield* Exec;
+
+    return yield* exec.run("/bin/sh", ["-c", command], {
+      stdin: input,
+      env: { PATH: "/usr/bin:/bin", CHERNABOG_SESSION_TOKEN: token },
+      timeout: "30 seconds",
+    });
+  }).pipe(Effect.orDie);
+
+const StopBlock = Schema.fromJsonString(
+  Schema.Struct({ decision: Schema.Literal("block"), reason: Schema.String }),
+);
+
+describe("a session's hook settings", () => {
+  test("in a container are curl commands, with the token left to the session's env", () => {
+    const url = baseUrl(4321);
+    const token = sessionToken(new Uint8Array(32).fill(7), SESSION);
+
+    const alone = sessionSettings(url, false, true);
+    const withPerson = sessionSettings(url, true, true);
+
+    expect(hooksOf(alone).map(({ event }) => event)).toEqual(["Stop"]);
+
+    expect(
+      hooksOf(withPerson)
+        .map(({ event }) => event)
+        .toSorted(),
+    ).toEqual(["PostToolUse", "PreToolUse", "Stop"]);
+
+    for (const settings of [alone, withPerson]) {
+      for (const { hook, route } of hooksOf(settings)) {
+        expect(hook.type).toBe("command");
+        expect(hook.url).toBeUndefined();
+        expect(hook.command).toBe(hookCommand(url, route));
+        expect(hook.command).toContain(`-X POST ${url}/${route} `);
+        expect(hook.command).toContain('"Authorization: Bearer $CHERNABOG_SESSION_TOKEN"');
+        expect(hook.timeout).toBeGreaterThan(HOOK_CURL_MAX_TIME_SECONDS);
+      }
+
+      expect(settings).not.toContain(token);
+    }
+  });
+
+  test("on the host are HTTP hooks on loopback, as before", () => {
+    const url = baseUrl(4321);
+
+    for (const { hook, route } of hooksOf(sessionSettings(url, true, false))) {
+      expect(hook).toMatchObject({
+        type: "http",
+        url: `${url}/${route}`,
+        headers: { Authorization: "Bearer $CHERNABOG_SESSION_TOKEN" },
+        allowedEnvVars: ["CHERNABOG_SESSION_TOKEN"],
+      });
+    }
+  });
+});
+
+describe("a sandboxed session's hook command", () => {
+  effect("prints the stop route's block until the answer is in, then nothing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { api, root } = yield* hub;
+      const { files } = yield* session(root, SESSION);
+      const token = tokenFor(api, RUN, SESSION);
+      const command = hookCommand(baseUrl(api.port), "stop");
+
+      const blocked = yield* runHookCommand(command, STOP_INPUT, token);
+
+      expect(blocked.exitCode).toBe(0);
+      const said = yield* Schema.decodeEffect(StopBlock)(blocked.stdout).pipe(Effect.orDie);
+
+      expect(said.reason).toContain("There is no answer yet.");
+
+      yield* fs.writeFileString(files.answer, printJson({ status: "ok" }));
+
+      const allowed = yield* runHookCommand(command, STOP_INPUT, token);
+
+      expect(allowed).toMatchObject({ exitCode: 0, stdout: "" });
+      expect(yield* fs.exists(files.done)).toBe(true);
+    }),
+  );
+
+  effect("prints the question route's reply, with the hook's input from stdin", () =>
+    Effect.gen(function* () {
+      const { api, root } = yield* hub;
+      const { files } = yield* session(root, SESSION, { withPerson: true });
+      const token = tokenFor(api, RUN, SESSION);
+
+      const openPr = printJson({
+        hook_event_name: "PreToolUse",
+        tool_name: "AskUserQuestion",
+        tool_input: {
+          questions: [
+            {
+              header: "Open PR",
+              question: "Open it?",
+              options: [{ label: "Yes" }, { label: "No" }],
+            },
+          ],
+        },
+      });
+
+      const command = hookCommand(baseUrl(api.port), "question");
+      const ran = yield* runHookCommand(command, openPr, token);
+
+      expect(ran.exitCode).toBe(0);
+      expect(ran.stdout).toBe(Option.getOrElse(yield* questionHook(files.dir, openPr), () => ""));
+      expect(ran.stdout).toContain('"permissionDecision":"deny"');
+    }),
+  );
+
+  // Exit 2 is Claude Code's one blocking code: any other lets the session
+  // stop, and nothing printed decides nothing.
+  effect("lets the session go on, blocking nothing, when it's refused or the hub is down", () =>
+    Effect.gen(function* () {
+      const { api, end, root } = yield* hub;
+      yield* session(root, SESSION);
+      const command = hookCommand(baseUrl(api.port), "stop");
+      const otherToken = tokenFor(api, RUN, OTHER_SESSION);
+
+      const wrongToken = yield* runHookCommand(command, STOP_INPUT, otherToken);
+
+      expect(wrongToken).toMatchObject({ exitCode: 1, stdout: "" });
+
+      yield* end(RUN);
+
+      const ended = yield* runHookCommand(command, STOP_INPUT, tokenFor(api, RUN, SESSION));
+
+      expect(ended).toMatchObject({ exitCode: 1, stdout: "" });
+
+      // Nothing listens on port 1.
+      const nowhere = hookCommand(baseUrl(1), "stop");
+      const down = yield* runHookCommand(nowhere, STOP_INPUT, tokenFor(api, RUN, SESSION));
+
+      expect(down).toMatchObject({ exitCode: 1, stdout: "" });
     }),
   );
 });

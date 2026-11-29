@@ -25,7 +25,8 @@
 //
 // The routes act on the session dir in the chernabog home: stop and question
 // are Claude's Stop and AskUserQuestion hooks (stop-hook.ts,
-// open-pr-question.ts), which Claude calls as HTTP hooks, and whether a
+// open-pr-question.ts), which Claude calls as HTTP hooks from the host and
+// as curl command hooks from a container (#774), and whether a
 // person works in the session comes from its launch record, never the request.
 
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";

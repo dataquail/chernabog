@@ -16,7 +16,7 @@ Only Claude has an interactive mode. Every other agent runs headless under any l
 
 ## Finishing a session
 
-Under a launcher the prompt asks the agent to send its final answer as JSON to its hub's session API, with a `curl` command it gives, and stop. Claude's Stop hook, an HTTP hook on the same API, checks the answer against the answer's schema and sends the agent back until it is valid — three times at most, then the run fails. When the session is done, Chernabog closes it.
+Under a launcher the prompt asks the agent to send its final answer as JSON to its hub's session API, with a `curl` command it gives, and stop. Claude's Stop hook on the same API (an HTTP hook, or in a [sandbox](/chernabog/operate/sandbox/) a `curl` command hook), checks the answer against the answer's schema and sends the agent back until it is valid — three times at most, then the run fails. When the session is done, Chernabog closes it.
 
 - A session that ends without an answer is resumed twice before the run fails.
 - A session still running when the daemon restarts is waited on again, never started twice.

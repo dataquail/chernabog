@@ -172,9 +172,10 @@ launcher terminal (Orca tab, tmux pane)
    unsandboxed session reaches it at `127.0.0.1`. The file-based hooks,
    `__stop-hook`, `__question-hook` and the session-dir files only they
    used, are retired (#714), leaving one protocol. A hook needs nothing
-   from the `chernabog` binary: it is Claude Code's HTTP hook if the
-   installed Claude has one, otherwise a command hook that is a `curl`
-   call, so the template image installs `curl`. Headless sessions
+   from the `chernabog` binary: on the host it is Claude Code's HTTP hook,
+   and in a container, where Claude Code refuses an HTTP hook on the
+   host's private address (#774), a command hook that is a `curl` call, so
+   the template image installs `curl`. Headless sessions
    (`claude -p`) use no hooks and don't change.
 
 7. **Claude's credentials** are a `claude setup-token` token per chernabog
@@ -296,10 +297,24 @@ resolved sandbox, and `CHERNABOG_SESSION_TOKEN`. They replace
 `CHERNABOG_SESSION` (the session dir). The token goes only in an
 `Authorization: Bearer` header, never in a URL, so no access log holds it.
 
-**How a session uses them (#714).** Its settings file's hooks are Claude
-Code's HTTP hooks (`"type": "http"`) on its stop and question routes, with
-`Authorization: Bearer $CHERNABOG_SESSION_TOKEN` interpolated from the env
-(`allowedEnvVars`), so the settings file holds no token. The prompt gives
+**How a session uses them (#714, #774).** On the host, its settings file's
+hooks are Claude Code's HTTP hooks (`"type": "http"`) on its stop and
+question routes, with `Authorization: Bearer $CHERNABOG_SESSION_TOKEN`
+interpolated from the env (`allowedEnvVars`), so the settings file holds no
+token. Claude Code runs an HTTP hook only on loopback: it refuses one whose
+host resolves to a private or link-local address, which every container's
+name for the host does (`host.docker.internal`, `host-gateway`,
+`host.containers.internal`). So a sandboxed session's hooks are command
+hooks (`"type": "command"`): `curl -sS --fail --max-time 110 -X POST
+<route> -H "Authorization: Bearer $CHERNABOG_SESSION_TOKEN" … --data-binary
+@- || exit 1`, which posts the hook's input from stdin to the same route
+and prints the reply for Claude Code to apply. The shell expands the token
+from the session's env, so that file holds none either. A refusal or a hub
+that doesn't answer prints nothing and exits 1, a non-blocking error (exit 2
+is Claude Code's only blocking code), so a hub that is down never traps a
+session, as a failed HTTP hook doesn't; curl gives up before the hook's
+120-second timeout. Host sessions keep HTTP hooks, which need nothing on
+the host's PATH. The prompt gives
 the agent a `curl … -X PUT "$CHERNABOG_SESSION_URL/answer"` command that
 reads the answer from a heredoc; a `422` makes curl fail with the reason.
 Until #715 moves `chernabog open-pr` onto the API, a session with a person
