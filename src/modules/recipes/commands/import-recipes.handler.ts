@@ -94,7 +94,10 @@ export const importRecipesHandler = Effect.fn("importRecipesHandler")(
 
     for (const recipe of Arr.dedupeWith(
       recipes.filter((each) =>
-        flows.some((flow) => flow.flow === each.name && flow.outcome === "imported"),
+        flows.some(
+          (flow) =>
+            flow.flow === each.name && (flow.outcome === "imported" || flow.outcome === "present"),
+        ),
       ),
       (left, right) => left.package === right.package,
     )) {
