@@ -4,6 +4,8 @@
 import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 
+import { forgetStaleStatics } from "./stale-statics.mjs";
+
 const modules = readdirSync("stryker")
   .filter((file) => file.endsWith(".conf.mjs"))
   .map((file) => file.slice(0, -".conf.mjs".length))
@@ -17,6 +19,9 @@ if (name === undefined || !modules.includes(name)) {
   );
   process.exit(2);
 }
+
+// Every static mutant not killed last time runs again (stale-statics.mjs).
+forgetStaleStatics(`reports/mutation/${name}/stryker-incremental.json`);
 
 const run = spawnSync("stryker", ["run", `stryker/${name}.conf.mjs`, ...rest], {
   stdio: "inherit",
