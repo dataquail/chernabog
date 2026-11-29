@@ -64,4 +64,21 @@ describe("importRecipesHandler", () => {
         expect(again.dependencies).toEqual([]);
       }).pipe(Effect.provide([repo.layer, PassThroughUnitOfWork])),
   );
+
+  const strayed = recipeRepo({}, false, {
+    review: "@chernabog/recipes/review",
+  });
+
+  effect("moves the package of a flow that is already imported out of devDependencies", () =>
+    Effect.gen(function* () {
+      const imported = yield* importRecipesHandler({ root: "/repo", names: ["review"] });
+
+      expect(imported.flows.map((flow) => flow.outcome)).toEqual(["present"]);
+      expect(imported.dependencies).toEqual(["@chernabog/recipes"]);
+
+      const manifest = manifestOf(strayed.stored);
+      expect(Object.keys(manifest.dependencies ?? {})).toEqual(["@chernabog/recipes"]);
+      expect(manifest.devDependencies).toEqual({ "@chernabog/sdk": "0.6.0" });
+    }).pipe(Effect.provide([strayed.layer, PassThroughUnitOfWork])),
+  );
 });
