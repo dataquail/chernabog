@@ -120,7 +120,7 @@
           "items": {
             "type": "string"
           },
-          "description": "The reviewer pool, by GitHub login: a pull request with green CI asks one of them at random to review it, never its author. Each needs write access, since the reviewer merges on the automated path."
+          "description": "The reviewer pool: people by GitHub login, and the team's reviewer App as app:reviewer (apps: in config.yaml). A pull request with green CI asks one of the people at random to review it, never its author; each needs write access, since the reviewer merges on the automated path. The App reviews through its chernabog review check instead of being asked."
         },
         "reviewRounds": {
           "type": "integer",
@@ -366,6 +366,17 @@
       "not": {},
       "description": "launcher commands can only be defined in machine config (~/.config/chernabog/config.yaml)"
     },
+    "sandbox": {
+      "type": "string",
+      "description": "Where agent sessions run: none (on the host), docker or podman. The team's default; a person may choose another in machine config, within allowedSandboxes. A sandbox that can't start refuses the run and never falls back to none. Unset: none."
+    },
+    "allowedSandboxes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The sandboxes a person may choose in machine config, from none, docker and podman. A choice outside it fails the repo. Unset: any."
+    },
     "limits": {
       "type": "object",
       "properties": {
@@ -403,8 +414,7 @@
           "type": "string"
         },
         "parkedLeaseTtl": {
-          "type": "string",
-          "description": "Deprecated, and has no effect: a run parked on review, CI or a person ends at its park, and holds no lease while it waits."
+          "type": "string"
         },
         "leaseRenewEvery": {
           "type": "string"
@@ -437,12 +447,66 @@
       },
       "description": "GitHub logins that run this by default: chernabog enroll offers it to them and not to others. Anyone's when unset. A person can still list the flow for themselves in machine config."
     },
+    "announcePhases": {
+      "type": "boolean",
+      "description": "Whether each phase an item advances to is announced with a repository_dispatch of chernabog-phase, which starts this repo's CI workflow for the item's next step. Every machine announces, a laptop's too. Default true; false sends none, and a CI sweep finds the item instead."
+    },
+    "personas": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The GitHub logins chernabog acts as on this repo: the only place that says who its personas are. A record a persona writes by hand is trusted only from one of these, on every machine and in CI; machine config's github: maps each to its credentials. None when unset."
+    },
     "reviewers": {
       "type": "array",
       "items": {
         "type": "string"
       },
       "description": "The reviewer pool, by GitHub login. Deprecated: set reviewers under settings: (every flow) or flows.<name>.settings, where the flows that use it read it. A flow's settings win over this."
+    },
+    "apps": {
+      "type": "object",
+      "properties": {
+        "author": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991,
+              "description": "The App's id, from its settings page on GitHub."
+            },
+            "slug": {
+              "type": "string",
+              "description": "The App's slug, as in github.com/apps/<slug>: it acts as <slug>[bot]."
+            }
+          },
+          "required": ["id", "slug"],
+          "additionalProperties": true,
+          "description": "The App that writes the code: implement, address-review and the rest."
+        },
+        "reviewer": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991,
+              "description": "The App's id, from its settings page on GitHub."
+            },
+            "slug": {
+              "type": "string",
+              "description": "The App's slug, as in github.com/apps/<slug>: it acts as <slug>[bot]."
+            }
+          },
+          "required": ["id", "slug"],
+          "additionalProperties": true,
+          "description": "The App that reviews it, through its chernabog review check. Never the author's: an App can't approve its own work."
+        }
+      },
+      "additionalProperties": true,
+      "description": "The team's GitHub Apps by role (chernabog ci apps makes them). Flows name the one they act as with flows.<name>.as, and a reviewer pool names the reviewer as app:reviewer."
     },
     "flows": {
       "type": "object",
@@ -527,6 +591,11 @@
           "from": {
             "type": "string",
             "description": "Runs this flow from a recipe package installed in .chernabog/ (its package.json's dependencies), instead of a file in flows/: \"<package>/<recipe>\", such as \"@chernabog/recipes/review\". The package's team owns it; a prompt in prompts/ overrides the package's. chernabog recipes eject copies it in."
+          },
+          "as": {
+            "type": "string",
+            "enum": ["author", "reviewer"],
+            "description": "Which of the team's GitHub Apps (apps:) the flow acts as in CI: author, which writes the code, or reviewer, which reviews it. The App must be under apps:."
           }
         },
         "additionalProperties": true
@@ -755,7 +824,7 @@
                   "items": {
                     "type": "string"
                   },
-                  "description": "The reviewer pool, by GitHub login: a pull request with green CI asks one of them at random to review it, never its author. Each needs write access, since the reviewer merges on the automated path."
+                  "description": "The reviewer pool: people by GitHub login, and the team's reviewer App as app:reviewer (apps: in config.yaml). A pull request with green CI asks one of the people at random to review it, never its author; each needs write access, since the reviewer merges on the automated path. The App reviews through its chernabog review check instead of being asked."
                 },
                 "reviewRounds": {
                   "type": "integer",
@@ -776,6 +845,11 @@
             "from": {
               "type": "string",
               "description": "Runs this flow from a recipe package installed in .chernabog/ (its package.json's dependencies), instead of a file in flows/: \"<package>/<recipe>\", such as \"@chernabog/recipes/review\". The package's team owns it; a prompt in prompts/ overrides the package's. chernabog recipes eject copies it in."
+            },
+            "as": {
+              "type": "string",
+              "enum": ["author", "reviewer"],
+              "description": "Which of the team's GitHub Apps (apps:) the flow acts as in CI: author, which writes the code, or reviewer, which reviews it. The App must be under apps:."
             }
           },
           "additionalProperties": true
@@ -1029,7 +1103,7 @@
                   "items": {
                     "type": "string"
                   },
-                  "description": "The reviewer pool, by GitHub login: a pull request with green CI asks one of them at random to review it, never its author. Each needs write access, since the reviewer merges on the automated path."
+                  "description": "The reviewer pool: people by GitHub login, and the team's reviewer App as app:reviewer (apps: in config.yaml). A pull request with green CI asks one of the people at random to review it, never its author; each needs write access, since the reviewer merges on the automated path. The App reviews through its chernabog review check instead of being asked."
                 },
                 "reviewRounds": {
                   "type": "integer",
@@ -1073,6 +1147,11 @@
             "from": {
               "type": "string",
               "description": "Runs this flow from a recipe package installed in .chernabog/ (its package.json's dependencies), instead of a file in flows/: \"<package>/<recipe>\", such as \"@chernabog/recipes/review\". The package's team owns it; a prompt in prompts/ overrides the package's. chernabog recipes eject copies it in."
+            },
+            "as": {
+              "type": "string",
+              "enum": ["author", "reviewer"],
+              "description": "Which of the team's GitHub Apps (apps:) the flow acts as in CI: author, which writes the code, or reviewer, which reviews it. The App must be under apps:."
             }
           },
           "additionalProperties": true
@@ -1286,7 +1365,7 @@
                   "items": {
                     "type": "string"
                   },
-                  "description": "The reviewer pool, by GitHub login: a pull request with green CI asks one of them at random to review it, never its author. Each needs write access, since the reviewer merges on the automated path."
+                  "description": "The reviewer pool: people by GitHub login, and the team's reviewer App as app:reviewer (apps: in config.yaml). A pull request with green CI asks one of the people at random to review it, never its author; each needs write access, since the reviewer merges on the automated path. The App reviews through its chernabog review check instead of being asked."
                 },
                 "reviewRounds": {
                   "type": "integer",
@@ -1307,6 +1386,11 @@
             "from": {
               "type": "string",
               "description": "Runs this flow from a recipe package installed in .chernabog/ (its package.json's dependencies), instead of a file in flows/: \"<package>/<recipe>\", such as \"@chernabog/recipes/review\". The package's team owns it; a prompt in prompts/ overrides the package's. chernabog recipes eject copies it in."
+            },
+            "as": {
+              "type": "string",
+              "enum": ["author", "reviewer"],
+              "description": "Which of the team's GitHub Apps (apps:) the flow acts as in CI: author, which writes the code, or reviewer, which reviews it. The App must be under apps:."
             }
           },
           "additionalProperties": true
@@ -1560,7 +1644,7 @@
                   "items": {
                     "type": "string"
                   },
-                  "description": "The reviewer pool, by GitHub login: a pull request with green CI asks one of them at random to review it, never its author. Each needs write access, since the reviewer merges on the automated path."
+                  "description": "The reviewer pool: people by GitHub login, and the team's reviewer App as app:reviewer (apps: in config.yaml). A pull request with green CI asks one of the people at random to review it, never its author; each needs write access, since the reviewer merges on the automated path. The App reviews through its chernabog review check instead of being asked."
                 },
                 "reviewRounds": {
                   "type": "integer",
@@ -1581,6 +1665,11 @@
             "from": {
               "type": "string",
               "description": "Runs this flow from a recipe package installed in .chernabog/ (its package.json's dependencies), instead of a file in flows/: \"<package>/<recipe>\", such as \"@chernabog/recipes/review\". The package's team owns it; a prompt in prompts/ overrides the package's. chernabog recipes eject copies it in."
+            },
+            "as": {
+              "type": "string",
+              "enum": ["author", "reviewer"],
+              "description": "Which of the team's GitHub Apps (apps:) the flow acts as in CI: author, which writes the code, or reviewer, which reviews it. The App must be under apps:."
             }
           },
           "additionalProperties": true
@@ -1811,6 +1900,11 @@
             "from": {
               "type": "string",
               "description": "Runs this flow from a recipe package installed in .chernabog/ (its package.json's dependencies), instead of a file in flows/: \"<package>/<recipe>\", such as \"@chernabog/recipes/review\". The package's team owns it; a prompt in prompts/ overrides the package's. chernabog recipes eject copies it in."
+            },
+            "as": {
+              "type": "string",
+              "enum": ["author", "reviewer"],
+              "description": "Which of the team's GitHub Apps (apps:) the flow acts as in CI: author, which writes the code, or reviewer, which reviews it. The App must be under apps:."
             }
           },
           "additionalProperties": true
@@ -1995,7 +2089,7 @@
                   "items": {
                     "type": "string"
                   },
-                  "description": "The reviewer pool, by GitHub login: a pull request with green CI asks one of them at random to review it, never its author. Each needs write access, since the reviewer merges on the automated path."
+                  "description": "The reviewer pool: people by GitHub login, and the team's reviewer App as app:reviewer (apps: in config.yaml). A pull request with green CI asks one of the people at random to review it, never its author; each needs write access, since the reviewer merges on the automated path. The App reviews through its chernabog review check instead of being asked."
                 },
                 "reviewRounds": {
                   "type": "integer",
@@ -2023,6 +2117,11 @@
             "from": {
               "type": "string",
               "description": "Runs this flow from a recipe package installed in .chernabog/ (its package.json's dependencies), instead of a file in flows/: \"<package>/<recipe>\", such as \"@chernabog/recipes/review\". The package's team owns it; a prompt in prompts/ overrides the package's. chernabog recipes eject copies it in."
+            },
+            "as": {
+              "type": "string",
+              "enum": ["author", "reviewer"],
+              "description": "Which of the team's GitHub Apps (apps:) the flow acts as in CI: author, which writes the code, or reviewer, which reviews it. The App must be under apps:."
             }
           },
           "additionalProperties": true
@@ -2218,6 +2317,11 @@
             "from": {
               "type": "string",
               "description": "Runs this flow from a recipe package installed in .chernabog/ (its package.json's dependencies), instead of a file in flows/: \"<package>/<recipe>\", such as \"@chernabog/recipes/review\". The package's team owns it; a prompt in prompts/ overrides the package's. chernabog recipes eject copies it in."
+            },
+            "as": {
+              "type": "string",
+              "enum": ["author", "reviewer"],
+              "description": "Which of the team's GitHub Apps (apps:) the flow acts as in CI: author, which writes the code, or reviewer, which reviews it. The App must be under apps:."
             }
           },
           "additionalProperties": true
@@ -2402,7 +2506,7 @@
                   "items": {
                     "type": "string"
                   },
-                  "description": "The reviewer pool, by GitHub login: a pull request with green CI asks one of them at random to review it, never its author. Each needs write access, since the reviewer merges on the automated path."
+                  "description": "The reviewer pool: people by GitHub login, and the team's reviewer App as app:reviewer (apps: in config.yaml). A pull request with green CI asks one of the people at random to review it, never its author; each needs write access, since the reviewer merges on the automated path. The App reviews through its chernabog review check instead of being asked."
                 },
                 "reviewRounds": {
                   "type": "integer",
@@ -2430,11 +2534,41 @@
             "from": {
               "type": "string",
               "description": "Runs this flow from a recipe package installed in .chernabog/ (its package.json's dependencies), instead of a file in flows/: \"<package>/<recipe>\", such as \"@chernabog/recipes/review\". The package's team owns it; a prompt in prompts/ overrides the package's. chernabog recipes eject copies it in."
+            },
+            "as": {
+              "type": "string",
+              "enum": ["author", "reviewer"],
+              "description": "Which of the team's GitHub Apps (apps:) the flow acts as in CI: author, which writes the code, or reviewer, which reviews it. The App must be under apps:."
             }
           },
           "additionalProperties": true
         }
       }
+    },
+    "ci": {
+      "type": "object",
+      "properties": {
+        "flows": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The flows that run on GitHub Actions: the plan job runs their triggers and starts a run job for each item it would start. Flows not named keep running only on a daemon."
+        },
+        "maxParallel": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256,
+          "description": "The most run jobs at once, across every flow: the run job's strategy.max-parallel. 1 when unset."
+        },
+        "schedule": {
+          "type": "string",
+          "description": "When the sweep runs, as a cron expression in UTC: it plans across every item, for what a dropped event missed. \"17 */3 * * *\" when unset; schedule at an odd minute, since GitHub drops scheduled runs under load, most on the hour."
+        }
+      },
+      "required": ["flows"],
+      "additionalProperties": true,
+      "description": "Running flows on GitHub Actions: which flows, how many run jobs at once, and when the sweep runs."
     }
   },
   "additionalProperties": true,
