@@ -324,6 +324,15 @@
       }
     },
     {
+      // A hub reads its container bridges' addresses once, synchronously, as it
+      // starts its session API (#727): `ip` lists a bridge that is down, which
+      // os.networkInterfaces() leaves out.
+      "files": ["src/platform/container-gateways.ts"],
+      "rules": {
+        "effect/noNodeBuiltinImport": "off"
+      }
+    },
+    {
       // The feature runner registers a feature's scenarios as bun:test tests while
       // its entry file loads, which bun:test requires be synchronous, so it reads
       // the feature file with node:fs rather than an Effect.
