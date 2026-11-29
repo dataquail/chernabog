@@ -2,7 +2,9 @@
 // stryker/. It runs in place, so leave the tree alone until it ends.
 
 import { spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+
+import { forgetStaticSurvivors } from "../../scripts/mutation-incremental.ts";
 
 const modules = readdirSync("stryker")
   .filter((file) => file.endsWith(".conf.mjs"))
@@ -16,6 +18,20 @@ if (name === undefined || !modules.includes(name)) {
     `Usage: bun run mutation <module> [stryker options]\nModules: ${modules.join(", ")}`,
   );
   process.exit(2);
+}
+
+// As base.mjs names it. A cold run (--force) reads none.
+const incrementalFile = `reports/mutation/${name}/stryker-incremental.json`;
+
+if (!rest.includes("--force") && existsSync(incrementalFile)) {
+  const { report, forgotten } = forgetStaticSurvivors(
+    JSON.parse(readFileSync(incrementalFile, "utf8")),
+  );
+
+  if (forgotten > 0) {
+    writeFileSync(incrementalFile, JSON.stringify(report));
+    console.error(`Testing ${forgotten} static mutant(s) that weren't killed again.`);
+  }
 }
 
 const run = spawnSync("stryker", ["run", `stryker/${name}.conf.mjs`, ...rest], {
