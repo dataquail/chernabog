@@ -75,6 +75,25 @@ describe("imported flows", () => {
     push("chore: import implement");
   }, 60_000);
 
+  test("recipes add --import moves the package back out of devDependencies when its flow is already imported", async () => {
+    const path = join(dir(), "package.json");
+    const text = JSON.parse(readFileSync(path, "utf8"));
+    text.devDependencies = {
+      ...text.devDependencies,
+      "@chernabog/recipes": text.dependencies["@chernabog/recipes"],
+    };
+    delete text.dependencies["@chernabog/recipes"];
+    writeFileSync(path, `${JSON.stringify(text, null, 2)}\n`);
+
+    const { code, output } = await sandbox.runCli(["recipes", "add", "--import", "implement"]);
+
+    expect(code).toBe(0);
+    expect(output).toContain("@chernabog/recipes in dependencies, which a snapshot installs");
+    const after = JSON.parse(readFileSync(path, "utf8"));
+    expect(after.dependencies["@chernabog/recipes"]).toBeDefined();
+    expect(after.devDependencies?.["@chernabog/recipes"]).toBeUndefined();
+  }, 60_000);
+
   test("the imported flow runs from the snapshot's node_modules, with the package's prompt", async () => {
     sandbox.github.addIssue("Do it from the package", ["auto:eligible"]);
     const { code, output } = await run();
