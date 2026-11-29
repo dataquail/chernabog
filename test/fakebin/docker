@@ -107,7 +107,8 @@ if (args[0] === '--version') {
         process.kill(target, 'SIGKILL');
       } catch {}
     }
-    rmSync(file);
+    // Its `run` client, seeing the process killed, may remove the file first.
+    rmSync(file, { force: true });
   }
 } else if (args[0] === 'run') {
   log(`run ${JSON.stringify(args.slice(1))}`);
