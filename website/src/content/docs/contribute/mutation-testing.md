@@ -77,6 +77,8 @@ A **static** mutant is in code that runs once, when a module loads: a constant, 
 
 A Timeout on a mutant that isn't static is a real kill.
 
+Because no test is named as covering a static mutant, Stryker's incremental report would keep a static survivor's verdict forever, even after a test that kills it lands. `bun run mutation` drops static mutants that survived, had no coverage or timed out from the incremental report before each run (`scripts/mutation-incremental.ts`), so they are tested again every night.
+
 ## Further reading
 
 - [The mutation baseline](https://github.com/dataquail/chernabog/blob/main/docs/testing/mutation-baseline.md): each module's first full run, what is ignored and why, and the gaps open at the time.
