@@ -9,7 +9,9 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import * as Result from "effect/Result";
 
+import { decodeRepoManifest } from "../../src/modules/recipes/domain/recipe/repo-manifest.value-object.ts";
 import { ACME_TOKEN } from "./fake-registry.ts";
 import { openSandbox, type Sandbox } from "./sandbox.ts";
 
@@ -76,22 +78,21 @@ describe("imported flows", () => {
   }, 60_000);
 
   test("recipes add --import moves the package back out of devDependencies when its flow is already imported", async () => {
-    const path = join(dir(), "package.json");
-    const text = JSON.parse(readFileSync(path, "utf8"));
-    text.devDependencies = {
-      ...text.devDependencies,
-      "@chernabog/recipes": text.dependencies["@chernabog/recipes"],
-    };
-    delete text.dependencies["@chernabog/recipes"];
-    writeFileSync(path, `${JSON.stringify(text, null, 2)}\n`);
+    // As init leaves it: a dev dependency.
+    await bun("remove", "@chernabog/recipes");
+    await bun("add", "--dev", "--exact", "@chernabog/recipes@0.2.0");
 
     const { code, output } = await sandbox.runCli(["recipes", "add", "--import", "implement"]);
 
     expect(code).toBe(0);
     expect(output).toContain("@chernabog/recipes in dependencies, which a snapshot installs");
-    const after = JSON.parse(readFileSync(path, "utf8"));
-    expect(after.dependencies["@chernabog/recipes"]).toBeDefined();
-    expect(after.devDependencies?.["@chernabog/recipes"]).toBeUndefined();
+
+    const manifest = Result.getOrThrow(
+      decodeRepoManifest(readFileSync(join(dir(), "package.json"), "utf8")),
+    );
+
+    expect(manifest.dependencies?.["@chernabog/recipes"]).toBe("0.2.0");
+    expect(manifest.devDependencies?.["@chernabog/recipes"]).toBeUndefined();
   }, 60_000);
 
   test("the imported flow runs from the snapshot's node_modules, with the package's prompt", async () => {
