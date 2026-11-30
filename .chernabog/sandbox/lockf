@@ -1,0 +1,34 @@
+#!/bin/sh
+# lockf [-ks] [-t seconds] file command [arguments …], as macOS and the BSDs
+# have it, over util-linux's flock: wait for an exclusive lock on file, run
+# command holding it, and exit with its status. The kernel lets the lock go
+# if the holder dies.
+set -eu
+
+wait=""
+while getopts "kst:" option; do
+  case "$option" in
+    k | s) ;;
+    t) wait="$OPTARG" ;;
+    *)
+      echo "usage: lockf [-ks] [-t seconds] file command [arguments ...]" >&2
+      exit 64
+      ;;
+  esac
+done
+shift $((OPTIND - 1))
+
+if [ "$#" -lt 2 ]; then
+  echo "usage: lockf [-ks] [-t seconds] file command [arguments ...]" >&2
+  exit 64
+fi
+
+file="$1"
+shift
+
+if [ -n "$wait" ]; then
+  # lockf exits 75 (EX_TEMPFAIL) when the wait runs out; so does flock here.
+  exec flock --exclusive --wait "$wait" --conflict-exit-code 75 "$file" "$@"
+fi
+
+exec flock --exclusive "$file" "$@"

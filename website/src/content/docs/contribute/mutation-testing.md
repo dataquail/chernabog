@@ -40,7 +40,7 @@ That is the file and line, Stryker's mutator, and the code before and after. **n
 bun run mutation progress
 ```
 
-runs one module (`bun run mutation` with no module lists them). Open `reports/mutation/progress/mutation.html` for the report: every mutant, its status, and the tests that covered it. A run is incremental, so a second one re-tests only what changed, and every static mutant (see [below](#timeouts-on-static-mutants)) that it didn't see killed: Stryker can't tell which tests reach one, so it would never notice a new test that kills it. Add `--force` for a cold run, or `--mutate 'path/to/file.ts:603-603'` to mutate only some lines.
+runs one module (`bun run mutation` with no module lists them). Open `reports/mutation/progress/mutation.html` for the report: every mutant, its status, and the tests that covered it. A run is incremental, so a second one re-tests only what changed, and every static mutant (see [below](#timeouts-on-static-mutants)) that survived, had no coverage or timed out last time: Stryker can't tell which tests reach one, so it would never notice a new test that kills it, and `bun run mutation` forgets those results before it starts (`scripts/mutation-incremental.ts`). Add `--force` for a cold run, or `--mutate 'path/to/file.ts:603-603'` to mutate only some lines.
 
 **A run rewrites the tree in place.** Stryker edits the files it mutates while it runs, and restores them from `.stryker-tmp/` when it ends. Don't edit files, switch branches or run other tests until it finishes. If one is interrupted, check `git status` before going on.
 
@@ -76,6 +76,8 @@ Equivalence is a claim about every caller, so it needs a reason a reviewer can c
 A **static** mutant is in code that runs once, when a module loads: a constant, a schema, a regex. Stryker can't tell which tests reach it, so it runs the module's whole selection against it. Stryker counts a Timeout as a kill, assuming the mutant made a loop that never ends. On a static mutant under load, a slow test can time out instead, so the issue lists those as **unverified**, not killed. Run one again with a larger `timeoutMS` in the module's config; if it then survives, it is a survivor like any other.
 
 A Timeout on a mutant that isn't static is a real kill.
+
+Because no test is named as covering a static mutant, Stryker's incremental report would keep a static survivor's verdict forever, even after a test that kills it lands. `bun run mutation` drops static mutants that survived, had no coverage or timed out from the incremental report before each run (`scripts/mutation-incremental.ts`), so they are tested again every night.
 
 ## Further reading
 

@@ -164,8 +164,6 @@ const follow = (
   }
 
   return github.ref(leaseRefFor(item, at.sha)).pipe(
-    // A lease ref on the commit it names replaces nothing yet.
-    Effect.map(Option.filter((next) => next.sha !== at.sha)),
     Effect.flatMap(
       Option.match({
         onNone: () => Effect.succeed(at),
@@ -234,7 +232,6 @@ const leadsTo = (
   }
 
   return github.ref(leaseRefFor(item, at.sha)).pipe(
-    Effect.map(Option.filter((next) => next.sha !== at.sha)),
     Effect.flatMap(
       Option.match({
         onNone: () => Effect.succeed(false),
@@ -244,30 +241,26 @@ const leadsTo = (
   );
 };
 
-// The claim ref's commit `head`, when it is behind the claim commit `to`: the
-// writers that replaced the commits after it, `to`'s own included, haven't
-// moved the claim ref on yet, or stopped before they did, and their lease
-// refs lead from it to `to`. None when it is `to`, or ahead of it.
+// The claim ref's commit `head`, when it is the claim commit `to` or behind
+// it: behind, the writers that replaced the commits after it, `to`'s own
+// included, haven't moved the claim ref on yet, or stopped before they did,
+// and their lease refs lead from it to `to`. None when it is ahead of `to`.
 const behindOf = (github: GitHub["Service"], item: string, head: RefCommit, to: string) =>
-  Effect.gen(function* () {
-    if (head.sha === to) {
-      return Option.none<RefCommit>();
-    }
-
-    const behind = yield* leadsTo(github, item, head, to, 0);
-
-    return Option.liftPredicate(head, () => behind);
-  });
+  leadsTo(github, item, head, to, 0).pipe(
+    Effect.map((behind) => Option.liftPredicate(head, () => behind)),
+  );
 
 // Deletes the lease refs that lead from `at` to the claim commit `until`.
+// Each is deleted before the walk goes on from it, so the walk ends, cap or
+// none: the lease refs behindOf just followed reach `until`, and a lease ref
+// once made is never made again while it stands.
 const deleteLeasesUntil = (
   github: GitHub["Service"],
   item: string,
   at: RefCommit,
   until: string,
-  hops: number,
 ): Effect.Effect<void, GitHubError> => {
-  if (hops >= MAX_HOPS || at.sha === until) {
+  if (at.sha === until) {
     return Effect.void;
   }
 
@@ -278,7 +271,7 @@ const deleteLeasesUntil = (
         onSome: (next) =>
           github
             .deleteRef(leaseRefFor(item, at.sha))
-            .pipe(Effect.andThen(deleteLeasesUntil(github, item, next, until, hops + 1))),
+            .pipe(Effect.andThen(deleteLeasesUntil(github, item, next, until))),
       }),
     ),
   );
@@ -315,7 +308,7 @@ const replace = (item: string, from: Claim, next: Holder) =>
 
     // A writer that replaced `from` and let go of its lease ref before this
     // one made it has moved the claim ref on: leave it there.
-    if (!Option.exists(head, (at) => at.sha === from.sha) && Option.isNone(behind)) {
+    if (Option.isNone(behind)) {
       yield* github.deleteRef(leaseRefFor(item, from.sha));
 
       return false;
@@ -325,10 +318,8 @@ const replace = (item: string, from: Claim, next: Holder) =>
     yield* github.deleteRef(leaseRefFor(item, from.sha));
 
     // The lease refs of the moves it finished, which their writers would
-    // have let go of.
-    if (Option.isSome(behind)) {
-      yield* deleteLeasesUntil(github, item, behind.value, from.sha, 0);
-    }
+    // have let go of: none when the claim ref was at `from`.
+    yield* deleteLeasesUntil(github, item, behind.value, from.sha);
 
     return true;
   });

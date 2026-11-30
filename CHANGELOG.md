@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.1](https://github.com/dataquail/chernabog/compare/v0.19.0...v0.19.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **sandbox:** a sandboxed session's hooks are curl commands, which Claude Code doesn't refuse ([#775](https://github.com/dataquail/chernabog/issues/775)) ([46bb1f0](https://github.com/dataquail/chernabog/commit/46bb1f0f3b8f5377aec416304e4fbfad656e06d2)), closes [#774](https://github.com/dataquail/chernabog/issues/774)
+
 ## [0.19.0](https://github.com/dataquail/chernabog/compare/v0.18.0...v0.19.0) (2026-11-29)
 
 

@@ -2,9 +2,9 @@
 // stryker/. It runs in place, so leave the tree alone until it ends.
 
 import { spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 
-import { forgetStaleStatics } from "./stale-statics.mjs";
+import { retestStaticVerdicts } from "../../scripts/mutation-incremental.ts";
 
 const modules = readdirSync("stryker")
   .filter((file) => file.endsWith(".conf.mjs"))
@@ -20,8 +20,13 @@ if (name === undefined || !modules.includes(name)) {
   process.exit(2);
 }
 
-// Every static mutant not killed last time runs again (stale-statics.mjs).
-forgetStaleStatics(`reports/mutation/${name}/stryker-incremental.json`);
+// A static mutant's survival is tested again rather than reused from the last
+// run's incremental report, which can't tell when a test starts killing it.
+const incremental = `reports/mutation/${name}/stryker-incremental.json`;
+
+if (existsSync(incremental)) {
+  writeFileSync(incremental, retestStaticVerdicts(readFileSync(incremental, "utf8")));
+}
 
 const run = spawnSync("stryker", ["run", `stryker/${name}.conf.mjs`, ...rest], {
   stdio: "inherit",
