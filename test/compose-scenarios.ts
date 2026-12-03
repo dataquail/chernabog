@@ -603,6 +603,19 @@ export const REVIEW_SCENARIOS = scenarios((scenario) => {
     "needs-human",
   );
 
+  // Checks still running at approval are the normal state just after a push:
+  // the merge waits for them and merges, rather than handing it to a person.
+  scenario(
+    "when the checks are still pending at approval and then pass",
+    () => {
+      const fake = asked("approve", [DEFAULT_LABELS.ship]);
+      fake.merge.ciReads.push({ state: "pending", waitingOn: ["test"] });
+
+      return fake;
+    },
+    "done",
+  );
+
   scenario(
     "when the pull request waits on the layer below",
     () => {
@@ -778,6 +791,17 @@ export const RE_REVIEW_SCENARIOS = scenarios((scenario) => {
   scenario(
     "when it approves a pull request on the automated path",
     () => askedAgain("approve", { labels: SHIP }),
+    "done",
+  );
+
+  scenario(
+    "when the checks are still pending at the approval and then pass",
+    () => {
+      const fake = askedAgain("approve", { labels: SHIP });
+      fake.merge.ciReads.push({ state: "pending", waitingOn: ["test"] });
+
+      return fake;
+    },
     "done",
   );
 
