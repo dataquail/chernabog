@@ -81,9 +81,10 @@ describe("RunMarkerRootOps", () => {
     for (const claim of claims) {
       expect(RunMarkerRootOps.keptOn(claim, "ended-at-park")).toBe(false);
 
-      // A run that lost its item leaves its claims to the new holder, and an
-      // interrupted one to the run that repeats its phase.
-      expect(RunMarkerRootOps.keptOn(claim, "lost")).toBe(true);
+      // A run that lost an item still lets go of every claim that names it
+      // (releasing deletes only a ref naming the run, so a taker's stays),
+      // and an interrupted one leaves them to the run that repeats its phase.
+      expect(RunMarkerRootOps.keptOn(claim, "lost")).toBe(false);
       expect(RunMarkerRootOps.keptOn(claim, "interrupted")).toBe(true);
       expect(RunMarkerRootOps.keptOn(claim, "done")).toBe(false);
     }
