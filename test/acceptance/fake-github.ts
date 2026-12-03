@@ -416,6 +416,10 @@ export const startFakeGitHub = (options: {
   // Runs as a pull request is created, before the fake checks it.
   let createPullHook = Option.none<CreatePullHook>();
 
+  // Runs as a pull request is merged through the API, before the fake checks
+  // it: a hook that merges it first makes the merge fail as on GitHub.
+  let mergePullHook = Option.none<(number: number) => void>();
+
   // Each review request, oldest first, by who asked.
   const reviewRequests: Array<{
     readonly number: number;
@@ -1268,6 +1272,17 @@ export const startFakeGitHub = (options: {
     Option.match(Option.fromUndefinedOr(pulls.get(numberParam(args))), {
       onNone: notFound,
       onSome: (pull) => {
+        Option.match(mergePullHook, {
+          onNone: () => {},
+          onSome: (hook) => {
+            hook(pull.number);
+          },
+        });
+
+        if (pull.state === "closed") {
+          return json({ message: "Pull Request is not mergeable" }, 405);
+        }
+
         if (Option.getOrElse(refSha(pull.head), () => "") !== body.sha) {
           return json({ message: "Head branch was modified" }, 409);
         }
@@ -1906,6 +1921,11 @@ export const startFakeGitHub = (options: {
       if (merged) {
         pull.mergedHead = Option.getOrUndefined(refSha(pull.head));
       }
+    },
+    // Runs `hook` as each pull request is merged through the API, before the
+    // fake checks it.
+    onMergePull: (hook: (number: number) => void) => {
+      mergePullHook = Option.some(hook);
     },
     // Runs `hook` as each pull request is created, before the fake checks it.
     onCreatePull: (hook: CreatePullHook) => {

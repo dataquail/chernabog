@@ -798,13 +798,15 @@ const catchUp = (
   });
 
 // Merges the layer when PullRequest.merge finds that safe, as a step of this
-// round; a refusal leaves it for a later round. Whether it merged.
+// round; a refusal leaves it for a later round. Whether the layer left review:
+// it merged, or was closed or merged under the run (the review flow's merge),
+// which changes the epic as much as its own merge does.
 const tryMerge = (round: number, pullRequest: number) =>
   PullRequest.merge(pullRequest, { method: "squash", id: `land-${round}` }).pipe(
     Effect.as(true),
     Effect.catchTags({
       MergeRefused: () => Effect.succeed(false),
-      PullRequestClosed: () => Effect.succeed(false),
+      PullRequestClosed: () => Effect.succeed(true),
       NotFound: () => Effect.succeed(false),
     }),
   );

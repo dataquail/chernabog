@@ -771,3 +771,50 @@ describe("epic: a layer below that merges as a task's pull request opens (#320)"
     STACK_TIMEOUT,
   );
 });
+
+describe("epic: a layer the review flow merges as the epic lands it (#271)", () => {
+  atHome(
+    "reads the epic again, so the layer above is moved onto main in the same run",
+    () =>
+      Effect.gen(function* () {
+        const tasks = [2, 3, 4] as const;
+        const repoHistory = yield* history(tasks);
+
+        const { github, pulls, recordPhase, throughParks } = yield* startEpic(
+          tasks,
+          repoHistory,
+          { status: "done", summary: "Nothing to adjust." },
+          true,
+        );
+
+        const [bottom, middle] = pulls;
+        github.submitReview(bottom, "bob", "APPROVED", "Looks right.");
+
+        recordPhase(`pr-${bottom}`, "approved", {
+          data: {
+            review: { sha: repoHistory.heads[0], round: 1, verdict: "approve", reviewer: "bob" },
+          },
+        });
+
+        // The review flow merges the bottom layer just as the epic tries to.
+        const squash = yield* repoHistory.squashBottom;
+
+        github.onMergePull((number) => {
+          if (number === bottom && !github.pull(bottom).merged) {
+            github.pull(bottom).mergeCommit = squash;
+            github.closePull(bottom);
+            github.issue(tasks[0]).closed = true;
+          }
+        });
+
+        const { run } = yield* throughParks([]);
+
+        expect(run.status).toBe("ended-at-park");
+        expect(github.pull(bottom).merged).toBe(true);
+        // The round after the closed merge read the epic again and moved the
+        // next layer onto main, rather than parking with it on the dead branch.
+        expect(github.pull(middle).base).toBe("main");
+      }),
+    STACK_TIMEOUT,
+  );
+});
