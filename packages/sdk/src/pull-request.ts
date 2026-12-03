@@ -694,14 +694,16 @@ const stillPending = (pullRequest: number, name: string) =>
 const waitWhilePending = (pullRequest: number, named: string) =>
   Effect.gen(function* () {
     const { timeout } = yield* Settings.ci;
-    const polls = Math.max(1, Math.ceil(Duration.toMillis(timeout) / Duration.toMillis(CI_POLL)));
+    // A minute apart, or a quarter of a short timeout.
+    const every = Duration.min(CI_POLL, Duration.divideUnsafe(timeout, 4));
+    const polls = Math.max(1, Math.ceil(Duration.toMillis(timeout) / Duration.toMillis(every)));
 
     for (let poll = 1; poll <= polls; poll++) {
       if (!(yield* stillPending(pullRequest, `merge-ci-pr-${pullRequest}-${named}-${poll}`))) {
         return;
       }
 
-      yield* sleep(`merge-ci-wait-pr-${pullRequest}-${named}-${poll}`, CI_POLL);
+      yield* sleep(`merge-ci-wait-pr-${pullRequest}-${named}-${poll}`, every);
     }
   });
 

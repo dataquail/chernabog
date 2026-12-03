@@ -614,6 +614,13 @@ export const REVIEW_SCENARIOS = scenarios((scenario) => {
       return fake;
     },
     "done",
+    void 0,
+    // Polls a second apart.
+    { ciTimeout: "4 seconds" },
+    (recipe) => {
+      expect(recipe.merges).toHaveLength(1);
+      expect(recipe.pullLabels).not.toContain(DEFAULT_LABELS.needsHuman);
+    },
   );
 
   scenario(
@@ -803,6 +810,13 @@ export const RE_REVIEW_SCENARIOS = scenarios((scenario) => {
       return fake;
     },
     "done",
+    void 0,
+    // Polls a second apart.
+    { ciTimeout: "4 seconds" },
+    (recipe) => {
+      expect(recipe.merges).toHaveLength(1);
+      expect(recipe.pullLabels).not.toContain(DEFAULT_LABELS.needsHuman);
+    },
   );
 
   scenario(
