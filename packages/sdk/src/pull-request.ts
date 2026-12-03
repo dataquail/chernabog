@@ -717,7 +717,10 @@ export const mergeHolding = (pullRequest: number, options: MergeOptions) =>
       yield* holdWhileBaseRed(pullRequest, attempt, options);
       yield* waitWhilePending(
         pullRequest,
-        `${attempt}${options.id === undefined ? "" : `-${options.id}`}`,
+        `${attempt}${Option.getOrElse(
+          Option.map(Option.fromUndefinedOr(options.id), (given) => `-${given}`),
+          () => "",
+        )}`,
       );
 
       const id = Option.match(
