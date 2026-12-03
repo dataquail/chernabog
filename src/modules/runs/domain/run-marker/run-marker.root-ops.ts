@@ -88,7 +88,9 @@ const keptOn = (marker: RunMarkerRoot, ending: string) => {
     return ending !== "interrupted";
   }
 
-  if (marker.name === CLAIM_REF && ending === "ended-at-park") {
+  // A run that lost an item still lets go of the claims that name it: the
+  // release deletes only a ref naming this run, so a taker's claim stays.
+  if (marker.name === CLAIM_REF && (ending === "ended-at-park" || ending === "lost")) {
     return false;
   }
 

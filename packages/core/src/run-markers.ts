@@ -227,19 +227,25 @@ const note = (message: string) =>
     Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (log) => log.log(message) })),
   );
 
-// Releases one hold now, and forgets it; a release that fails stays held.
+// Releases one hold now, and forgets it; a release that fails stays held. The
+// hold is forgotten first, so a lease fence reading the run's holds on
+// another lane never sees one whose ref the release already deleted.
 const releaseNow = <A>(marker: Definition<A>, args: A, json: Json) =>
-  marker.release(args).pipe(
-    Effect.matchEffect({
-      onSuccess: () => withHolds((holds) => holds.forget(marker.name, json)),
-      onFailure: (error) =>
-        note(
-          `releasing ${marker.name} failed, so it is released when the run ends: ${String(error)}`,
-        ).pipe(
-          Effect.andThen(withHolds((holds) => holds.hold(marker.name, json, []))),
-          Effect.ignore,
-        ),
-    }),
+  withHolds((holds) => holds.forget(marker.name, json)).pipe(
+    Effect.andThen(
+      marker.release(args).pipe(
+        Effect.matchEffect({
+          onSuccess: () => Effect.void,
+          onFailure: (error) =>
+            note(
+              `releasing ${marker.name} failed, so it is released when the run ends: ${String(error)}`,
+            ).pipe(
+              Effect.andThen(withHolds((holds) => holds.hold(marker.name, json, []))),
+              Effect.ignore,
+            ),
+        }),
+      ),
+    ),
   );
 
 // Releases a marker now, when the run is done with it, whether or not this

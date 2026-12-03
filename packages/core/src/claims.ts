@@ -662,8 +662,10 @@ export const reserve = (item: string, reservation: Reservation, ttl: Duration.Du
 // Lets go of this run's claim on `item`.
 export const release = (item: string) =>
   Run.use((run) =>
-    releaseFor(item, run.runId).pipe(
-      Effect.tap(() => Markers.forget(refMarker, { item, runId: run.runId })),
+    // Forgotten first, so another lane's fence never reads a hold whose ref
+    // this release already deleted as a takeover.
+    Markers.forget(refMarker, { item, runId: run.runId }).pipe(
+      Effect.andThen(releaseFor(item, run.runId)),
     ),
   );
 
