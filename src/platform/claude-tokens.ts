@@ -13,6 +13,32 @@ import { Home, homePaths } from "./home.ts";
 // How a person gives an account its token, for a refusal to say.
 export const setTokenCommand = (account: string) => `chernabog accounts set-token ${account}`;
 
+const ESC = String.fromCodePoint(27);
+const BEL = String.fromCodePoint(7);
+
+// What a terminal reads as colour, cursor movement or a title rather than text.
+const ANSI = new RegExp(
+  `${ESC}\\[[0-9;?]*[ -/]*[@-~]|${ESC}\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)|${ESC}.`,
+  "g",
+);
+
+const TOKEN = /sk-ant-oat01-[\w-]+/g;
+
+// `claude setup-token` draws a screen, so its stdout holds the token among
+// escapes and text: every distinct token in it, escapes dropped.
+export const claudeTokensIn = (text: string): ReadonlyArray<string> => [
+  ...new Set(text.replaceAll(ANSI, "").match(TOKEN) ?? []),
+];
+
+// Whether a session can send the value as a header: no line break or other
+// control character in it.
+export const sendableAsHeader = (value: string): boolean =>
+  [...value].every((char) => {
+    const code = char.codePointAt(0) ?? 0;
+
+    return code > 31 && code !== 127;
+  });
+
 // The account's stored token; none when it has none, or it can't be read.
 export const storedClaudeToken = (account: string) =>
   Effect.gen(function* () {
@@ -25,7 +51,7 @@ export const storedClaudeToken = (account: string) =>
 
     return Option.filter(
       Option.map(text, (found) => found.trim()),
-      (token) => token.length > 0,
+      (token) => token.length > 0 && sendableAsHeader(token),
     );
   });
 
