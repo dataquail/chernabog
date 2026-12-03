@@ -199,6 +199,8 @@ export type MergeFake = {
   ci: CiState;
   baseCi: Option.Option<CiState>;
   baseCiReads: Array<CiState>;
+  // Readings of the head's checks that come first, one per read, before ci.
+  ciReads: Array<CiState>;
   checks: Option.Option<CiChecks>;
   files: Array<string>;
   state: string;
@@ -441,6 +443,7 @@ export const makeFake = (
     ci: { state: "green" },
     baseCi: Option.none(),
     baseCiReads: [],
+    ciReads: [],
     checks: Option.none(),
     files: ["src/a.ts"],
     state: "clean",
@@ -1053,7 +1056,11 @@ export const makeFake = (
         ),
       ciState: () => Effect.sync(() => merge.ci),
       ciChecks: () =>
-        Effect.sync(() => Option.getOrElse(merge.checks, () => checksOf(merge.ci, git.head))),
+        Effect.sync(() =>
+          Option.getOrElse(merge.checks, () =>
+            checksOf(merge.ciReads.shift() ?? merge.ci, git.head),
+          ),
+        ),
       // A commit's CI is its own when a test sets it; otherwise it and a
       // branch's read as the pull request's, with no links to failed runs.
       commitCiState: (sha) =>

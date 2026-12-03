@@ -21,6 +21,7 @@ import {
   Run,
   Runs,
   Skip,
+  sleep,
   type WorkItem,
   Worktree,
 } from "@chernabog/core";
@@ -673,6 +674,39 @@ export const holdWhileBaseRed = (pullRequest: number, attempt = 1, hold: Hold = 
     }
   });
 
+const CI_POLL = Duration.minutes(1);
+
+// Whether the pull request's checks are still pending: a polled reading,
+// journaled, so a replay doesn't ask again.
+const stillPending = (pullRequest: number, name: string) =>
+  activity(
+    name,
+    Effect.map(Ci.pullRequestState(pullRequest), (ci) => ci.state === "pending"),
+    Schema.Boolean,
+  );
+
+// Before a merge: while the pull request's checks are pending, waits for them
+// durably, a minute at a time, as Implement.waitForCi does. A pending check is
+// the normal state just after a push, so it isn't a reason to hand the pull
+// request to a person. It returns once the checks settle, for merge's usual
+// verdict (a red check is still refused), or after ciTimeout, when merge
+// refuses the pending ones.
+const waitWhilePending = (pullRequest: number, named: string) =>
+  Effect.gen(function* () {
+    const { timeout } = yield* Settings.ci;
+    // A minute apart, or a quarter of a short timeout.
+    const every = Duration.min(CI_POLL, Duration.divideUnsafe(timeout, 4));
+    const polls = Math.max(1, Math.ceil(Duration.toMillis(timeout) / Duration.toMillis(every)));
+
+    for (let poll = 1; poll <= polls; poll++) {
+      if (!(yield* stillPending(pullRequest, `merge-ci-pr-${pullRequest}-${named}-${poll}`))) {
+        return;
+      }
+
+      yield* sleep(`merge-ci-wait-pr-${pullRequest}-${named}-${poll}`, every);
+    }
+  });
+
 // Holds while the pull request's base branch is red (holdWhileBaseRed), then
 // merges it with merge's usual checks. A merge refused because the base
 // turned red after the hold last looked holds again, rather than failing:
@@ -683,6 +717,13 @@ export const mergeHolding = (pullRequest: number, options: MergeOptions) =>
   Effect.gen(function* () {
     for (let attempt = 1; ; attempt++) {
       yield* holdWhileBaseRed(pullRequest, attempt, options);
+      yield* waitWhilePending(
+        pullRequest,
+        `${attempt}${Option.getOrElse(
+          Option.map(Option.fromUndefinedOr(options.id), (given) => `-${given}`),
+          () => "",
+        )}`,
+      );
 
       const id = Option.match(
         Option.liftPredicate(attempt, (count) => count > 1),
