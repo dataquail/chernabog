@@ -213,9 +213,11 @@ describe("acquiring and releasing a claim", () => {
                 Claims.acquire(CLAIM).pipe(Effect.map((taken) => taken.acquired)),
                 Schema.Boolean,
               );
+
               const marked = Option.getOrThrow(
                 Context.getOption(yield* Effect.context<never>(), Markers.MarkerHolds),
               );
+
               const deleteRef = fake.refs.delete.bind(fake.refs);
 
               fake.refs.delete = (ref) => {
