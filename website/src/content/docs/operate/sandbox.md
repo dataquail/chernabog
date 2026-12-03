@@ -94,7 +94,7 @@ A container can't read the macOS Keychain or your Claude login, so each Claude a
 claude setup-token | chernabog accounts set-token work
 ```
 
-or run `chernabog accounts set-token work` and paste it when asked; it's never taken as an argument. Chernabog keeps it at `~/.config/chernabog/keys/claude/<account>.token`, readable only by you, and passes it to the session as `CLAUDE_CODE_OAUTH_TOKEN`, with the persona's `GH_TOKEN` (for the implicit persona, `gh`'s own login's). Each is passed by name, so neither value is on a command line. A session whose account has no token is refused, naming the command.
+`set-token` takes the one `sk-ant-oat01-…` token out of what `setup-token` draws, and refuses input with none or several. Or run `chernabog accounts set-token work` and paste it when asked; it's never taken as an argument. Chernabog keeps it at `~/.config/chernabog/keys/claude/<account>.token`, readable only by you, and passes it to the session as `CLAUDE_CODE_OAUTH_TOKEN`, with the persona's `GH_TOKEN` (for the implicit persona, `gh`'s own login's). Each is passed by name, so neither value is on a command line. A session whose account has no token is refused, naming the command.
 
 Codex needs no extra step: its sandboxed calls use the ChatGPT login `codex login` keeps for the account, and refuse an account signed in with an API key or the keyring.
 

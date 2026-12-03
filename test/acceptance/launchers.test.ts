@@ -633,6 +633,46 @@ describe("chernabog accounts set-token", () => {
     expect(readFileSync(file, "utf8")).toBe("sk-ant-oat01-another");
   }, 60_000);
 
+  test("takes the one token out of a captured setup-token screen", async () => {
+    const sandbox = sandboxFor();
+
+    const screen = [
+      "\u001b[2J\u001b[H\u001b[1mWelcome to Claude Code\u001b[0m",
+      "\u001b]0;claude\u0007Your OAuth token (valid for 1 year):",
+      "",
+      `\u001b[32m${CLAUDE_TOKEN}\u001b[39m`,
+      "",
+      "Store this token somewhere safe.",
+      "",
+    ].join("\n");
+
+    const { code } = await sandbox.runCliWithInput(["accounts", "set-token", "work"], screen);
+
+    expect(code).toBe(0);
+    expect(readFileSync(join(sandbox.home, "keys/claude/work.token"), "utf8")).toBe(CLAUDE_TOKEN);
+  }, 60_000);
+
+  test("refuses input with no token or with two", async () => {
+    const sandbox = sandboxFor();
+
+    const none = await sandbox.runCliWithInput(
+      ["accounts", "set-token", "work"],
+      "line one\nline two\n",
+    );
+
+    expect(none.code).not.toBe(0);
+    expect(none.output).toContain("no sk-ant-oat01- token");
+
+    const two = await sandbox.runCliWithInput(
+      ["accounts", "set-token", "work"],
+      `${CLAUDE_TOKEN}\nsk-ant-oat01-other\n`,
+    );
+
+    expect(two.code).not.toBe(0);
+    expect(two.output).toContain("2 different");
+    expect(existsSync(join(sandbox.home, "keys/claude"))).toBe(false);
+  }, 60_000);
+
   test("refuses an account machine config doesn't name, one that isn't Claude's, or no token", async () => {
     const sandbox = sandboxFor();
 

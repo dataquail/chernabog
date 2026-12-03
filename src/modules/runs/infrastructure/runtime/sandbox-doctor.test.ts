@@ -361,6 +361,17 @@ describe("doctor's checks of a repo's sandbox", () => {
       expect(unopened.fix).toContain("listen on");
     }));
 
+  test("a stored token with a line break is no token a session can use", () =>
+    Effect.gen(function* () {
+      yield* storeClaudeToken("work", "sk-ant-oat01-one\nsk-ant-oat01-two");
+
+      const checks = yield* setUp("docker", () => {}, { claudeAccounts: ["work"] });
+      const check = only(checks, "the work account has a Claude token");
+
+      expect(check.ok).toBe(false);
+      expect(check.fix).toContain("chernabog accounts set-token work");
+    }));
+
   test("each Claude account a sandboxed session signs in with has its token, or doctor says how to give it one", () =>
     Effect.gen(function* () {
       yield* storeClaudeToken("work", "sk-ant-oat01-token");

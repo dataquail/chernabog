@@ -15,7 +15,11 @@ import * as Redacted from "effect/Redacted";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 
-import { storeClaudeToken } from "../../platform/claude-tokens.ts";
+import {
+  claudeTokensIn,
+  sendableAsHeader,
+  storeClaudeToken,
+} from "../../platform/claude-tokens.ts";
 import { ConfigError } from "../../platform/config-error.ts";
 
 const refuse = (message: string) => new ConfigError({ message });
@@ -38,7 +42,24 @@ const readToken = Effect.gen(function* () {
     Effect.mapError((error) => refuse(`could not read the token from stdin: ${error.message}`)),
   );
 
-  return text.trim();
+  // `claude setup-token` draws a screen: the token is the one in it.
+  if (text.trim().length === 0) {
+    return "";
+  }
+
+  const found = claudeTokensIn(text);
+
+  if (found.length === 0) {
+    return yield* refuse(
+      "no sk-ant-oat01- token in the input: pipe what `claude setup-token` printed",
+    );
+  }
+
+  if (found.length > 1) {
+    return yield* refuse(`${found.length} different sk-ant-oat01- tokens in the input: pipe one`);
+  }
+
+  return found[0] ?? "";
 });
 
 // The machine's accounts, by name and the agent each runs, from machine
@@ -80,6 +101,12 @@ export const setClaudeToken = <R>(access: AccountsAccess<R>, name: string) =>
     if (token.length === 0) {
       return yield* refuse(
         `no token: run \`claude setup-token\` as ${name}, then pipe the token it prints into this command, or paste it when asked`,
+      );
+    }
+
+    if (!sendableAsHeader(token)) {
+      return yield* refuse(
+        "the token holds a line break or a control character, which a session can't send: paste only the token",
       );
     }
 
