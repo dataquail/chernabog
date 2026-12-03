@@ -11,6 +11,7 @@ import {
   DEFAULT_LABELS,
   defineFlow,
   Implement,
+  Markers,
   PullRequest,
   Review,
   reviewMarker,
@@ -18,6 +19,7 @@ import {
   StepFailed,
 } from "@chernabog/sdk";
 import { describe, expect } from "bun:test";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -194,6 +196,54 @@ describe("acquiring and releasing a claim", () => {
       expect(yield* asRun(fake, "a-run", Claims.release(CLAIM))).toBe(false);
       expect(holderOf(fake, ISSUE_REF)).toEqual(Option.some(OTHER));
     }),
+  );
+  effect(
+    "forgets the run's hold on the claim, so no lane's fence reads the released ref as lost",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFake("approve");
+        const order: Array<string> = [];
+
+        const flow = defineFlow({
+          trigger: Effect.succeed([]),
+          workflow: () =>
+            Effect.gen(function* () {
+              yield* activity(
+                "claim",
+                Claims.acquire(CLAIM).pipe(Effect.map((taken) => taken.acquired)),
+                Schema.Boolean,
+              );
+              const marked = Option.getOrThrow(
+                Context.getOption(yield* Effect.context<never>(), Markers.MarkerHolds),
+              );
+              const deleteRef = fake.refs.delete.bind(fake.refs);
+
+              fake.refs.delete = (ref) => {
+                order.push("ref deleted");
+
+                return deleteRef(ref);
+              };
+
+              // Another lane's fence reads the holds at any moment, so the
+              // hold must be gone before the ref is.
+              yield* activity("release", Claims.release(CLAIM), Schema.Boolean).pipe(
+                Effect.provideService(Markers.MarkerHolds, {
+                  ...marked,
+                  forget: (name, args) =>
+                    Effect.sync(() => order.push("hold forgotten")).pipe(
+                      Effect.andThen(marked.forget(name, args)),
+                    ),
+                }),
+              );
+
+              return order.join(", ");
+            }),
+        });
+
+        const finished = yield* runToEnd(flowHandle(repo, "releasing", flow), fake, item("done"));
+
+        expect(summaryOf(finished)).toBe("hold forgotten, ref deleted");
+      }),
   );
 });
 
