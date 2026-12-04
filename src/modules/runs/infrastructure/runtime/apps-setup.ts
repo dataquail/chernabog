@@ -269,7 +269,11 @@ const rulesOn = (slug: string, branch: string) =>
 const checkRequired = (slug: string, defaultBranch: string) =>
   Effect.gen(function* () {
     const label = `${REVIEW_CHECK} is a required check on ${defaultBranch}`;
-    const { rules } = yield* rulesOn(slug, defaultBranch);
+    const { rules, status } = yield* rulesOn(slug, defaultBranch);
+
+    if (status !== 200) {
+      return unreadable(`the rules on ${defaultBranch}`, status);
+    }
 
     const byRuleset = rules.some((rule) =>
       (rule.parameters?.required_status_checks ?? []).some(
@@ -296,17 +300,32 @@ const checkRequired = (slug: string, defaultBranch: string) =>
     );
   });
 
-// Whether a ruleset's bypass list names the App, as GitHub names an App: an
-// Integration by its id.
-const bypassedBy = (slug: string, rulesetId: number, app: CheckedApp) =>
-  githubRequest("GET", `/repos/${slug}/rulesets/${rulesetId}`).pipe(
-    Effect.map((found) =>
-      Option.map(decode(Ruleset)(found.body), (ruleset) =>
-        (ruleset.bypass_actors ?? []).some(
-          (actor) => actor.actor_type === "Integration" && actor.actor_id === app.id,
+// Whether each ruleset's bypass list names the App, as GitHub names an App:
+// an Integration by its id. None, with the status GitHub answered, when a
+// list can't be read.
+const bypassesOf = (slug: string, rulesetIds: ReadonlyArray<number>, app: CheckedApp) =>
+  Effect.forEach(rulesetIds, (id) => githubRequest("GET", `/repos/${slug}/rulesets/${id}`)).pipe(
+    Effect.map((responses) => {
+      const refused = Option.fromUndefinedOr(responses.find((found) => found.status !== 200));
+
+      const read = Option.all(
+        responses.map((found) =>
+          Option.map(decode(Ruleset)(found.body), (ruleset) =>
+            (ruleset.bypass_actors ?? []).some(
+              (actor) => actor.actor_type === "Integration" && actor.actor_id === app.id,
+            ),
+          ),
         ),
-      ),
-    ),
+      );
+
+      return {
+        status: Option.match(refused, {
+          onNone: () => 200,
+          onSome: (found) => found.status,
+        }),
+        bypasses: Option.filter(read, () => Option.isNone(refused)),
+      };
+    }),
   );
 
 const writeRulesetsOf = (rules: ReadonlyArray<typeof AppliedRule.Type>) => [
@@ -331,14 +350,14 @@ const checkReviewerRulesets = (
     const threads = yield* rulesOn(slug, `${THREADS}doctor-probe`);
     const threadRulesets = writeRulesetsOf(threads.rules);
 
-    if (threadRulesets.length > 0) {
-      const bypassing = yield* Effect.forEach(threadRulesets, (id) =>
-        bypassedBy(slug, id, reviewer),
-      );
+    if (threads.status !== 200) {
+      findings.push(unreadable(`the rules on ${THREADS_PATTERN}`, threads.status));
+    } else if (threadRulesets.length > 0) {
+      const bypassing = yield* bypassesOf(slug, threadRulesets, reviewer);
 
       findings.push(
-        Option.match(Option.all(bypassing), {
-          onNone: () => unreadable("the threads' write rulesets' bypass lists", 403),
+        Option.match(bypassing.bypasses, {
+          onNone: () => unreadable("the threads' write rulesets' bypass lists", bypassing.status),
           onSome: (each) => {
             if (each.every(Boolean)) {
               return pass(`${reviewer.login} may write progress records on ${THREADS_PATTERN}`);
@@ -356,6 +375,13 @@ const checkReviewerRulesets = (
     // Any other branch: what holds the reviewer App to the threads.
     const elsewhere = yield* rulesOn(slug, "chernabog-doctor-probe");
     const holding = writeRulesetsOf(elsewhere.rules);
+
+    if (elsewhere.status !== 200) {
+      findings.push(unreadable("the rules on other branches", elsewhere.status));
+
+      return findings;
+    }
+
     const keepOff = `add a branch ruleset on every branch but ${THREADS_PATTERN} with creation and update, which the author App and people bypass and the ${reviewer.role} App doesn't; ${APPS_DOCS}`;
 
     if (holding.length === 0) {
@@ -366,9 +392,17 @@ const checkReviewerRulesets = (
       return findings;
     }
 
-    const reviewerBypasses = yield* Effect.forEach(holding, (id) => bypassedBy(slug, id, reviewer));
+    const reviewerBypasses = yield* bypassesOf(slug, holding, reviewer);
 
-    if (Option.exists(Option.all(reviewerBypasses), (each) => each.some(Boolean))) {
+    if (Option.isNone(reviewerBypasses.bypasses)) {
+      findings.push(
+        unreadable("the bypass lists of the rulesets on other branches", reviewerBypasses.status),
+      );
+
+      return findings;
+    }
+
+    if (reviewerBypasses.bypasses.value.some(Boolean)) {
       findings.push(
         fail(
           `${reviewer.login} bypasses a ruleset that should keep it off other branches`,
@@ -384,9 +418,13 @@ const checkReviewerRulesets = (
     );
 
     for (const app of Option.toArray(author)) {
-      const authorBypasses = yield* Effect.forEach(holding, (id) => bypassedBy(slug, id, app));
+      const authorBypasses = yield* bypassesOf(slug, holding, app);
 
-      if (!Option.exists(Option.all(authorBypasses), (each) => each.every(Boolean))) {
+      if (Option.isNone(authorBypasses.bypasses)) {
+        findings.push(
+          unreadable("the bypass lists of the rulesets on other branches", authorBypasses.status),
+        );
+      } else if (!authorBypasses.bypasses.value.every(Boolean)) {
         findings.push(
           fail(
             `${app.login} doesn't bypass the ruleset that keeps the reviewer App off other branches, so it can't push its work`,

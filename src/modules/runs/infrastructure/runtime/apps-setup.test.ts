@@ -415,6 +415,20 @@ describe("doctor's App checks", () => {
     }),
   );
 
+  effect("warn, not fail, when the rules or a ruleset can't be read", () =>
+    Effect.gen(function* () {
+      const unread = yield* findingsOn({
+        missing: [`${REPO}/rules/branches/chernabog-doctor-probe`, `${REPO}/rulesets/2`],
+      });
+
+      expect(failed(unread)).toEqual([]);
+      expect(warned(unread)).toEqual([
+        "the threads' write rulesets' bypass lists couldn't be read (HTTP 404)",
+        "the rules on other branches couldn't be read (HTTP 404)",
+      ]);
+    }),
+  );
+
   effect("check nothing for a repo with no Apps", () =>
     Effect.gen(function* () {
       expect(yield* findingsOn({ apps: [] })).toEqual([]);
