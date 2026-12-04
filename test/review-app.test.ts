@@ -90,7 +90,6 @@ describe("what asks the reviewer App for a review", () => {
       expect(yield* found(fake)).toEqual([]);
 
       fake.setLabels(PULL, [LABEL]);
-      fake.recordPhase(`pr-${PULL}`, "review-asked");
       expect(yield* found(fake)).toEqual([`pr-${PULL}`]);
     }),
   );
@@ -242,6 +241,125 @@ effect("the reviewer App never merges what it approves, auto:ship or not: the au
     expect(summaryOf(yield* runToEnd(ships, person, item("ship")))).toBe("ships: true");
   }),
 );
+
+const NEW_HEAD = "fix0000001";
+
+// A first review, then a push, then the recheck the re-review flow runs.
+const reviewThenRecheck = (fake: Fake) =>
+  flowHandle(
+    repoAs({ ...settings, ...withApp }),
+    "demo",
+    defineFlow({
+      trigger: Effect.succeed([]),
+      workflow: () =>
+        Effect.gen(function* () {
+          const first = yield* Review.round(PULL, 1);
+          yield* Effect.sync(() => {
+            fake.git.head = NEW_HEAD;
+          });
+
+          return (yield* Review.recheck(PULL, first)).verdict;
+        }).pipe(
+          Effect.catchTags({
+            NotFound: (gone) =>
+              Effect.fail(new StepFailed({ step: "review", message: gone.message })),
+            PullRequestClosed: (closed) =>
+              Effect.fail(new StepFailed({ step: "review", message: closed.message })),
+          }),
+        ),
+    }),
+  );
+
+// The author asks the reviewer again, as address-review does after its push.
+const askingAgain = flowHandle(
+  repoAs({ ...settings, ...withApp }),
+  "demo",
+  defineFlow({
+    trigger: Effect.succeed([]),
+    workflow: () =>
+      Review.requestAgain(PULL, APP, "Addressed review 1.").pipe(
+        Effect.catchTag("PullRequestClosed", (closed) =>
+          Effect.fail(new StepFailed({ step: "ask", message: closed.message })),
+        ),
+        reportAs("ask"),
+      ),
+  }),
+);
+
+const again = (fake: Fake) =>
+  Effect.map(triggered(fake, Review.requestedAgain), (items) => items.map((each) => each.key));
+
+describe("the reviewer App's re-review", () => {
+  effect("asking it again records the request and asks nobody, since GitHub can't ask an App", () =>
+    Effect.gen(function* () {
+      const fake = makeFake("approve", withApp);
+      fake.recordPhase(`pr-${PULL}`, "changes-asked");
+
+      expect((yield* runToEnd(askingAgain, fake, item("ask"))).status).toBe("done");
+
+      expect(fake.acts.reviewRequests).toEqual([]);
+      expect(fake.records().get(`pr-${PULL}`)).toMatchObject({ phase: "review-asked-again" });
+    }),
+  );
+
+  effect("a new head with green CI, asked again, is the App's to re-review once", () =>
+    Effect.gen(function* () {
+      const fake = asApp("request-changes");
+      expect((yield* runToEnd(handle, fake, item(`pr-${PULL}`))).status).toBe("done");
+      expect(yield* again(fake)).toEqual([]);
+
+      fake.git.head = NEW_HEAD;
+      fake.recordPhase(`pr-${PULL}`, "review-asked-again");
+
+      expect(yield* found(fake)).toEqual([]);
+      expect(
+        (yield* again(fake)).map((key) => key.startsWith(`pr-${PULL}-review-asked-again-`)),
+      ).toEqual([true]);
+
+      // Once the App's check is on the new head, nothing asks again.
+      fake.checkRuns.push({
+        id: 99,
+        name: Ci.REVIEW_CHECK,
+        headSha: NEW_HEAD,
+        status: "completed",
+        conclusion: Option.some("success"),
+        app: Option.some("chernabog-review"),
+        detailsUrl: Option.none(),
+      });
+      expect(yield* again(fake)).toEqual([]);
+    }),
+  );
+
+  effect("a recheck reports on the new head's own check, as its record says", () =>
+    Effect.gen(function* () {
+      const fake = asApp(["request-changes", "approve"]);
+
+      expect((yield* runToEnd(reviewThenRecheck(fake), fake, item(`pr-${PULL}`))).status).toBe(
+        "done",
+      );
+
+      expect(checkOf(fake).map((check) => [check.headSha, check.status, check.conclusion])).toEqual(
+        [
+          [HEAD, "completed", "action_required"],
+          [NEW_HEAD, "completed", "success"],
+        ],
+      );
+      expect(fake.records().get(`pr-${PULL}`)).toMatchObject({ phase: "approved" });
+    }),
+  );
+
+  effect("the label on a head it reviewed asks for a review from scratch, not a recheck", () =>
+    Effect.gen(function* () {
+      const fake = asApp("request-changes");
+      expect((yield* runToEnd(handle, fake, item(`pr-${PULL}`))).status).toBe("done");
+
+      fake.setLabels(PULL, [LABEL]);
+
+      expect(yield* found(fake)).toEqual([`pr-${PULL}`]);
+      expect(yield* again(fake)).toEqual([]);
+    }),
+  );
+});
 
 describe("CI's verdict", () => {
   effect("never counts the reviewer App's check, required or not", () =>

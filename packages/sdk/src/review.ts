@@ -168,6 +168,9 @@ const asksFor = (pull: PullRequest, me: string, app: Option.Option<AppIdentity>)
 export type ReviewRequest = {
   readonly pull: PullRequest;
   readonly record: Option.Option<PhaseRecord>;
+  // Whether a person asked the reviewer App with its label, which asks for a
+  // review from scratch whatever the record says (#527).
+  readonly labelled?: boolean;
 };
 
 // Open pull requests that ask this persona for a review, each with its
@@ -178,6 +181,7 @@ export const reviewRequests = Effect.gen(function* () {
   const github = yield* GitHub;
   const me = yield* reviewerLogin;
   const app = yield* reviewerApp;
+  const label = yield* Settings.reviewLabel;
   const all = yield* Phases.records;
   const found: Array<ReviewRequest> = [];
 
@@ -190,7 +194,11 @@ export const reviewRequests = Effect.gen(function* () {
       continue;
     }
 
-    found.push({ pull, record: Phases.recordOf(all, Phases.pullRequestItem(pull.number)) });
+    found.push({
+      pull,
+      record: Phases.recordOf(all, Phases.pullRequestItem(pull.number)),
+      labelled: Option.isSome(app) && pull.labels.includes(label),
+    });
   }
 
   return found;
@@ -224,6 +232,12 @@ const askedOf = (request: ReviewRequest, me: string): Asked =>
       // label says: no review starts until they hand it back.
       if (Phases.isWithPerson(Option.some(found))) {
         return { kind: "withPerson" };
+      }
+
+      // The reviewer App's label asks for a full review from scratch, of a
+      // head it reviewed already too, whose verdict replaces its check's.
+      if (request.labelled === true) {
+        return { kind: "first" };
       }
 
       // Handed back by a person (Phases.reconcileHandedBack), by the phase it
@@ -910,6 +924,85 @@ const reviewOnly = (pullRequest: number, round: number, options: RoleOptions = {
 
 export { reviewOnly as round };
 
+// A recheck of the head in the session of `review`, posted, with the
+// reviewer App's check completed by its verdict.
+const rechecking = (
+  pull: PullRequest,
+  review: ReviewResult,
+  round: number,
+  sessionId: string,
+  check: Option.Option<number>,
+) =>
+  Effect.gen(function* () {
+    const repo = yield* Repo;
+    const pullRequest = pull.number;
+
+    const worktree = yield* (yield* Worktree).checkout(
+      `review-pr-${pullRequest}`,
+      `origin/${pull.headRef}`,
+    );
+
+    const prompt = yield* renderPromptOr("recheck", RECHECK, {
+      pullRequest,
+      round: round - 1,
+      earlier: earlierVerdict(review.verdict),
+      reviewedSha: review.sha,
+      headSha: pull.headSha,
+    });
+
+    const adapter = Option.fromUndefinedOr(review.adapter);
+
+    const result = yield* (yield* Agent).run({
+      cwd: worktree,
+      prompt,
+      sessionId,
+      resumePrompt: Option.some(prompt),
+      outputSchema: Option.some(recheckJsonSchema),
+      adapter,
+    });
+
+    const answer = yield* Schema.decodeUnknownEffect(RecheckVerdict)(result.output).pipe(
+      Effect.mapError(
+        (issue) =>
+          new StepFailed({
+            step: `review-${round}`,
+            message: `reviewer answer: ${issue.message}`,
+          }),
+      ),
+    );
+
+    const verdict = { ...answer, verdict: settledVerdict(answer.findings, answer.verdict) };
+
+    const by = Option.getOrElse(adapter, () => repo.agent);
+    const me = yield* reviewerLogin;
+    const heading = headingFor(verdict.verdict, by);
+    yield* postReview(
+      pull,
+      {
+        sha: pull.headSha,
+        round,
+        verdict: verdict.verdict,
+        reviewer: me,
+        sessionId,
+        adapter: by,
+      },
+      verdict,
+      heading,
+    );
+    yield* closeReviewCheck(check, heading, verdict);
+
+    return {
+      verdict: verdict.verdict,
+      sha: pull.headSha,
+      round,
+      summary: verdict.summary,
+      comments: verdict.comments,
+      sessionId,
+      adapter: by,
+      findings: verdict.findings,
+    };
+  });
+
 // Resumes the reviewer's session from `review` with the change since the head
 // it saw, and posts what it finds as the next review: a verdict, and whether
 // each finding of `review` is remediated. Its prompt is
@@ -921,7 +1014,6 @@ export const recheck = (pullRequest: number, review: ReviewResult) => {
     `review-${round}`,
     Effect.gen(function* () {
       const github = yield* GitHub;
-      const repo = yield* Repo;
 
       const sessionId = Option.fromUndefinedOr(review.sessionId);
 
@@ -934,69 +1026,11 @@ export const recheck = (pullRequest: number, review: ReviewResult) => {
       }
 
       const pull = yield* github.pullRequest(pullRequest);
+      const check = yield* openReviewCheck(pull);
 
-      const worktree = yield* (yield* Worktree).checkout(
-        `review-pr-${pullRequest}`,
-        `origin/${pull.headRef}`,
+      return yield* rechecking(pull, review, round, sessionId.value, check).pipe(
+        Effect.tapError((failed) => failReviewCheck(check, failed.message)),
       );
-
-      const prompt = yield* renderPromptOr("recheck", RECHECK, {
-        pullRequest,
-        round: round - 1,
-        earlier: earlierVerdict(review.verdict),
-        reviewedSha: review.sha,
-        headSha: pull.headSha,
-      });
-
-      const adapter = Option.fromUndefinedOr(review.adapter);
-
-      const result = yield* (yield* Agent).run({
-        cwd: worktree,
-        prompt,
-        sessionId: sessionId.value,
-        resumePrompt: Option.some(prompt),
-        outputSchema: Option.some(recheckJsonSchema),
-        adapter,
-      });
-
-      const answer = yield* Schema.decodeUnknownEffect(RecheckVerdict)(result.output).pipe(
-        Effect.mapError(
-          (issue) =>
-            new StepFailed({
-              step: `review-${round}`,
-              message: `reviewer answer: ${issue.message}`,
-            }),
-        ),
-      );
-
-      const verdict = { ...answer, verdict: settledVerdict(answer.findings, answer.verdict) };
-
-      const by = Option.getOrElse(adapter, () => repo.agent);
-      const me = yield* reviewerLogin;
-      yield* postReview(
-        pull,
-        {
-          sha: pull.headSha,
-          round,
-          verdict: verdict.verdict,
-          reviewer: me,
-          sessionId: sessionId.value,
-          adapter: by,
-        },
-        verdict,
-        headingFor(verdict.verdict, by),
-      );
-
-      return {
-        verdict: verdict.verdict,
-        sha: pull.headSha,
-        round,
-        summary: verdict.summary,
-        comments: verdict.comments,
-        sessionId: sessionId.value,
-        adapter: by,
-        findings: verdict.findings,
-      };
     }),
     RecheckResult,
   );
@@ -1460,13 +1494,26 @@ export const checkChanged = (
     }),
   );
 
+// Asks a reviewer again by GitHub's review request: never a reviewer App,
+// which GitHub can't ask. Its new head asks it, by its check (#793).
+const askReviewer = (pullRequest: number, reviewer: string) =>
+  Effect.gen(function* () {
+    const { apps } = yield* Settings.reviewers;
+
+    if (apps.some((app) => sameLogin(app.login, reviewer))) {
+      return;
+    }
+
+    yield* (yield* GitHub).requestReviewers(pullRequest, [reviewer]);
+  });
+
 // Says why on the pull request, and asks the reviewer to review again,
 // outside an activity, for a block that asks under a name of its own.
 export const requestAgain = (pullRequest: number, reviewer: string, said: string) =>
   Effect.gen(function* () {
     const github = yield* GitHub;
     yield* github.comment(pullRequest, said);
-    yield* github.requestReviewers(pullRequest, [reviewer]);
+    yield* askReviewer(pullRequest, reviewer);
     yield* Phases.record(
       Phases.pullRequestItem(pullRequest),
       Phases.PHASES.pullRequest.reviewAskedAgain,
@@ -1498,7 +1545,7 @@ export const askApproverAgain = (pullRequest: number) =>
         return Option.none<string>();
       }
 
-      yield* (yield* GitHub).requestReviewers(pullRequest, [approval.value.author]);
+      yield* askReviewer(pullRequest, approval.value.author);
       yield* Phases.record(Phases.pullRequestItem(pullRequest), P.reviewAskedAgain);
 
       return Option.some(approval.value.author);
