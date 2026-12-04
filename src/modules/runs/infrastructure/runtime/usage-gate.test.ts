@@ -458,11 +458,14 @@ effectRunning("the statusline command keeps what the session gives it, whole, in
     const dir = yield* fs.makeTempDirectoryScoped({ prefix: "statusline 'quoted' " });
     const file = `${dir}/statusline.json`;
 
+    // Once: its reset times are taken from the clock.
+    const given = statusline(5, 40);
+
     yield* execOk("/bin/sh", ["-c", statuslineSettings(file).statusLine.command], {
-      stdin: statusline(5, 40),
+      stdin: given,
     });
 
-    expect(yield* fs.readFileString(file)).toBe(statusline(5, 40));
+    expect(yield* fs.readFileString(file)).toBe(given);
     expect(yield* fs.exists(`${file}.partial`)).toBe(false);
   }),
 );
