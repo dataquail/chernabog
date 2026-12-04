@@ -157,6 +157,7 @@ export {
   runLogFile,
   runLogFor,
 } from "./infrastructure/runtime/engine.ts";
+export { samePlannedWork } from "./infrastructure/runtime/held-progress.ts";
 export { type LabelDrift, labelDrift } from "./infrastructure/runtime/label-drift.ts";
 export {
   declaredLabels,

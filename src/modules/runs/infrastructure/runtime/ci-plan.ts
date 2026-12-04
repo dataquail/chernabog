@@ -58,6 +58,7 @@ import {
   type Scope,
 } from "../../domain/domain-services/ci-plan.domain-service.ts";
 import { flowHandle, flowSettingsFor, surfaceSetup } from "./engine.ts";
+import { holdingWrites } from "./held-progress.ts";
 import {
   buildPersonaContexts,
   type OpenRepo,
@@ -553,6 +554,20 @@ export const planCi = (options: CiPlanOptions) =>
     }
 
     const servicesFor = servicesFrom(yield* buildPersonaContexts(repo, machine));
+
+    // With apps:, the plan job acts as the workflow's GITHUB_TOKEN, which
+    // the threads' write ruleset can't let bypass it (GitHub takes no Actions
+    // bypass on a user's repo, #809): a trigger's reconciling writes are held,
+    // so it plans from the records it would write, and the run job's trigger
+    // writes them as the flow's App.
+    const holding = (context: RepoContext) => {
+      if (Object.keys(ci.apps).length === 0) {
+        return context;
+      }
+
+      return Context.add(context, Progress, holdingWrites(Context.get(context, Progress)));
+    };
+
     const sweep = chosen.success.scope.kind === "sweep";
     const notes: Array<string> = [...configNotes];
 
@@ -568,7 +583,7 @@ export const planCi = (options: CiPlanOptions) =>
       );
 
       if (Result.isFailure(built) || !sweep) {
-        contexts.set(login, built);
+        contexts.set(login, Result.map(built, holding));
         continue;
       }
 
@@ -578,7 +593,7 @@ export const planCi = (options: CiPlanOptions) =>
         notes.push(note);
       }
 
-      contexts.set(login, Result.succeed(phased.context));
+      contexts.set(login, Result.succeed(holding(phased.context)));
     }
 
     const claims = yield* liveClaims(
