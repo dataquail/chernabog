@@ -1811,3 +1811,34 @@ export const readRepoWorkflows = (root: string, except: string) =>
 // reader sees each step's env in full.
 export const workflowYaml = (document: Schema.Json) =>
   YAML.stringify(document, { lineWidth: 0, aliasDuplicateObjects: false });
+
+// One of the team's Apps (apps:) as doctor checks its setup (#795): its id
+// and login, the Environment a CI job reads its key from, what that
+// Environment calls the id and the key, and whether it is kept to the
+// default branch (the reviewer's is), and what its role's App may do.
+export type AppSetup = {
+  readonly role: AppRole;
+  readonly id: number;
+  readonly login: string;
+  readonly environment: string;
+  readonly idVariable: string;
+  readonly keySecret: string;
+  readonly defaultBranchOnly: boolean;
+  readonly permissions: Readonly<Record<string, string>>;
+};
+
+export const appSetupsOf = (repo: RepoSettings): ReadonlyArray<AppSetup> =>
+  Object.entries(repo.apps ?? {}).flatMap(([named, app]) =>
+    Option.toArray(
+      Option.map(Option.liftPredicate(named, Schema.is(AppRole)), (role) => ({
+        role,
+        id: app.id,
+        login: app.login,
+        environment: AppRoles.environmentOf(role),
+        idVariable: AppRoles.APP_ID_VARIABLE,
+        keySecret: AppRoles.APP_KEY_SECRET,
+        defaultBranchOnly: AppRoles.defaultBranchOnly(role),
+        permissions: AppRoles.permissionsOf(role),
+      })),
+    ),
+  );

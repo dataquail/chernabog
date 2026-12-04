@@ -20,7 +20,12 @@ import { RepoSlug } from "../../kernel/repo-slug.id.ts";
 import { MachineQueries } from "../../modules/machine/machine.platform.ts";
 import { RecipesCommands } from "../../modules/recipes/recipes.platform.ts";
 import {
+  type AppFinding,
+  type AppRequests,
+  appRequests,
+  type AppsToCheck,
   checkAccount,
+  checkAppsSetup,
   checkCodexAccount,
   checkSandbox,
   checkThreadsSetup,
@@ -70,6 +75,7 @@ import {
 import { Home, homePaths } from "../../platform/home.ts";
 import { VERSION } from "../../platform/version.ts";
 import {
+  appSetupsOf,
   type EffectiveRepo,
   type EnrolledRepo,
   flowOff,
@@ -80,6 +86,7 @@ import {
   type MachineConfig,
   readRepoWorkflows,
   repoNameOf,
+  tokenSourceOf,
   workflowYaml,
 } from "../../repo-config.ts";
 import { daemonStatus } from "../daemon/daemon.client.ts";
@@ -524,6 +531,76 @@ export const doctor = Effect.gen(function* () {
       }
     });
 
+  // The team's GitHub Apps (#477, #795), as the person running doctor sees
+  // them: each role's Environment, the reviewer App's required check and the
+  // rulesets that hold it to progress records. Only for a repo whose config
+  // names apps:. What the person's token can't read is a warning.
+  const reportApp = (name: string, finding: AppFinding) => {
+    if (finding.kind === "warn") {
+      warn(`${name}: ${finding.label}`, finding.fix);
+
+      return;
+    }
+
+    if (finding.kind === "fail") {
+      check(false, `${name}: ${finding.label}`, finding.fix);
+
+      return;
+    }
+
+    check(true, `${name}: ${finding.label}`, "");
+  };
+
+  const checkApps = (repo: EffectiveRepo, name: string, slug: string) =>
+    Effect.gen(function* () {
+      const apps = appSetupsOf(repo.settings);
+
+      if (apps.length === 0) {
+        return;
+      }
+
+      // The Apps this machine holds the key of, which doctor asks as.
+      const keys = new Map<string, AppRequests>();
+
+      for (const app of apps) {
+        const source = yield* Effect.option(tokenSourceOf(app.login));
+
+        for (const found of Option.toArray(source)) {
+          if (found.kind === "app") {
+            keys.set(app.login, appRequests(found));
+          }
+        }
+      }
+
+      const toCheck: AppsToCheck = {
+        apps,
+        reviewerInPool: (repo.settings.reviewers ?? []).includes("app:reviewer"),
+        enrolled: machine.repos.map((enrolled) => enrolled.repo),
+        requestsFor: (app) => Option.fromUndefinedOr(keys.get(app.login)),
+      };
+
+      const found = yield* Effect.result(
+        Effect.scoped(
+          Effect.flatMap(Layer.build(GitHubApi.layerFor(Option.none())), (api) =>
+            Effect.provideContext(checkAppsSetup(slug, toCheck), api),
+          ),
+        ),
+      );
+
+      if (Result.isFailure(found)) {
+        warn(
+          `${name}: the GitHub Apps' setup couldn't be read (${found.failure.message})`,
+          "chernabog doctor again once GitHub answers",
+        );
+
+        return;
+      }
+
+      for (const finding of found.success) {
+        reportApp(name, finding);
+      }
+    });
+
   // What the repo's flows check of this machine, each warning with its fix.
   // A warning passes, since another person's machine may serve what this one
   // doesn't. The implicit persona is whoever gh says. A repo whose flows
@@ -853,6 +930,7 @@ export const doctor = Effect.gen(function* () {
       yield* checkFlowDiagnostics(loaded.success, name, loaded.success.settings.configDir);
       yield* checkFlowDocuments(name, loaded.success.settings.configDir);
       yield* checkThreads(loaded.success, name, repo.repo);
+      yield* checkApps(loaded.success, name, repo.repo);
       yield* checkStatusLabels(loaded.success, name);
       yield* checkCi(repo, name, loaded.success.settings.configDir);
       yield* checkSandboxes(repo, loaded.success, name);

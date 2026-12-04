@@ -105,7 +105,13 @@ To have CI act as them, name them under [`apps:`](/chernabog/reference/configura
 - **Each run job runs in its App's Environment.** The plan's matrix names each entry's `role` and `environment`. The job's first step makes the App's installation token with [`actions/create-github-app-token`](https://github.com/actions/create-github-app-token). The token covers only the workflow's repo and only what that role's App may do (the table above). Only that step and chernabog's own step see the token. GitHub revokes it when the job ends. The reviewer's Environment lets only the default branch's runs read its key.
 - **The login comes from config.** GitHub won't say whose an App's token is, nor whose `GITHUB_TOKEN` is. So each flow acts as `<slug>[bot]`, from `apps:`, and git commits as that login.
 
-The repo then needs only the `CLAUDE_CODE_OAUTH_TOKEN` secret, plus each Environment's `CHERNABOG_APP_ID` variable and `CHERNABOG_APP_KEY` secret. It doesn't need `CHERNABOG_TOKEN`. #477 isn't finished yet. Two parts are still to come: the reviewer's own check, and guards that recognise the Apps' own events.
+The repo then needs only the `CLAUDE_CODE_OAUTH_TOKEN` secret, plus each Environment's `CHERNABOG_APP_ID` variable and `CHERNABOG_APP_KEY` secret. It doesn't need `CHERNABOG_TOKEN`.
+
+The reviewer App needs three more things on GitHub, which only a repository admin can set:
+
+- **Its check gates the merge.** Make `chernabog review` a required check on the default branch, in a ruleset or the branch's protection, when `reviewers:` names `app:reviewer`.
+- **It may write progress records.** Add it to the bypass list of the ruleset that holds creation and update on `chernabog/threads/*` (step 4).
+- **It may write nothing else.** Add a branch ruleset on every other branch (exclude `refs/heads/chernabog/threads/*`) with creation and update. The author App and people bypass it; the reviewer App doesn't.
 
 To rotate an App's key, generate a new one on the App's settings page, replace its file under `~/.config/chernabog/keys/`, set the Environment's secret again (`gh secret set CHERNABOG_APP_KEY --env chernabog-author -R owner/repo < key.pem`), then delete the old key on GitHub.
 
@@ -131,7 +137,9 @@ For a repo with `ci.flows`, `doctor` checks three things:
 - the workflow pins the chernabog you run;
 - both secrets exist, as the repo's own or as organization secrets it can read.
 
-It also runs the thread rulesets' checks. Then start a sweep by hand:
+It also runs the thread rulesets' checks. For a repo whose config names `apps:`, it checks each App's Environment: that it exists, holds the id `apps:` names and the key, and, for the reviewer, lets only the default branch read them. It checks the reviewer App's required check and rulesets above. Whether an App is installed only the App can say, so for each App whose key this machine holds, `doctor` asks GitHub as the App: that its key is the App `apps:` names, that it may do what its role needs, that it's installed on the repo, and which other repos its installation covers, warning of any this machine doesn't enroll. For an App whose key is elsewhere, it reminds you to look. What your token can't read (an Environment's secrets need admin) is a warning, not a failure.
+
+Then start a sweep by hand:
 
 ```sh
 gh workflow run chernabog.yml -R owner/repo
