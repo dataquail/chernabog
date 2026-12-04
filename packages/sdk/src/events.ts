@@ -140,6 +140,12 @@ export const reviewRequested = on(
   { association: "pull_request.author_association" },
 );
 
+// A label on a pull request, such as the reviewer App's `chernabog:review`,
+// which asks it for a review (#477, #791). As with an issue's, only someone
+// with triage access can apply one, so no association guards it: the pull
+// request's author_association is its author's, not the labeller's.
+export const pullRequestLabelled = on("pull_request", ["labeled"], pullRequestNumber);
+
 // A review asked again, of a pull request whose author the repo trusts.
 export const reviewRequestedAgain = on("pull_request", ["review_requested"], pullRequestNumber, {
   association: "pull_request.author_association",
@@ -470,6 +476,22 @@ const trustedBy = (route: Route, payload: Json) =>
 
 const sameLogin = (one: string, other: string) => one.toLowerCase() === other.toLowerCase();
 
+// Where an event's payload names the App that acted, besides its sender: the
+// comment or review it posted. An issue's or pull request's App only opened
+// it, which isn't who caused this event.
+const ACTED_VIA = ["comment", "review"] as const;
+
+// Who caused an event: its sender, and the bot, `<slug>[bot]`, of an App it
+// was performed through, as an App persona's login is (#791).
+const actorsOf = (payload: Json): ReadonlyArray<string> => [
+  ...Option.toArray(nameAt(payload, "sender.login")),
+  ...ACTED_VIA.flatMap((key) =>
+    Option.toArray(
+      Option.map(nameAt(payload, `${key}.performed_via_github_app.slug`), (slug) => `${slug}[bot]`),
+    ),
+  ),
+];
+
 // The flows an event wakes, each for every persona that runs it, and the item
 // its payload names: none when a guard refuses it, when no route takes its
 // type, or when its payload doesn't name the item where its declaration says.
@@ -480,7 +502,7 @@ export const wokenBy = (
   payload: Json,
 ): ReadonlyArray<Woken> => {
   const action = nameAt(payload, "action");
-  const sender = nameAt(payload, "sender.login");
+  const actors = actorsOf(payload);
 
   return routes
     .filter(
@@ -493,8 +515,7 @@ export const wokenBy = (
       Option.toArray(itemOf(route.item, payload)).flatMap((item) =>
         route.personas
           .filter(
-            (persona) =>
-              route.ownPersona || !Option.exists(sender, (login) => sameLogin(login, persona)),
+            (persona) => route.ownPersona || !actors.some((login) => sameLogin(login, persona)),
           )
           .map((persona) => ({ flow: route.flow, persona, item })),
       ),

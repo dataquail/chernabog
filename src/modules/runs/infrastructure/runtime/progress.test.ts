@@ -262,6 +262,23 @@ describe("an item's thread", () => {
     }),
   );
 
+  effect("an App's bot writes a record that a later run reads back as its own", () =>
+    Effect.gen(function* () {
+      const fake = makeThreadsFake(SLUG);
+      const app = writer("chernabog-review[bot]");
+
+      yield* Effect.flatMap(adapterOver(fake), (progress) =>
+        progress.advance("pr-73", { from: Option.none(), to: ASKED, by: app }),
+      );
+
+      const read = yield* Effect.flatMap(adapterOver(fake), (later) => later.read("pr-73"));
+
+      expect(Option.map(read, (record) => [record.phase, record.by])).toEqual(
+        Option.some([ASKED, app]),
+      );
+    }),
+  );
+
   effect("a name with a slash is a ProgressError, not a branch it would miss", () =>
     Effect.gen(function* () {
       const progress = yield* adapterOver(makeThreadsFake(SLUG));

@@ -27,12 +27,13 @@ export const isPhase = Schema.is(Phase);
 // Who records a transition: the run's id for a run's write, or a name a
 // writer outside a run gives itself. A record names it, so a run that resumes
 // after a crash knows its own write when it reads it back. Letters, digits
-// and `.`, `_`, `:`, `@`, `/`, `+`, `-`, at most 128 characters, starting with
-// a letter or digit: a run id, a login, `observer:review.changesRequested`.
+// and `.`, `_`, `:`, `@`, `/`, `+`, `-`, `[`, `]`, at most 128 characters,
+// starting with a letter or digit: a run id, a login (an App's bot is
+// `<slug>[bot]`), `observer:review.changesRequested`.
 // Stryker disable StringLiteral: a brand's name types the value; at run time it only names it in a parse error
 export const PhaseWriter = Schema.String.check(
   Schema.isMaxLength(128),
-  Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:@/+-]*$/),
+  Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:@/+[\]-]*$/),
 ).pipe(Schema.brand("PhaseWriter"));
 // Stryker restore StringLiteral
 

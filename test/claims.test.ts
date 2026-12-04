@@ -100,6 +100,15 @@ describe("a claim commit", () => {
     }),
   );
 
+  effect("reads back a claim an App's bot holds", () =>
+    Effect.sync(() => {
+      const app = { ...OTHER, persona: "chernabog-review[bot]" };
+
+      expect(Claims.messageOf(app)).toContain("Persona: chernabog-review[bot]");
+      expect(Claims.holderOf(Claims.messageOf(app))).toEqual(Option.some(app));
+    }),
+  );
+
   effect("reads back a claim whose lines a tool indented or ended in a carriage return", () =>
     Effect.sync(() => {
       const message = Claims.messageOf({ ...OTHER, withPerson: true })
