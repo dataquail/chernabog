@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.1](https://github.com/dataquail/chernabog/compare/core-v2.1.0...core-v2.1.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **runs:** never assign an App persona, which GitHub refuses ([#804](https://github.com/dataquail/chernabog/issues/804)) ([61d3f35](https://github.com/dataquail/chernabog/commit/61d3f351a2ef8168ee723d19339de8dcb3f23d8d))
+
 ## [2.1.0](https://github.com/dataquail/chernabog/compare/core-v2.0.0...core-v2.1.0) (2026-12-04)
 
 
