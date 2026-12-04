@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.8.0](https://github.com/dataquail/chernabog/compare/recipes-v0.7.0...recipes-v0.8.0) (2026-12-04)
+
+
+### Features
+
+* **recipes:** the author lands what the reviewer App approved ([#794](https://github.com/dataquail/chernabog/issues/794)) ([#802](https://github.com/dataquail/chernabog/issues/802)) ([78dd12d](https://github.com/dataquail/chernabog/commit/78dd12dce4ba624d9cf7079372bd6fad960ac0cf))
+* **sdk:** the reviewer App reviews by its check, found by CI and its label ([#792](https://github.com/dataquail/chernabog/issues/792)) ([#800](https://github.com/dataquail/chernabog/issues/800)) ([85a94ba](https://github.com/dataquail/chernabog/commit/85a94bae34ac9fc88c141865b16cc7ea68021d48))
+
+
+### Bug Fixes
+
+* **recipes:** an epic reads its layers again when the review flow merged one it was landing ([#784](https://github.com/dataquail/chernabog/issues/784)) ([178a465](https://github.com/dataquail/chernabog/commit/178a4656b7f6841337bff12d2f9a1a1a0e849cda))
+
 ## [0.7.0](https://github.com/dataquail/chernabog/compare/recipes-v0.6.0...recipes-v0.7.0) (2026-11-29)
 
 

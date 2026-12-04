@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.15.0](https://github.com/dataquail/chernabog/compare/sdk-v0.14.0...sdk-v0.15.0) (2026-12-04)
+
+
+### Features
+
+* **recipes:** the author lands what the reviewer App approved ([#794](https://github.com/dataquail/chernabog/issues/794)) ([#802](https://github.com/dataquail/chernabog/issues/802)) ([78dd12d](https://github.com/dataquail/chernabog/commit/78dd12dce4ba624d9cf7079372bd6fad960ac0cf))
+* **sdk:** an App persona's own events don't wake it, and a pull request's label does ([#791](https://github.com/dataquail/chernabog/issues/791)) ([#798](https://github.com/dataquail/chernabog/issues/798)) ([e8f466b](https://github.com/dataquail/chernabog/commit/e8f466ba2424826111617c0062019df10fad746b))
+* **sdk:** the reviewer App re-reviews a new head, and its label asks for a review from scratch ([#801](https://github.com/dataquail/chernabog/issues/801)) ([00b355a](https://github.com/dataquail/chernabog/commit/00b355ac705b2813f664bc5ffb43426e48a45140))
+* **sdk:** the reviewer App reviews by its check, found by CI and its label ([#792](https://github.com/dataquail/chernabog/issues/792)) ([#800](https://github.com/dataquail/chernabog/issues/800)) ([85a94ba](https://github.com/dataquail/chernabog/commit/85a94bae34ac9fc88c141865b16cc7ea68021d48))
+
+
+### Bug Fixes
+
+* **recipes:** an epic reads its layers again when the review flow merged one it was landing ([#784](https://github.com/dataquail/chernabog/issues/784)) ([178a465](https://github.com/dataquail/chernabog/commit/178a4656b7f6841337bff12d2f9a1a1a0e849cda))
+* **sdk:** merge an approved auto:ship pull request once its pending checks pass ([#785](https://github.com/dataquail/chernabog/issues/785)) ([d383aca](https://github.com/dataquail/chernabog/commit/d383acae83d8cccf607a5947579f5342f5c57ea4)), closes [#759](https://github.com/dataquail/chernabog/issues/759)
+
 ## [0.14.0](https://github.com/dataquail/chernabog/compare/sdk-v0.13.0...sdk-v0.14.0) (2026-11-29)
 
 
