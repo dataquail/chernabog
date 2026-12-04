@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.2](https://github.com/dataquail/chernabog/compare/v0.20.1...v0.20.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **ci:** a job opens its own session API, so its claude can run under tmux ([#796](https://github.com/dataquail/chernabog/issues/796)) ([#807](https://github.com/dataquail/chernabog/issues/807)) ([d8d9103](https://github.com/dataquail/chernabog/commit/d8d9103ad7490c7568503817cf0f2fbce2f3dac0))
+
 ## [0.20.1](https://github.com/dataquail/chernabog/compare/v0.20.0...v0.20.1) (2026-12-04)
 
 
