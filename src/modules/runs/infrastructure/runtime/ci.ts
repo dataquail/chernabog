@@ -375,8 +375,12 @@ export const readCommitCiState = (repo: string, sha: string, event: Option.Optio
     ]);
   });
 
-// A check on a pull request's head, with what kind of check it is.
-type HeadCheck = LinkedCheck & { readonly kind: CiCheck["kind"] };
+// A check on a pull request's head, with what kind of check it is and, for a
+// check run, the App that made it.
+type HeadCheck = LinkedCheck & {
+  readonly kind: CiCheck["kind"];
+  readonly app: Option.Option<string>;
+};
 
 // A pull request's head, the checks its base branch requires (or why every
 // check counts), and every check run and commit status on its head.
@@ -407,8 +411,13 @@ const readHead = (repo: string, pullRequestNumber: number) =>
         kind: "check-run" as const,
         check: { id: run.id, name: run.name, status: run.status, conclusion: run.conclusion },
         link: checkRunLink(run),
+        app: Option.map(run.app, (app) => app.slug),
       })),
-      ...statuses.map((status) => ({ kind: "status" as const, ...statusCheck(status) })),
+      ...statuses.map((status) => ({
+        kind: "status" as const,
+        ...statusCheck(status),
+        app: Option.none<string>(),
+      })),
     ];
 
     return { headSha: pullRequest.head.sha, required, caveat, checks };
@@ -445,6 +454,7 @@ const newestChecks = (checks: ReadonlyArray<HeadCheck>, required: ReadonlyArray<
             state: stateOf(linked.check),
             required: required.includes(linked.check.name),
             url: linked.link.url,
+            ...Option.match(linked.app, { onNone: () => ({}), onSome: (app) => ({ app }) }),
           },
         ];
       });

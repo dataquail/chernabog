@@ -396,6 +396,67 @@ effect("unlinking a blocker deletes by its id, and one that isn't linked is not 
   }).pipe(Effect.provide(github.layer));
 });
 
+// A check run as GitHub answers for one.
+const restCheckRun = {
+  id: 9,
+  name: "chernabog review",
+  head_sha: "c1",
+  status: "completed",
+  conclusion: "success",
+  app: { slug: "chernabog-review" },
+};
+
+effect(
+  "a check run is made with its name, head and status, and only a completed one is sent a conclusion",
+  () => {
+    const github = answering(200, Option.some(restCheckRun));
+
+    return Effect.gen(function* () {
+      yield* GitHub.use((service) =>
+        Effect.all([
+          service.createCheckRun({
+            name: "chernabog review",
+            headSha: "c1",
+            status: "queued",
+            detailsUrl: "https://example.com/run",
+          }),
+          service.updateCheckRun(9, {
+            status: "in_progress",
+            output: { title: "Reviewing", summary: "On c1." },
+          }),
+          service.updateCheckRun(9, { status: "completed", conclusion: "success" }),
+        ]),
+      );
+
+      expect(github.requests).toEqual([
+        {
+          method: "POST",
+          path: "/repos/dataquail/demo/check-runs",
+          body: Option.some({
+            name: "chernabog review",
+            head_sha: "c1",
+            status: "queued",
+            details_url: "https://example.com/run",
+          }),
+        },
+        {
+          method: "PATCH",
+          path: "/repos/dataquail/demo/check-runs/9",
+          body: Option.some({
+            status: "in_progress",
+            output: { title: "Reviewing", summary: "On c1." },
+          }),
+        },
+        {
+          method: "PATCH",
+          path: "/repos/dataquail/demo/check-runs/9",
+          body: Option.some({ status: "completed", conclusion: "success" }),
+        },
+      ]);
+    }).pipe(Effect.provide(github.layer));
+  },
+);
+
 effect("a new issue is opened with its title, body and labels", () => {
   const github = routing(() => ({ status: 201, body: restIssue(20) }));
 
@@ -594,6 +655,11 @@ const EVERY_MEMBER = {
       job: Option.some(1),
       workflowRun: Option.some(1),
     }),
+  checkRuns: (github) => github.checkRuns("c1", { name: "chernabog review" }),
+  createCheckRun: (github) =>
+    github.createCheckRun({ name: "chernabog review", headSha: "c1", status: "queued" }),
+  updateCheckRun: (github) =>
+    github.updateCheckRun(9, { status: "completed", conclusion: "success" }),
   pullRequestFiles: (github) => github.pullRequestFiles(7),
   treeFiles: (github) => github.treeFiles("c1", "test/features"),
   closedPullRequestsLabelled: (github) => github.closedPullRequestsLabelled("auto:stale"),

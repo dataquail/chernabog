@@ -436,6 +436,59 @@ export type CiCheck = {
   // Whether the base branch's rules require it.
   readonly required: boolean;
   readonly url: string;
+  // The App that made a check run, by its slug (github-actions for Actions).
+  // Absent for a commit status, and from a binary that doesn't say.
+  readonly app?: string;
+};
+
+// Where a check run is: waiting (GitHub's requested, waiting and pending read
+// as queued), running, or done with a conclusion.
+export type CheckRunStatus = "queued" | "in_progress" | "completed";
+
+export type CheckRunConclusion =
+  | "success"
+  | "failure"
+  | "neutral"
+  | "cancelled"
+  | "skipped"
+  | "timed_out"
+  | "action_required"
+  | "stale";
+
+// What a check run shows on its page: a title and a summary in Markdown.
+export type CheckRunOutput = { readonly title: string; readonly summary: string };
+
+// A check run on a commit (#790), as an App makes and reads its own: only an
+// App can make one, and only the App that made it can change it.
+export type CheckRun = {
+  readonly id: number;
+  readonly name: string;
+  readonly headSha: string;
+  readonly status: CheckRunStatus;
+  // None until it completes.
+  readonly conclusion: Option.Option<CheckRunConclusion>;
+  // The App that made it, by its slug.
+  readonly app: Option.Option<string>;
+  readonly detailsUrl: Option.Option<string>;
+};
+
+// A check run to make on a commit, not yet done.
+export type NewCheckRun = {
+  readonly name: string;
+  readonly headSha: string;
+  readonly status: "queued" | "in_progress";
+  readonly detailsUrl?: string;
+  readonly output?: CheckRunOutput;
+};
+
+// A change to a check run: on, or done with a conclusion, which a completed
+// check run must have.
+export type CheckRunUpdate = (
+  | { readonly status: "queued" | "in_progress" }
+  | { readonly status: "completed"; readonly conclusion: CheckRunConclusion }
+) & {
+  readonly detailsUrl?: string;
+  readonly output?: CheckRunOutput;
 };
 
 // A pull request's CI on its head, as facts: every check, by name, and the
@@ -560,6 +613,16 @@ export class GitHub extends Context.Service<
     branchCiState(branch: string): Effect.Effect<CiReport, GitHubError>;
     // A failed run's link and the tail of its failing log.
     ciFailureDetails(run: CiFailedRun): Effect.Effect<CiFailureDetails, GitHubError>;
+    // The check runs on a commit, newest first; with a name, that check's alone.
+    checkRuns(
+      sha: string,
+      options?: { readonly name?: string },
+    ): Effect.Effect<ReadonlyArray<CheckRun>, GitHubError>;
+    // Makes a check run on a commit as the App the token is for. A token that
+    // isn't an App's is refused by GitHub.
+    createCheckRun(check: NewCheckRun): Effect.Effect<CheckRun, GitHubError>;
+    // Changes a check run this App made.
+    updateCheckRun(id: number, update: CheckRunUpdate): Effect.Effect<CheckRun, GitHubError>;
     // Changed paths of a pull request, for path rules such as humanOnlyPaths.
     pullRequestFiles(pullRequest: number): Effect.Effect<ReadonlyArray<string>, GitHubError>;
     // The files under `directory` (such as `test/features`) in a commit's
@@ -662,6 +725,12 @@ export const GitHubCapability = Capabilities.declare(
     merge: guard(github.merge, (pullRequest) =>
       Capabilities.write("merging", "merged", Option.some(pullRequest)),
     ),
+    createCheckRun: guard(github.createCheckRun, (check) =>
+      Capabilities.write(`creating check ${check.name}`, `check ${check.name} created`),
+    ),
+    updateCheckRun: guard(github.updateCheckRun, (_, update) =>
+      Capabilities.write(`moving a check to ${update.status}`, `check ${update.status}`),
+    ),
     // Any method but GET writes.
     request: guard(github.request, (method, path) =>
       Option.flatMap(
@@ -699,6 +768,7 @@ export const GitHubCapability = Capabilities.declare(
     commitCiState: "read",
     branchCiState: "read",
     ciFailureDetails: "read",
+    checkRuns: "read",
     pullRequestFiles: "read",
     treeFiles: "read",
     closedPullRequestsLabelled: "read",

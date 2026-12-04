@@ -321,6 +321,8 @@ describe("ciChecks", () => {
           state: "passed",
           required: false,
           url: `https://github.com/${SLUG}/runs/1`,
+          // A check run says which App made it; a commit status doesn't.
+          app: "github-actions",
         },
       ]);
       expect(Ci.verdict(pending, Ci.DEFAULT_POLICY)).toEqual({
