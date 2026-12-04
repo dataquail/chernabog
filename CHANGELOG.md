@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.3](https://github.com/dataquail/chernabog/compare/v0.20.2...v0.20.3) (2026-12-04)
+
+
+### Bug Fixes
+
+* **ci:** a plan job with apps: holds its progress writes for the run job ([#809](https://github.com/dataquail/chernabog/issues/809)) ([#810](https://github.com/dataquail/chernabog/issues/810)) ([16cf7ce](https://github.com/dataquail/chernabog/commit/16cf7ceb9dd672a81e6bb06c167dd14e8d8b4106))
+
 ## [0.20.2](https://github.com/dataquail/chernabog/compare/v0.20.1...v0.20.2) (2026-12-04)
 
 
