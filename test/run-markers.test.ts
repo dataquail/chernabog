@@ -10,6 +10,8 @@ import {
   DEFAULT_LABELS,
   defineFlow,
   type Flow,
+  GitHub,
+  GitHubError,
   Markers,
   NeedsHuman,
   Resume,
@@ -351,6 +353,37 @@ describe("the SDK's markers", () => {
       }
 
       expect(fake.labelsOf(ISSUE)).toEqual([DEFAULT_LABELS.needsHuman]);
+    }),
+  );
+
+  effect("an App persona's assignment releases without asking GitHub, which assigns no bot", () =>
+    Effect.gen(function* () {
+      const fake = makeFake("approve");
+
+      const refusing = (github: GitHub["Service"]) => ({
+        ...github,
+        request: () => Effect.fail(new GitHubError({ message: "HTTP 403: Forbidden" })),
+      });
+
+      yield* asRun(
+        fake,
+        "run-1",
+        Markers.assignment
+          .releaseJson({ number: ISSUE, login: "acme-author[bot]" })
+          .pipe(Effect.updateService(GitHub, refusing)),
+      );
+
+      const person = yield* Effect.result(
+        asRun(
+          fake,
+          "run-1",
+          Markers.assignment
+            .releaseJson({ number: ISSUE, login: "alice" })
+            .pipe(Effect.updateService(GitHub, refusing)),
+        ),
+      );
+
+      expect(person._tag).toBe("Failure");
     }),
   );
 
