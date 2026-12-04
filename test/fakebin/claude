@@ -97,7 +97,8 @@ const persona =
     : undefined);
 const revParse = (...names: Array<string>) => spawnSync('git', ['rev-parse', ...names, 'HEAD'], { cwd, encoding: 'utf8' }).stdout?.trim() ?? '';
 if (process.env.FAKE_AGENT_SESSION_LOG) appendFileSync(process.env.FAKE_AGENT_SESSION_LOG, `session ${JSON.stringify({ agent: 'claude', call: resuming ? 'resume' : 'start', session: sessionId, persona: persona ?? null, branch: revParse('--abbrev-ref'), head: revParse(), cwd, at: new Date().toISOString() })}\n`);
-const transcriptDir = join(process.env.CLAUDE_CONFIG_DIR!, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+// Real claude's own default, for an account that sets no config dir (a CI job's).
+const transcriptDir = join(process.env.CLAUDE_CONFIG_DIR ?? join(process.env.HOME ?? '', '.claude'), 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
 const transcript = join(transcriptDir, `${sessionId}.jsonl`);
 mkdirSync(transcriptDir, { recursive: true });
 appendFileSync(transcript, `${JSON.stringify({ type: 'user', message: { content: prompt } })}\n`);

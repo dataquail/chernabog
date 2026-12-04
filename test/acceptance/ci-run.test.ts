@@ -442,4 +442,46 @@ describe("chernabog ci run", () => {
     expect(output).toContain("a home of its own");
     expect(code).toBe(1);
   }, 60_000);
+
+  // On a runner the job writes its own machine config, whose claude runs
+  // interactively under tmux, and reaches chernabog through the job's own
+  // session API (#796): the sandbox's config, copied in above, runs headless.
+  test("a job with no machine config runs claude under tmux, through its own session API", async () => {
+    jobs += 1;
+    const job = join(sandbox.root, `job-${jobs}`);
+    const home = join(job, "home");
+    const checkout = join(job, "checkout");
+    mkdirSync(home, { recursive: true });
+    execFileSync("git", ["clone", "-q", sandbox.bare, checkout]);
+
+    const issue = sandbox.github.addIssue("Under tmux", ["ci:park"]);
+    const before = sandbox.claudeCalls().length;
+
+    const { code, output } = await sandbox.runCli(
+      [
+        "ci",
+        "run",
+        "--repo",
+        "dataquail/demo",
+        "--flow",
+        "phased",
+        "--item",
+        `issue-${issue}`,
+        "--logs",
+        join(job, "logs"),
+      ],
+      {
+        CHERNABOG_HOME: home,
+        GITHUB_WORKSPACE: checkout,
+        GITHUB_REPOSITORY: "dataquail/demo",
+        CLAUDE_CODE_OAUTH_TOKEN: "oauth-token",
+      },
+    );
+
+    expect(output).not.toContain("session API");
+    expect(output).toContain("parked");
+    expect(code).toBe(0);
+    expect(sandbox.claudeCalls()).toHaveLength(before + 1);
+    expect(readFileSync(join(home, "config.yaml"), "utf8")).toContain("tmux");
+  }, 60_000);
 });

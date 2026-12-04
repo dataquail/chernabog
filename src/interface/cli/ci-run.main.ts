@@ -71,7 +71,7 @@ import { SessionApiAccess } from "../../platform/session-api-access.ts";
 import { decodeRunKey } from "../../platform/session-token.ts";
 import { killGroupOnStop, stopWhenStdinCloses } from "../../platform/shutdown.ts";
 import { engineRuntime } from "../application-runtime.ts";
-import { followOwnRun, startOwnRun } from "./own-hub.main.ts";
+import { followOwnRun, ownSessionApi, startOwnRun } from "./own-hub.main.ts";
 import { tailer } from "./run.main.ts";
 
 // How long a CI run's claim lasts unless the job renews it: short, so a job
@@ -828,7 +828,7 @@ const spokeProgram = (
 
 // How a spoke's agent sessions reach its hub's session API: the port and
 // its run's key, from its hand-over (ADR 24). A hub without the API gives
-// none, and neither does a job, which runs no interactive session.
+// none.
 const sessionApiOf = (over: SpokeHandOver) =>
   Option.match(Option.fromUndefinedOr(over.sessionApi), {
     onNone: () => Layer.empty,
@@ -847,16 +847,11 @@ const sessionApiOf = (over: SpokeHandOver) =>
 
 // The engine a run executes in: a spoke's journal, with its records there
 // for the hub to fold (ADR 23, decision 3), or a job's, which is its own hub
-// and records into its own state.db.
-const engineOf = (
-  handedOver: Option.Option<SpokeHandOver>,
-): Layer.Layer<
-  Layer.Success<typeof EngineLive>,
-  Layer.Error<typeof EngineLive>,
-  Layer.Services<typeof EngineLive>
-> =>
+// and records into its own state.db. A job opens its own session API, as a
+// foreground run does, since its claude runs interactively under tmux.
+const engineOf = (handedOver: Option.Option<SpokeHandOver>) =>
   Option.match(handedOver, {
-    onNone: () => EngineLive,
+    onNone: () => Layer.unwrap(Effect.map(ownSessionApi, (api) => Layer.merge(EngineLive, api))),
     onSome: (over) => Layer.merge(SpokeEngineLive(over), sessionApiOf(over)),
   });
 
