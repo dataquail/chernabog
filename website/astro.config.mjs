@@ -75,6 +75,7 @@ export default defineConfig({
             { slug: "recipes/re-review" },
             { slug: "recipes/address-review" },
             { slug: "recipes/resolve-conflicts" },
+            { slug: "recipes/land" },
             { slug: "recipes/plan" },
             { slug: "recipes/epic" },
             { slug: "recipes/human-initiated" },

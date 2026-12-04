@@ -12,6 +12,7 @@ A recipe is a complete flow: its trigger, its steps in order and its endings, wr
 | [`re-review`](/chernabog/recipes/re-review/) | Reviews again when asked, in its own review session; approves, or hands the pull request to a person |
 | [`address-review`](/chernabog/recipes/address-review/) | Answers a review that requests changes on the persona's own pull request, in the session that wrote it |
 | [`resolve-conflicts`](/chernabog/recipes/resolve-conflicts/) | Merges the base into the persona's own pull request when it conflicts, resolves the conflicts, and asks an approving reviewer to look again |
+| [`land`](/chernabog/recipes/land/) | Merges the persona's own `auto:ship` pull requests that the team's reviewer App approved, since the App never merges |
 | [`plan`](/chernabog/recipes/plan/) | Turns an `auto:plan` spec issue into an epic of sub-issues, linked by what blocks what, once a person approves the agent's plan |
 | [`epic`](/chernabog/recipes/epic/) | Works through an `auto:epic` issue's tasks as pull requests, each stacked on the branch of the task it builds on, and parks between changes to its layers |
 | [`human-initiated`](/chernabog/recipes/human-initiated/) | The hybrid path: `chernabog start <issue>` opens a session with a person, then opens the pull request and asks for a review |

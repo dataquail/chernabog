@@ -239,7 +239,7 @@ describe("installing recipes", () => {
     Effect.gen(function* () {
       const found = yield* Effect.flip(bake(yield* checkout, "implement", "ship"));
       expect(found.message).toBe(
-        "no recipe named ship (there are: implement, review, re-review, address-review, resolve-conflicts, plan, epic, human-initiated, post-merge)",
+        "no recipe named ship (there are: implement, review, land, re-review, address-review, resolve-conflicts, plan, epic, human-initiated, post-merge)",
       );
     }),
   );
@@ -283,6 +283,7 @@ describe("choosing recipes", () => {
         const offered = answers.asked[0]?.choices ?? [];
         expect(offered.map((choice) => choice.value)).toEqual([
           "review",
+          "land",
           "re-review",
           "address-review",
           "resolve-conflicts",
@@ -292,7 +293,7 @@ describe("choosing recipes", () => {
           "post-merge",
         ]);
         expect(offered.some((choice) => choice.selected === true)).toBe(false);
-        expect(offered[6]?.description).toContain(
+        expect(offered[7]?.description).toContain(
           "https://dataquail.github.io/chernabog/recipes/human-initiated/",
         );
       }),
