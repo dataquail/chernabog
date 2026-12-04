@@ -123,6 +123,8 @@ export const Labels = Schema.Struct({
       hybrid: name,
       // Only pr.readyForPerson's: not one of the label set every flow declares.
       readyForPerson: name,
+      // Only the reviewer App's review flows': asks it for a review (#477).
+      review: name,
     }).annotate({ description: "The label names the SDK's blocks use, by what each means." }),
   ),
 });
@@ -130,7 +132,7 @@ export const Labels = Schema.Struct({
 // The label names, each one the flow's settings give over the repo's.
 export const labels = Effect.gen(function* () {
   const repo = yield* Repo;
-  const { readyForPerson: _, ...own } = (yield* read(Labels)).labels ?? {};
+  const { readyForPerson: _, review: __, ...own } = (yield* read(Labels)).labels ?? {};
 
   return { ...DEFAULT_LABEL_NAMES, ...repo.labels, ...own } satisfies LabelNames;
 });
@@ -151,6 +153,21 @@ export const readyForPersonLabel = Effect.map(readyForPerson, (label): FlowLabel
   name: label,
   color: "0e8a16",
   description: "Chernabog did its part; a person takes the next step, such as merging",
+}));
+
+// The label a person adds to a pull request to ask the reviewer App for a
+// review, which a pull request can't ask of an App (#477): chernabog:review,
+// unless the flow's settings name another (labels.review). The review run
+// takes it off as it starts.
+export const REVIEW_LABEL = "chernabog:review";
+
+export const reviewLabel = Effect.map(read(Labels), (own) => own.labels?.review ?? REVIEW_LABEL);
+
+// For the reviewer App's flows' labels, so `chernabog labels` creates it.
+export const reviewFlowLabel = Effect.map(reviewLabel, (label): FlowLabel => ({
+  name: label,
+  color: "1d76db",
+  description: "Asks the reviewer App to review this pull request",
 }));
 
 const LOOK = {

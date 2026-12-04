@@ -173,6 +173,13 @@ flows:
 
 A persona in machine config whose login is the reviewer App's bot, `chernabog-review[bot]`, holds a seat in a pool that names `app:reviewer`. A repo without `apps` runs as before, as personas.
 
+The `review` flow, run as the reviewer App, finds its own work, since no pull request can ask it. It reviews an open pull request when either:
+
+- its CI is green and its head has no `chernabog review` check from the App, or
+- a person added the `chernabog:review` label (`labels.review` renames it).
+
+It never reviews a pull request the App opened, or one a person has. The run sets its check to in progress and takes the label off. It then posts a real review as a person reviewer's run does, and completes the check: `success` for an approval, `action_required` for changes asked. A review that fails leaves the check failed, and the label asks for the review again. No CI verdict counts the check, so a branch rule may require it to merge.
+
 ### Agents by role
 
 `flows.<flow>.agent` sets the adapter for a whole flow. `flows.<flow>.agents` names adapters by role, for a flow whose steps play different parts, such as one that implements with Claude and reviews with Codex:

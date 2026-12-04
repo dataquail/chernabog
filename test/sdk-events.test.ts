@@ -80,7 +80,10 @@ describe("the catalogue's events", () => {
       "pr.conflicting": ["pull_request: closed"],
       "pr.mergedRecently": ["pull_request: closed"],
       "review.changesRequested": ["pull_request_review: submitted"],
-      "review.requested": ["pull_request: review_requested, ready_for_review"],
+      "review.requested": [
+        "pull_request: review_requested, ready_for_review",
+        "pull_request: labeled",
+      ],
       "review.requestedAgain": ["pull_request: review_requested"],
       "review.waitingElsewhere": [],
     });
@@ -181,6 +184,7 @@ describe("a flow's events", () => {
 
     expect(kinds(review.events)).toEqual([
       "pull_request: review_requested, ready_for_review",
+      "pull_request: labeled",
       "workflow_run: completed",
     ]);
     expect(review.readsPhases).toBe(true);
@@ -202,7 +206,11 @@ describe("a flow's events", () => {
     });
 
     expect(Option.map(Events.of(flow), (declared) => kinds(declared.events))).toEqual(
-      Option.some(["pull_request: review_requested, ready_for_review", "workflow_run: completed"]),
+      Option.some([
+        "pull_request: review_requested, ready_for_review",
+        "pull_request: labeled",
+        "workflow_run: completed",
+      ]),
     );
     expect(Option.map(Events.of(flow), (declared) => declared.readsPhases)).toEqual(
       Option.some(true),
@@ -286,7 +294,11 @@ describe("a flow's events", () => {
         readsPhases: true,
       }),
       review: Option.some({
-        events: ["pull_request: review_requested, ready_for_review", "workflow_run: completed"],
+        events: [
+          "pull_request: review_requested, ready_for_review",
+          "pull_request: labeled",
+          "workflow_run: completed",
+        ],
         readsPhases: true,
       }),
     });
@@ -313,7 +325,7 @@ describe("the workflow's on: block", () => {
     expect(wiring.on).toEqual({
       issue_comment: { types: ["created"] },
       issues: { types: ["labeled"] },
-      pull_request: { types: ["ready_for_review", "review_requested"] },
+      pull_request: { types: ["labeled", "ready_for_review", "review_requested"] },
       pull_request_review: { types: ["submitted"] },
       repository_dispatch: { types: ["chernabog-phase"] },
       workflow_run: { workflows: ["CI"], types: ["completed"] },

@@ -26,9 +26,23 @@ export const DEFAULT_POLICY: Policy = { gates: "required", optionalFailures: "ho
 
 const sorted = (names: ReadonlyArray<string>) => Arr.sort(Arr.dedupe(names), Order.String);
 
+// The check the reviewer App reports its review as (#477, #792). It is a
+// review, not CI: a branch rule may require it to merge, but no CI verdict
+// counts it, or the author would wait on a review that waits on its CI, and
+// changes asked would read as CI to fix.
+export const REVIEW_CHECK = "chernabog review";
+
+const withoutReview = (facts: CiChecks): CiChecks => ({
+  ...facts,
+  checks: facts.checks.filter((check) => check.name !== REVIEW_CHECK),
+  required: facts.required.filter((name) => name !== REVIEW_CHECK),
+});
+
 // The checks' verdict: red when a check that counts failed, pending while a
 // gating check hasn't passed (or none has reported at all), green otherwise.
-export const verdict = (facts: CiChecks, policy: Policy): CiState => {
+// The reviewer App's check is no CI check.
+export const verdict = (all: CiChecks, policy: Policy): CiState => {
+  const facts = withoutReview(all);
   const reported = facts.checks.map((check) => check.name);
   let gating = facts.required;
 
