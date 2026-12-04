@@ -6,18 +6,20 @@ import {
   Usage as UsageService,
 } from "@chernabog/core";
 import { expect, test } from "bun:test";
+import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 
 import { effect, effectAtHomeWith } from "../../../../../test/effect-test.ts";
 import { fixture } from "../../../../../test/fixtures.ts";
 import { HostEnvironment } from "../../../../platform/environment.ts";
-import { execTestLayer } from "../../../../platform/exec.ts";
-import { Home } from "../../../../platform/home.ts";
+import { Exec, execOk, execTestLayer } from "../../../../platform/exec.ts";
+import { Home, homePaths } from "../../../../platform/home.ts";
 import { DEFAULT_LIMITS } from "../../../../repo-config.ts";
 import { UsageLive } from "./sdk-live.ts";
 import {
@@ -27,9 +29,13 @@ import {
   isExpired,
   keychainServiceFor,
   parseUsageReading,
+  readingStands,
   readStoredOAuth,
+  readUsageLogLine,
   refreshByRunningClaude,
   runUsageGate,
+  statuslineSettings,
+  statuslineUsage,
   UsageResponse,
 } from "./usage-gate.ts";
 
@@ -384,7 +390,7 @@ effectWithToken("an expectedEmail the token cannot show fails closed", () =>
 );
 
 effectWithToken(
-  "a token account without usageGate none fails its gate with what to add, since the token cannot read usage",
+  "under the headless launcher a token account's gate fails with what to change, since claude -p reports no usage",
   () =>
     Effect.gen(function* () {
       const gate = runUsageGate(tokenAccount("CI_CLAUDE_TOKEN"), config, {
@@ -394,9 +400,222 @@ effectWithToken(
 
       const failed = yield* Effect.flip(gate);
       expect(failed.message).toMatch(
-        /logs in with a token, which cannot read usage; add usageGate: none/,
+        /only an interactive session reports, and the headless launcher runs claude -p; choose a launcher such as tmux, or add usageGate: none/,
       );
     }),
+);
+
+const hoursFromNow = (hours: number) =>
+  Math.round(DateTime.toEpochMillis(DateTime.add(DateTime.nowUnsafe(), { hours })) / 1000);
+
+// What Claude Code gives a statusline command once the session has heard from the API.
+const statusline = (fiveHour: number, sevenDay: number) =>
+  printJson({
+    model: { id: "claude-haiku-5-5" },
+    rate_limits: {
+      five_hour: { used_percentage: fiveHour, resets_at: hoursFromNow(3) },
+      seven_day: { used_percentage: sevenDay, resets_at: hoursFromNow(48) },
+    },
+  });
+
+test("a statusline reading counts a point more than it shows, and resets when it says, in the endpoint's shape", () => {
+  const read = statuslineUsage(
+    printJson({
+      rate_limits: {
+        five_hour: { used_percentage: 1, resets_at: 1796408400 },
+        seven_day: { used_percentage: 100, resets_at: 1796482800 },
+      },
+    }),
+  );
+
+  expect(read).toEqual(
+    Option.some({
+      five_hour: { utilization: 2, resets_at: "2026-12-04T18:20:00.000Z" },
+      seven_day: { utilization: 100, resets_at: "2026-12-05T15:00:00.000Z" },
+    }),
+  );
+});
+
+test("a statusline input before the session's first request, or missing a window, is no reading", () => {
+  expect(statuslineUsage(printJson({ model: { id: "claude-haiku-5-5" } }))).toEqual(Option.none());
+  expect(statuslineUsage('{"rate_limits":null}')).toEqual(Option.none());
+
+  expect(
+    statuslineUsage(
+      printJson({ rate_limits: { five_hour: { used_percentage: 3, resets_at: 1796408400 } } }),
+    ),
+  ).toEqual(Option.none());
+
+  expect(statuslineUsage("not json")).toEqual(Option.none());
+});
+
+// Real commands, for the statusline's own.
+const effectRunning = effectAtHomeWith(Exec.layer);
+
+effectRunning("the statusline command keeps what the session gives it, whole, in the file", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "statusline 'quoted' " });
+    const file = `${dir}/statusline.json`;
+
+    yield* execOk("/bin/sh", ["-c", statuslineSettings(file).statusLine.command], {
+      stdin: statusline(5, 40),
+    });
+
+    expect(yield* fs.readFileString(file)).toBe(statusline(5, 40));
+    expect(yield* fs.exists(`${file}.partial`)).toBe(false);
+  }),
+);
+
+const entry = (at: DateTime.Utc, resetsAt: DateTime.Utc) => ({
+  at: DateTime.formatIso(at),
+  five_hour: { utilization: 2, resets_at: DateTime.formatIso(resetsAt) },
+  seven_day: { utilization: 41, resets_at: "2099-01-01T00:00:00Z" },
+  launch: true,
+  reason: "room",
+});
+
+test("a reading stands for 10 minutes, until a window resets", () => {
+  const at = DateTime.makeUnsafe("2026-12-04T13:00:00Z");
+  const later = (minutes: number) => DateTime.add(at, { minutes });
+  const resetsSoon = DateTime.makeUnsafe("2026-12-04T13:05:00Z");
+  const resetsLater = DateTime.makeUnsafe("2026-12-04T18:00:00Z");
+
+  expect(readingStands(entry(at, resetsLater), later(9))).toBe(true);
+  expect(readingStands(entry(at, resetsLater), later(10))).toBe(false);
+  expect(readingStands(entry(at, resetsSoon), later(4))).toBe(true);
+  expect(readingStands(entry(at, resetsSoon), later(5))).toBe(false);
+  // A reading from the future (a clock moved back) doesn't stand.
+  expect(readingStands(entry(at, resetsLater), later(-1))).toBe(false);
+});
+
+// The probe's tmux session: what each call was.
+const probeCalls: Array<string> = [];
+
+const effectProbing = effectAtHomeWith(
+  Layer.mergeAll(
+    FetchHttpClient.layer,
+    HostEnvironment.fixed({ PATH: "/usr/bin", CI_CLAUDE_TOKEN: "ci-token" }, "linux"),
+    execTestLayer((command, args) => {
+      probeCalls.push([command, ...args.slice(0, 2)].join(" "));
+
+      return Option.some({ exitCode: 0, stdout: "", stderr: "" });
+    }),
+  ),
+  "linux",
+);
+
+// As Claude Code runs the statusline command once its session has an answer:
+// once the probe's session is launched, what it reports is in the file.
+const reportsOnceLaunched = (report: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = `${homePaths((yield* Home).root).sessions}/usage-ci`;
+
+    yield* fs
+      .exists(`${dir}/spec.json`)
+      .pipe(
+        Effect.repeat({ schedule: Schedule.spaced("20 millis"), until: (launched) => launched }),
+      );
+    yield* fs.writeFileString(`${dir}/statusline.json`, report);
+  }).pipe(Effect.forkScoped);
+
+const underTmux = {
+  launcher: { ...HEADLESS, name: "tmux", from: "machine config" as const },
+  cwd: "/code/demo",
+};
+
+const logged = (account: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const home = yield* Home;
+
+    const text = yield* fs
+      .readFileString(`${home.root}/usage-${account}.jsonl`)
+      .pipe(Effect.orElseSucceed(() => ""));
+
+    return text
+      .trim()
+      .split("\n")
+      .filter((line) => line.length > 0);
+  });
+
+effectProbing(
+  "a token account reads its usage from a short session's statusline, launches under the threshold and logs the reading",
+  () =>
+    Effect.gen(function* () {
+      probeCalls.length = 0;
+      yield* reportsOnceLaunched(statusline(10, 20));
+
+      const decision = yield* runUsageGate(tokenAccount("CI_CLAUDE_TOKEN"), config, underTmux);
+
+      expect(decision.launch).toBe(true);
+      expect(probeCalls).toContain("tmux new-session -d");
+      expect(probeCalls).toContain("tmux kill-session -t");
+      expect(probeCalls.filter((call) => call.startsWith("claude"))).toEqual([]);
+
+      const lines = yield* logged("ci");
+      expect(lines).toHaveLength(1);
+      expect(
+        Option.flatMap(Arr.head(lines), readUsageLogLine).pipe(Option.getOrThrow),
+      ).toMatchObject({
+        five_hour: { utilization: 11 },
+        seven_day: { utilization: 21 },
+        launch: true,
+      });
+    }),
+);
+
+effectProbing("a token account holds back over the five-hour ceiling", () =>
+  Effect.gen(function* () {
+    yield* reportsOnceLaunched(statusline(45, 20));
+
+    const decision = yield* runUsageGate(tokenAccount("CI_CLAUDE_TOKEN"), config, underTmux);
+
+    expect(decision.launch).toBe(false);
+  }),
+);
+
+effectProbing(
+  "a standing reading is decided on again without a session, and one whose window has reset is read anew",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* Home;
+      const log = `${home.root}/usage-ci.jsonl`;
+      const current = yield* DateTime.now;
+      const minutesAgo = (minutes: number) => DateTime.subtract(current, { minutes });
+      const inHours = (hours: number) => DateTime.add(current, { hours });
+      probeCalls.length = 0;
+      yield* reportsOnceLaunched(statusline(10, 20));
+
+      yield* fs.writeFileString(log, `${printJson(entry(minutesAgo(2), inHours(3)))}\n`);
+      yield* runUsageGate(tokenAccount("CI_CLAUDE_TOKEN"), config, underTmux);
+      expect(probeCalls).toEqual([]);
+      expect(yield* logged("ci")).toHaveLength(1);
+
+      yield* fs.writeFileString(log, `${printJson(entry(minutesAgo(2), minutesAgo(1)))}\n`);
+      yield* runUsageGate(tokenAccount("CI_CLAUDE_TOKEN"), config, underTmux);
+      expect(probeCalls).toContain("tmux new-session -d");
+      expect(yield* logged("ci")).toHaveLength(2);
+    }),
+);
+
+effectProbing("token gates that start together share one session's reading", () =>
+  Effect.gen(function* () {
+    probeCalls.length = 0;
+    yield* reportsOnceLaunched(statusline(10, 20));
+
+    const decisions = yield* Effect.forEach(
+      [1, 2, 3],
+      () => runUsageGate(tokenAccount("CI_CLAUDE_TOKEN"), config, underTmux),
+      { concurrency: 3 },
+    );
+
+    expect(decisions.map((decision) => decision.launch)).toEqual([true, true, true]);
+    expect(probeCalls.filter((call) => call === "tmux new-session -d")).toHaveLength(1);
+    expect(yield* logged("ci")).toHaveLength(1);
+  }),
 );
 
 const repoSettings = (account: RepoSettings["account"]): RepoSettings => ({

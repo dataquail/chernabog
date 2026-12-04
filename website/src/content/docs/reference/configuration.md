@@ -253,8 +253,8 @@ accounts:
   work: {}
   personal: { configDir: ~/.claude-personal, expectedEmail: you@example.com }
   # A host with no Claude login of its own, such as CI: the token from `claude setup-token`, in this variable.
-  # Such a token cannot read usage, so the account runs without the usage gate.
-  ci: { oauthTokenEnv: CLAUDE_CODE_OAUTH_TOKEN, usageGate: none }
+  # The usage gate reads its usage from a short session under the launcher; usageGate: none runs it ungated.
+  ci: { oauthTokenEnv: CLAUDE_CODE_OAUTH_TOKEN }
 concurrency: 1
 quietHours: "23:00-07:00"
 # The defaults, written out: a run's spoke past one of these ends, and its run fails.

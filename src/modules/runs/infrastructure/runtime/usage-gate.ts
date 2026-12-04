@@ -3,9 +3,11 @@
 
 import { createHash } from "node:crypto";
 
-import { type Account, type ResolvedLauncher, UsageError } from "@chernabog/core";
+import { type Account, printJson, type ResolvedLauncher, UsageError } from "@chernabog/core";
+import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
@@ -14,6 +16,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import {
   CLAUDE_OAUTH_TOKEN,
@@ -37,6 +40,7 @@ import {
 } from "../../domain/usage/usage.value-object.ts";
 import { API_KEYS } from "./agents/adapter.ts";
 import { type Launcher, launcherFor } from "./launchers.ts";
+import { shellQuote } from "./launchers/launcher.ts";
 import { LaunchSpecJson } from "./launchers/shim.ts";
 
 export { decideLaunch, type GateConfig, type LaunchDecision, type UsageReading };
@@ -191,20 +195,38 @@ const tokenRefreshed = (account: Account) =>
     return !isExpired(oauth, yield* DateTime.now);
   }).pipe(Effect.orElseSucceed(() => false));
 
-// The same one-line prompt as an ordinary session, closed once the token is fresh.
-const refreshInteractively = (account: Account, launcher: Launcher, cwd: string) =>
+// The directory in the home's sessions/ a short session keeps its files in.
+const shortSessionDir = (name: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const home = yield* Home;
-    const host = yield* HostEnvironment;
-    const dir = `${homePaths(home.root).sessions}/refresh-${account.name}`;
+    const dir = `${homePaths((yield* Home).root).sessions}/${name}`;
     yield* fs.makeDirectory(dir, { recursive: true });
+
+    return dir;
+  });
+
+// The one-line prompt as an ordinary session under the launcher, its files in
+// the short session's directory, with any further arguments for claude, closed
+// once done says so or after two minutes.
+const shortSession = <R>(options: {
+  readonly name: string;
+  readonly account: Account;
+  readonly launcher: Launcher;
+  readonly cwd: string;
+  readonly args: ReadonlyArray<string>;
+  readonly done: Effect.Effect<boolean, never, R>;
+}) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const host = yield* HostEnvironment;
+    const { account, cwd, launcher } = options;
+    const dir = yield* shortSessionDir(options.name);
     yield* fs.writeFileString(`${dir}/prompt.md`, REFRESH_PROMPT);
     const env = withVariables(accountEnv(account, host.variables), {}, API_KEYS);
 
     const spec = yield* Schema.encodeEffect(LaunchSpecJson)({
       command: "claude",
-      args: ["--model", "haiku", "--permission-mode", "auto"],
+      args: ["--model", "haiku", "--permission-mode", "auto", ...options.args],
       cwd,
       env,
       promptFile: `${dir}/prompt.md`,
@@ -213,18 +235,29 @@ const refreshInteractively = (account: Account, launcher: Launcher, cwd: string)
     yield* fs.writeFileString(`${dir}/spec.json`, spec);
 
     const handle = yield* launcher.start({
-      title: `chernabog-refresh-${account.name}`,
+      title: `chernabog-${options.name}`,
       cwd,
       command: [...selfCommand(), "__launch", `${dir}/spec.json`],
       log: (line) => Effect.logInfo(line),
     });
 
-    yield* tokenRefreshed(account).pipe(
-      Effect.repeat({ schedule: Schedule.spaced("2 seconds"), until: (fresh) => fresh }),
+    yield* options.done.pipe(
+      Effect.repeat({ schedule: Schedule.spaced("2 seconds"), until: (done) => done }),
       Effect.timeout("2 minutes"),
       Effect.ignore,
       Effect.ensuring(Effect.ignore(launcher.close(handle))),
     );
+  });
+
+// The same one-line prompt as an ordinary session, closed once the token is fresh.
+const refreshInteractively = (account: Account, launcher: Launcher, cwd: string) =>
+  shortSession({
+    name: `refresh-${account.name}`,
+    account,
+    launcher,
+    cwd,
+    args: [],
+    done: tokenRefreshed(account),
   }).pipe(
     Effect.mapError(
       (error) =>
@@ -328,21 +361,205 @@ export const ungated = (account: Account): LaunchDecision => ({
   reason: `the ${account.name} account runs without a usage gate (usageGate: none)`,
 });
 
-export const runUsageGate = (account: Account, gate: GateConfig, refresh: TokenRefresh) =>
-  Effect.gen(function* () {
-    // A setup-token token lacks the user:profile scope the usage endpoint needs.
-    if (Option.isSome(account.oauthTokenEnv)) {
-      return yield* new UsageError({
-        message: `the ${account.name} account logs in with a token, which cannot read usage; add usageGate: none to it to run without the gate`,
-      });
-    }
+// A window as Claude Code gives it to a statusline command: the share used, in
+// whole percent, and when it resets, in epoch seconds.
+const StatuslineWindow = Schema.Struct({
+  used_percentage: Schema.Finite,
+  resets_at: Schema.Finite,
+});
 
-    const response = yield* fetchUsage(yield* freshAccessToken(account, refresh));
+// What a statusline command is given on stdin, as far as the gate reads it.
+// Claude Code fills rate_limits from the anthropic-ratelimit-unified-* headers
+// of the session's own responses, which a setup-token token gets as any login
+// does, so it is absent until the session's first request (#788).
+const StatuslineInput = Schema.fromJsonString(
+  Schema.Struct({
+    rate_limits: Schema.optionalKey(
+      Schema.NullOr(
+        Schema.Struct({
+          five_hour: Schema.optionalKey(Schema.NullOr(StatuslineWindow)),
+          seven_day: Schema.optionalKey(Schema.NullOr(StatuslineWindow)),
+        }),
+      ),
+    ),
+  }),
+);
+
+// The usage endpoint rounds a window's use up (40.3 % is 41) and the statusline
+// doesn't (it showed 40), so a statusline reading counts one point more, never
+// less cautious than the endpoint.
+const statuslineWindow = (reported: typeof StatuslineWindow.Type): typeof UsageWindowWire.Type => ({
+  utilization: Math.min(100, reported.used_percentage + 1),
+  resets_at: DateTime.formatIso(DateTime.makeUnsafe(reported.resets_at * 1000)),
+});
+
+// A statusline command's input as a usage reading, in the endpoint's shape;
+// none until the session has heard both windows from the API. Its own request
+// starts any window that wasn't running, so a reading with one missing isn't
+// taken as nothing used.
+export const statuslineUsage = (text: string): Option.Option<UsageResponse> =>
+  Schema.decodeOption(StatuslineInput)(text).pipe(
+    Option.flatMap((input) => Option.fromNullishOr(input.rate_limits)),
+    Option.flatMap((limits) =>
+      Option.all({
+        five_hour: Option.map(Option.fromNullishOr(limits.five_hour), statuslineWindow),
+        seven_day: Option.map(Option.fromNullishOr(limits.seven_day), statuslineWindow),
+      }),
+    ),
+  );
+
+// The statusline setting that keeps what the session reports in file, replaced
+// whole so a reader never sees half of it.
+export const statuslineSettings = (file: string) => {
+  const partial = `${file}.partial`;
+
+  return {
+    statusLine: {
+      type: "command",
+      command: `cat > ${shellQuote(partial)} && mv ${shellQuote(partial)} ${shellQuote(file)}`,
+    },
+  };
+};
+
+const noInteractiveSession = (account: Account, launcher: string) =>
+  new UsageError({
+    message: `the ${account.name} account logs in with a token, whose usage only an interactive session reports, and the ${launcher} launcher runs claude -p; choose a launcher such as tmux, or add usageGate: none to the account`,
+  });
+
+// A token account's usage, from the one-line prompt run as a short session
+// under the repo's launcher, its statusline keeping what the session reports.
+// A token can't read the usage endpoint (#788), and `claude -p` runs no
+// statusline, so the headless launcher can't read it either.
+export const probeUsage = (account: Account, refresh: TokenRefresh) =>
+  Effect.gen(function* () {
+    const launcher = yield* Effect.fromOption(launcherFor(refresh.launcher)).pipe(
+      Effect.mapError(() => noInteractiveSession(account, refresh.launcher.name)),
+    );
+
+    const fs = yield* FileSystem.FileSystem;
+    const name = `usage-${account.name}`;
+    const dir = yield* shortSessionDir(name);
+    const reported = `${dir}/statusline.json`;
+    yield* fs.remove(reported, { force: true });
+    yield* fs.writeFileString(`${dir}/settings.json`, printJson(statuslineSettings(reported)));
+
+    const reading = fs.readFileString(reported).pipe(
+      Effect.option,
+      Effect.map((text) => Option.flatMap(text, statuslineUsage)),
+    );
+
+    yield* shortSession({
+      name,
+      account,
+      launcher,
+      cwd: refresh.cwd,
+      args: ["--settings", `${dir}/settings.json`],
+      done: Effect.map(reading, Option.isSome),
+    }).pipe(
+      Effect.mapError(
+        (error) =>
+          new UsageError({
+            message: `reading the ${account.name} account's usage in ${launcher.name}: ${error.message}`,
+          }),
+      ),
+    );
+
+    return yield* reading.pipe(
+      Effect.flatMap(Effect.fromOption),
+      Effect.mapError(
+        () =>
+          new UsageError({
+            message: `the ${account.name} account's session in ${launcher.name} reported no usage within 2 minutes`,
+          }),
+      ),
+    );
+  });
+
+// How long a token account's reading is decided on again before another probe.
+export const READING_KEPT = Duration.minutes(10);
+
+// Whether a logged reading still stands: taken under READING_KEPT ago, and no
+// window has reset since, which would leave its use counted twice.
+export const readingStands = (entry: UsageLogEntry, now: DateTime.Utc) => {
+  const recent = Option.exists(
+    DateTime.make(entry.at),
+    (taken) =>
+      DateTime.isLessThanOrEqualTo(taken, now) &&
+      Duration.isLessThan(DateTime.distance(taken, now), READING_KEPT),
+  );
+
+  const resetSince = [entry.five_hour, entry.seven_day].some((window) =>
+    Option.exists(
+      Option.flatMap(Option.fromNullishOr(window.resets_at), (at) => DateTime.make(at)),
+      (resetsAt) => DateTime.isLessThanOrEqualTo(resetsAt, now),
+    ),
+  );
+
+  return recent && !resetSince;
+};
+
+// The account's last logged reading, while it stands.
+const standingReading = (account: Account, now: DateTime.Utc) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const home = yield* Home;
+
+    const log = yield* fs
+      .readFileString(homePaths(home.root).usageLog(account.name))
+      .pipe(Effect.option);
+
+    return Option.flatMap(log, (text) =>
+      Arr.last(text.trim().split("\n")).pipe(
+        Option.flatMap(readUsageLogLine),
+        Option.filter((entry) => readingStands(entry, now)),
+      ),
+    );
+  });
+
+const decideAndLog = (account: Account, response: UsageResponse, gate: GateConfig) =>
+  Effect.gen(function* () {
     const now = yield* DateTime.now;
     const decision = decideLaunch(yield* parseUsageReading(response, now), gate, now);
     yield* logUsage(account, response, decision);
 
     return decision;
+  });
+
+// One token account's gate at a time in this process, as flows tick together:
+// its probe has one session name, and a gate that waited decides on the
+// reading the one before it took.
+const tokenGates = new Map<string, Semaphore.Semaphore>();
+
+const oneTokenGateAtATime = (account: Account) => {
+  const held = tokenGates.get(account.name) ?? Semaphore.makeUnsafe(1);
+  tokenGates.set(account.name, held);
+
+  return Semaphore.withPermit(held);
+};
+
+// A token account decides on its last reading while it stands, not logging it
+// again so that it ages, and otherwise probes.
+const tokenGate = (account: Account, gate: GateConfig, refresh: TokenRefresh) =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const standing = yield* standingReading(account, now);
+
+    if (Option.isSome(standing)) {
+      return decideLaunch(yield* parseUsageReading(standing.value, now), gate, now);
+    }
+
+    return yield* decideAndLog(account, yield* probeUsage(account, refresh), gate);
+  }).pipe(oneTokenGateAtATime(account));
+
+export const runUsageGate = (account: Account, gate: GateConfig, refresh: TokenRefresh) =>
+  Option.match(account.oauthTokenEnv, {
+    onSome: () => tokenGate(account, gate, refresh),
+    onNone: () =>
+      Effect.gen(function* () {
+        const response = yield* fetchUsage(yield* freshAccessToken(account, refresh));
+
+        return yield* decideAndLog(account, response, gate);
+      }),
   }).pipe(Effect.mapError(usageError));
 
 const AuthStatus = Schema.fromJsonString(

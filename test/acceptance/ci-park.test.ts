@@ -150,6 +150,8 @@ describe("a CI job waiting on its pull request's CI", () => {
     expect(labelled.matrix).toEqual([
       { flow: "implement", persona: "alice", item: `issue-${issue}` },
     ]);
+    // The plan gated implement on the token's usage, read from a short session.
+    expect(sandbox.usageProbes()).toContain("usage-probe token");
 
     const first = await run(labelled.matrix[0] ?? { flow: "", persona: "", item: "" });
 

@@ -115,9 +115,8 @@ export const refusalOf = (variables: Environment, homeHasState: boolean): Option
 // The machine config a job's home starts from when the workflow gives it
 // none: the checkout, enrolled for the job's flows (a run job's one, the plan
 // job's every CI flow), with claude on the subscription token and under tmux.
-// The account has no usage gate: a setup-token token can't read usage, and
-// the gate refuses to try, so with one every plan would hold every flow back.
-// checkAccount still runs.
+// The account has the usage gate, which reads a token's usage from a short
+// session's statusline under tmux (#788), and checkAccount runs.
 //
 // The flows act as the implicit persona, the job's GH_TOKEN, unless config
 // names their Apps (#477): then each App's login is a persona whose token is
@@ -143,7 +142,7 @@ export const ciMachineConfig = (options: {
   };
 
   const base = {
-    accounts: { ci: { oauthTokenEnv: OAUTH_TOKEN_ENV, usageGate: "none" } },
+    accounts: { ci: { oauthTokenEnv: OAUTH_TOKEN_ENV } },
     launcher: "tmux",
   };
 

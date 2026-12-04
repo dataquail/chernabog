@@ -48,7 +48,7 @@ describe("ciPersonaOf", () => {
 });
 
 describe("ciMachineConfig", () => {
-  test("enrolls the checkout for the one flow, on the subscription token with no usage gate, which a token cannot read, under tmux", () => {
+  test("enrolls the checkout for the one flow, on the subscription token, under tmux", () => {
     expect(
       ciMachineConfig({
         slug: "dataquail/chernabog-rehearsal",
@@ -57,7 +57,7 @@ describe("ciMachineConfig", () => {
         apps: {},
       }),
     ).toEqual({
-      accounts: { ci: { oauthTokenEnv: OAUTH_TOKEN_ENV, usageGate: "none" } },
+      accounts: { ci: { oauthTokenEnv: OAUTH_TOKEN_ENV } },
       launcher: "tmux",
       repos: [
         {
@@ -73,10 +73,9 @@ describe("ciMachineConfig", () => {
 });
 
 describe("ciMachineConfig, as machine config reads it", () => {
-  // A setup-token token can't read usage, and the gate refuses to read it from
-  // a token account: without usageGate none, every plan holds every flow back.
-  test("is one account, on the subscription token, that launches without the usage gate", () => {
-    const file = Schema.decodeUnknownSync(MachineConfigFile)(
+  // The gate reads a token's usage from a short session's statusline (#788).
+  test("is one account, on the subscription token, gated on its usage", () => {
+    const file = Schema.decodeSync(MachineConfigFile)(
       ciMachineConfig({
         slug: "dataquail/chernabog-rehearsal",
         checkout: "/w",
@@ -92,7 +91,7 @@ describe("ciMachineConfig, as machine config reads it", () => {
     }));
 
     expect(accounts).toEqual([
-      { name: "ci", usageGate: "none", oauthTokenEnv: Option.some(OAUTH_TOKEN_ENV) },
+      { name: "ci", usageGate: "usage", oauthTokenEnv: Option.some(OAUTH_TOKEN_ENV) },
     ]);
   });
 });
@@ -137,7 +136,7 @@ describe("ciMachineConfig with the repo's GitHub Apps (#477)", () => {
   });
 
   test("a run job's home has only its flow's App", () => {
-    const file = Schema.decodeUnknownSync(MachineConfigFile)(
+    const file = Schema.decodeSync(MachineConfigFile)(
       ciMachineConfig({ slug: "acme/widgets", checkout: "/w", flows: ["review"], apps }),
     );
 
