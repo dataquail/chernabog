@@ -310,7 +310,7 @@ effect(
     }),
 );
 
-// GitHub answering each request by its method and path, and the requests it got.
+// An App persona, whom GitHub would refuse to assign.
 const asApp = answering(403, Option.some({ message: "Forbidden" }), {
   ...settings,
   persona: "acme-author[bot]",
@@ -346,6 +346,7 @@ effect("a person is assigned to the issue it picks up", () =>
   ),
 );
 
+// GitHub answering each request by its method and path, and the requests it got.
 const routing = (answer: (method: string, path: string) => { body: Json; status: number }) => {
   const requests: Array<string> = [];
 
