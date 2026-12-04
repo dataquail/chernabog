@@ -484,6 +484,62 @@ const routesOf = (events: ReadonlyArray<Events.WakingEvent>) =>
     },
   ).routes;
 
+describe("an App persona's own events", () => {
+  const routes = Events.workflowOn(
+    [
+      {
+        flow: "review",
+        personas: ["chernabog-review[bot]"],
+        declared: {
+          events: [Events.pullRequestLabelled, Events.commentCreated],
+          readsPhases: false,
+        },
+      },
+    ],
+    { ciWorkflows: [] },
+  ).routes;
+
+  const woken: ReadonlyArray<Events.Woken> = [
+    {
+      flow: "review",
+      persona: "chernabog-review[bot]",
+      item: { kind: "pull-request", number: 12 },
+    },
+  ];
+
+  const labelledBy = (login: string) =>
+    Events.wokenBy(routes, "pull_request", {
+      action: "labeled",
+      label: { name: "chernabog:review" },
+      pull_request: { number: 12, author_association: "NONE" },
+      sender: { login },
+    });
+
+  test("one the App caused, as its bot, doesn't wake it", () => {
+    expect(labelledBy("chernabog-review[bot]")).toEqual([]);
+  });
+
+  test("another App's, or a person's, does", () => {
+    expect(labelledBy("chernabog-author[bot]")).toEqual(woken);
+    expect(labelledBy("maintainer")).toEqual(woken);
+  });
+
+  test("a comment the App posted through a person's token doesn't wake it either", () => {
+    const commented = (slug: string) =>
+      Events.wokenBy(routes, "issue_comment", {
+        action: "created",
+        issue: { number: 12 },
+        comment: { author_association: "MEMBER", performed_via_github_app: { slug } },
+        sender: { login: "maintainer" },
+      });
+
+    expect(commented("chernabog-review")).toEqual([]);
+    expect(commented("chernabog-author")).toEqual([
+      { flow: "review", persona: "chernabog-review[bot]", item: { kind: "issue", number: 12 } },
+    ]);
+  });
+});
+
 describe("each declaration's guards", () => {
   const pullRequestBy = (action: string, association: string) => ({
     action,
@@ -506,6 +562,20 @@ describe("each declaration's guards", () => {
         Events.wokenBy(routes, "pull_request", pullRequestBy("review_requested", "NONE")),
       ).toEqual([]);
     }
+  });
+
+  test("a label on a pull request wakes the flow that declares it, whoever wrote the pull request", () => {
+    const routes = routesOf([Events.pullRequestLabelled]);
+
+    expect(
+      Events.wokenBy(routes, "pull_request", {
+        ...pullRequestBy("labeled", "NONE"),
+        label: { name: "chernabog:review" },
+      }),
+    ).toEqual(woken);
+    expect(Events.wokenBy(routes, "pull_request", pullRequestBy("unlabeled", "MEMBER"))).toEqual(
+      [],
+    );
   });
 
   test("a draft marked ready wakes only when the repo trusts its author", () => {

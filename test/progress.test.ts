@@ -63,14 +63,15 @@ describe("PhaseWriter", () => {
       [
         "0eee9982-bb65-4a62-b603-25023ad948cb",
         "data-quail",
+        "chernabog-review[bot]",
         "observer:review.changesRequested",
       ].map((writer) => decodes(PhaseWriter, writer)),
-    ).toEqual([true, true, true]);
+    ).toEqual([true, true, true, true]);
     expect(
-      ["", "run\nTrailer: x", "two words", ":leading", "a".repeat(129)].map((writer) =>
+      ["", "run\nTrailer: x", "two words", ":leading", "[bot]", "a".repeat(129)].map((writer) =>
         decodes(PhaseWriter, writer),
       ),
-    ).toEqual([false, false, false, false, false]);
+    ).toEqual([false, false, false, false, false, false]);
   });
 });
 
