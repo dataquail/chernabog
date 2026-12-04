@@ -30,7 +30,14 @@ import { HostEnvironment } from "../../platform/environment.ts";
 import { Home, homePaths } from "../../platform/home.ts";
 import { VERSION } from "../../platform/version.ts";
 import { appsCommand } from "./ci-apps.main.ts";
-import { CI_LEASE_TTL, CI_STOP_AFTER, ciMachineConfig, runInCi, writeJson } from "./ci-run.main.ts";
+import {
+  CI_LEASE_TTL,
+  CI_STOP_AFTER,
+  ciMachineConfig,
+  claudeSeed,
+  runInCi,
+  writeJson,
+} from "./ci-run.main.ts";
 
 const EventPayload = Schema.fromJsonString(Schema.Json);
 
@@ -136,8 +143,8 @@ export type CiWorkflowAccess = Pick<CiConfigAccess<never>, "ciOf" | "workflowFil
 
 // A runner's home, which the workflow gives no machine config: one written
 // from the job's environment, enrolling the checkout for every flow its
-// config runs in CI, as the job's GH_TOKEN. Never outside Actions, where the
-// home is a person's.
+// config runs in CI, as the job's GH_TOKEN, and ~/.claude.json seeded when it
+// has none. Never outside Actions, where the home is a person's.
 const prepareRunnerHome = (
   variables: Readonly<Record<string, string>>,
   ciOf: CiConfigAccess<never>["ciOf"],
@@ -152,6 +159,13 @@ const prepareRunnerHome = (
 
     if (!onActions || Option.isNone(slug) || Option.isNone(checkout)) {
       return;
+    }
+
+    // The usage gate's session starts at its prompt, in the checkout.
+    const claudeJson = `${home.user}/.claude.json`;
+
+    if (!(yield* fs.exists(claudeJson))) {
+      yield* writeJson(claudeJson, claudeSeed([checkout.value]));
     }
 
     if (yield* fs.exists(paths.machineConfig)) {

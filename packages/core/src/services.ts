@@ -68,7 +68,7 @@ export type Board = typeof Board.Type;
 // configDir none is the agent's default home (~/.claude, ~/.codex).
 // oauthTokenEnv names the environment variable holding a Claude login token
 // (from `claude setup-token`), for a host with no login of its own, such as CI.
-// usageGate none launches without reading usage, which such a token cannot.
+// usageGate none launches without reading usage.
 export const UsageGateMode = Schema.Literals(["usage", "none"]);
 
 export type UsageGateMode = typeof UsageGateMode.Type;

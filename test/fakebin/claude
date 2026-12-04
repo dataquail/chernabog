@@ -8,6 +8,7 @@
 // loopback alone, POSTing the hook's input with its headers' $VARs taken from
 // its env, or a command hook, run by sh with the input on stdin), and
 // keeps running until killed.
+// The usage gate's probe, the one-line prompt with a statusline: see below; FAKE_CLAUDE_RATE_LIMITS is what it reports.
 // FAKE_CLAUDE_HANG_ONCE: if this file exists, remove it and hang, so a test can kill the run.
 // FAKE_CLAUDE_WOKEN_AFTER: after answering, a background task wakes the session and it ends in a text-only result.
 // FAKE_CLAUDE_SKIP_ANSWER_ONCE: if this file exists, remove it and stop once without writing the answer.
@@ -62,6 +63,26 @@ const resuming = args.includes('--resume');
 // Headless reads the prompt on stdin; interactive takes it as the last argument.
 const prompt = headless ? await Bun.stdin.text() : (args.at(-1) ?? '');
 const cwd = process.cwd();
+
+// The usage gate's probe (#788): the one-line prompt, interactive, with a
+// statusline in --settings. Once it has "answered", it gives the statusline
+// command the rate limits a real session's first response brings, as Claude
+// Code does: $FAKE_CLAUDE_RATE_LIMITS, or little used. Then it idles until its
+// terminal closes, touching nothing.
+const probeSettings = !headless && flag('--settings') ? JSON.parse(readFileSync(flag('--settings')!, 'utf8')) : {};
+if (prompt === 'Reply with OK.' && probeSettings.statusLine?.type === 'command') {
+  if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, `usage-probe ${process.env.CLAUDE_CODE_OAUTH_TOKEN ? 'token' : 'login'}\n`);
+  const hour = 3600;
+  const now = Math.floor(Date.now() / 1000);
+  const rateLimits = process.env.FAKE_CLAUDE_RATE_LIMITS
+    ? JSON.parse(process.env.FAKE_CLAUDE_RATE_LIMITS)
+    : { five_hour: { used_percentage: 3, resets_at: now + 4 * hour }, seven_day: { used_percentage: 20, resets_at: now + 96 * hour } };
+  const statuslineInput = (limits: unknown) => JSON.stringify({ session_id: 'probe', cwd, model: { id: 'claude-haiku-5-5' }, rate_limits: limits });
+  spawnSync('/bin/sh', ['-c', probeSettings.statusLine.command], { cwd, input: statuslineInput(null) });
+  spawnSync('/bin/sh', ['-c', probeSettings.statusLine.command], { cwd, input: statuslineInput(rateLimits) });
+  await Bun.sleep(5 * 60_000);
+  process.exit(0);
+}
 
 if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, `${resuming ? 'resume' : 'start'} ${sessionId} ${headless ? '-p' : 'interactive'} ${JSON.stringify(prompt.slice(0, 60))}\n`);
 // The GitHub token the session would act with.

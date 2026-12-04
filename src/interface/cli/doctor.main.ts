@@ -359,11 +359,6 @@ export const doctor = Effect.gen(function* () {
         `the ${account.name} account has its token${who}; Claude checks it when a session starts`,
         `${account.oauthTokenEnv.value}=$(claude setup-token)`,
       );
-      check(
-        account.usageGate === "none",
-        `the ${account.name} account runs without a usage gate, which its token cannot read`,
-        `add usageGate: none to the ${account.name} account`,
-      );
       continue;
     }
 
@@ -872,6 +867,18 @@ export const doctor = Effect.gen(function* () {
 
         if (Option.isNone(launcherFor(settings.launcher))) {
           check(true, `${name}${asSuffix(persona)}: runs use claude -p (launcher headless)`, "");
+
+          // Only an interactive session reports a token's usage (#788).
+          if (
+            Option.isSome(settings.account.oauthTokenEnv) &&
+            settings.account.usageGate === "usage"
+          ) {
+            check(
+              false,
+              `${name}${asSuffix(persona)}: the ${settings.account.name} account's usage gate needs an interactive launcher, since its token's usage is read from a session's statusline`,
+              `choose a launcher such as tmux, or add usageGate: none to the ${settings.account.name} account`,
+            );
+          }
 
           continue;
         }

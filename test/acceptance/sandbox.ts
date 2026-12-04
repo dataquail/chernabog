@@ -635,8 +635,14 @@ process.stdout.write(Schema.encodeSync(SpokeHandOverJson)({ run, item }));
   // answers an interactive session sent to the session API in answerCalls.
   const claudeCalls = () =>
     callsIn(claudeLog).filter(
-      (line) => !line.startsWith("stop-hook ") && !line.startsWith("answer "),
+      (line) =>
+        !line.startsWith("stop-hook ") &&
+        !line.startsWith("answer ") &&
+        !line.startsWith("usage-probe "),
     );
+
+  // The usage gate's sessions for a token account, which read its usage (#788).
+  const usageProbes = () => callsIn(claudeLog).filter((line) => line.startsWith("usage-probe "));
 
   const hookCalls = () => callsIn(claudeLog).filter((line) => line.startsWith("stop-hook "));
   const answerCalls = () => callsIn(claudeLog).filter((line) => line.startsWith("answer "));
@@ -819,6 +825,7 @@ process.stdout.write(Schema.encodeSync(SpokeHandOverJson)({ run, item }));
     recordRun,
     anotherMachine,
     claudeCalls,
+    usageProbes,
     hookCalls,
     answerCalls,
     tmuxCalls,
