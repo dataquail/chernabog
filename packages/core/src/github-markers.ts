@@ -41,12 +41,17 @@ export const claimLabel = define(
 );
 
 // The persona's assignment to an issue, taken off. Unassigning someone not
-// assigned is not an error.
+// assigned is not an error. An App's bot (`<slug>[bot]`) is never assigned,
+// since GitHub assigns no bot, so there is nothing to take off.
 export const assignment = define(
   "chernabog/assignment",
   Schema.Struct({ number: Schema.Finite, login: Schema.String }),
   (args) =>
     Effect.gen(function* () {
+      if (args.login.endsWith("[bot]")) {
+        return;
+      }
+
       const repo = yield* Repo;
 
       yield* (yield* GitHub).request(

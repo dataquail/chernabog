@@ -790,19 +790,25 @@ export const GitHubLive = (settings: RepoSettings): Layer.Layer<GitHub, never, G
             onNone: () => Effect.void,
             onSome: (board) => provide(moveIssueToStatus(repo, number, board, status)),
           }),
+        // GitHub assigns no App's bot (#796): for an App persona the
+        // assignment, a marker for people, is left out, and the claim ref
+        // still says who holds the issue.
         assignSelf: (number) =>
-          self.pipe(
-            Effect.flatMap((user) =>
-              provide(
-                githubSend(
-                  "POST",
-                  path(`/issues/${number}/assignees`),
-                  Option.some({ assignees: [user] }),
-                ),
+          Effect.gen(function* () {
+            const user = yield* self;
+
+            if (user.endsWith("[bot]")) {
+              return;
+            }
+
+            yield* provide(
+              githubSend(
+                "POST",
+                path(`/issues/${number}/assignees`),
+                Option.some({ assignees: [user] }),
               ),
-            ),
-            Effect.asVoid,
-          ),
+            );
+          }),
         login: self,
         branchSha,
         createBranch,

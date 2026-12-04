@@ -311,6 +311,41 @@ effect(
 );
 
 // GitHub answering each request by its method and path, and the requests it got.
+const asApp = answering(403, Option.some({ message: "Forbidden" }), {
+  ...settings,
+  persona: "acme-author[bot]",
+});
+
+effect("an App persona is never assigned to an issue, since GitHub assigns no bot", () =>
+  GitHub.use((service) => service.assignSelf(3)).pipe(
+    Effect.tap(() =>
+      Effect.sync(() => {
+        expect(asApp.requests).toEqual([]);
+      }),
+    ),
+    Effect.provide(asApp.layer),
+  ),
+);
+
+const asPerson = answering(201, Option.some({}), { ...settings, persona: "alice" });
+
+effect("a person is assigned to the issue it picks up", () =>
+  GitHub.use((service) => service.assignSelf(3)).pipe(
+    Effect.tap(() =>
+      Effect.sync(() => {
+        expect(asPerson.requests.map((sent) => [sent.method, sent.path, sent.body])).toEqual([
+          [
+            "POST",
+            "/repos/dataquail/demo/issues/3/assignees",
+            Option.some({ assignees: ["alice"] }),
+          ],
+        ]);
+      }),
+    ),
+    Effect.provide(asPerson.layer),
+  ),
+);
+
 const routing = (answer: (method: string, path: string) => { body: Json; status: number }) => {
   const requests: Array<string> = [];
 
