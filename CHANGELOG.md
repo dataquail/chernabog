@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.20.0](https://github.com/dataquail/chernabog/compare/v0.19.1...v0.20.0) (2026-12-04)
+
+
+### Features
+
+* **core:** the GitHub port makes and moves check runs, and says which App made a check ([#790](https://github.com/dataquail/chernabog/issues/790)) ([#797](https://github.com/dataquail/chernabog/issues/797)) ([1cbc530](https://github.com/dataquail/chernabog/commit/1cbc530cc0fe02b74cb738f5ccbdd585f830e627))
+* **doctor:** check the GitHub Apps' setup ([#795](https://github.com/dataquail/chernabog/issues/795)) ([#803](https://github.com/dataquail/chernabog/issues/803)) ([970c2bd](https://github.com/dataquail/chernabog/commit/970c2bd761c6e991a12d01564b62ac395b6d5786))
+* **recipes:** the author lands what the reviewer App approved ([#794](https://github.com/dataquail/chernabog/issues/794)) ([#802](https://github.com/dataquail/chernabog/issues/802)) ([78dd12d](https://github.com/dataquail/chernabog/commit/78dd12dce4ba624d9cf7079372bd6fad960ac0cf))
+* **sdk:** an App persona's own events don't wake it, and a pull request's label does ([#791](https://github.com/dataquail/chernabog/issues/791)) ([#798](https://github.com/dataquail/chernabog/issues/798)) ([e8f466b](https://github.com/dataquail/chernabog/commit/e8f466ba2424826111617c0062019df10fad746b))
+* **sdk:** the reviewer App re-reviews a new head, and its label asks for a review from scratch ([#801](https://github.com/dataquail/chernabog/issues/801)) ([00b355a](https://github.com/dataquail/chernabog/commit/00b355ac705b2813f664bc5ffb43426e48a45140))
+* **sdk:** the reviewer App reviews by its check, found by CI and its label ([#792](https://github.com/dataquail/chernabog/issues/792)) ([#800](https://github.com/dataquail/chernabog/issues/800)) ([85a94ba](https://github.com/dataquail/chernabog/commit/85a94bae34ac9fc88c141865b16cc7ea68021d48))
+
+
+### Bug Fixes
+
+* **accounts:** set-token takes the token out of setup-token's screen and refuses what a session can't send ([#786](https://github.com/dataquail/chernabog/issues/786)) ([1183f3d](https://github.com/dataquail/chernabog/commit/1183f3dd5e2ee71a9b07c0772ddd10b78615a9b0)), closes [#777](https://github.com/dataquail/chernabog/issues/777)
+* **recipes:** an epic reads its layers again when the review flow merged one it was landing ([#784](https://github.com/dataquail/chernabog/issues/784)) ([178a465](https://github.com/dataquail/chernabog/commit/178a4656b7f6841337bff12d2f9a1a1a0e849cda))
+* **recipes:** recipes add --import moves the package of an already imported flow to dependencies ([#779](https://github.com/dataquail/chernabog/issues/779)) ([e051e1b](https://github.com/dataquail/chernabog/commit/e051e1bfa68cfdfd20affcb80f8c1a2328f2a754))
+* **runs:** a run's own released claim is no takeover, and a lost run lets go of its claims ([#783](https://github.com/dataquail/chernabog/issues/783)) ([1e08288](https://github.com/dataquail/chernabog/commit/1e08288c538ffb415242b5a0ea375620c12cd5d3))
+* **sdk:** merge an approved auto:ship pull request once its pending checks pass ([#785](https://github.com/dataquail/chernabog/issues/785)) ([d383aca](https://github.com/dataquail/chernabog/commit/d383acae83d8cccf607a5947579f5342f5c57ea4)), closes [#759](https://github.com/dataquail/chernabog/issues/759)
+* **usage:** gate a token account on the usage an interactive session reports ([#789](https://github.com/dataquail/chernabog/issues/789)) ([0f9ab3a](https://github.com/dataquail/chernabog/commit/0f9ab3a10888d3675537fa8ed7b9073675a5d364))
+
 ## [0.19.1](https://github.com/dataquail/chernabog/compare/v0.19.0...v0.19.1) (2026-11-29)
 
 

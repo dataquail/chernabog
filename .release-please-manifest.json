@@ -1,6 +1,6 @@
 {
-  ".": "0.19.1",
-  "packages/core": "2.0.0",
-  "packages/sdk": "0.14.0",
-  "packages/recipes": "0.7.0"
+  ".": "0.20.0",
+  "packages/core": "2.1.0",
+  "packages/sdk": "0.15.0",
+  "packages/recipes": "0.8.0"
 }

@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.1.0](https://github.com/dataquail/chernabog/compare/core-v2.0.0...core-v2.1.0) (2026-12-04)
+
+
+### Features
+
+* **core:** the GitHub port makes and moves check runs, and says which App made a check ([#790](https://github.com/dataquail/chernabog/issues/790)) ([#797](https://github.com/dataquail/chernabog/issues/797)) ([1cbc530](https://github.com/dataquail/chernabog/commit/1cbc530cc0fe02b74cb738f5ccbdd585f830e627))
+* **sdk:** an App persona's own events don't wake it, and a pull request's label does ([#791](https://github.com/dataquail/chernabog/issues/791)) ([#798](https://github.com/dataquail/chernabog/issues/798)) ([e8f466b](https://github.com/dataquail/chernabog/commit/e8f466ba2424826111617c0062019df10fad746b))
+
+
+### Bug Fixes
+
+* **runs:** a run's own released claim is no takeover, and a lost run lets go of its claims ([#783](https://github.com/dataquail/chernabog/issues/783)) ([1e08288](https://github.com/dataquail/chernabog/commit/1e08288c538ffb415242b5a0ea375620c12cd5d3))
+* **usage:** gate a token account on the usage an interactive session reports ([#789](https://github.com/dataquail/chernabog/issues/789)) ([0f9ab3a](https://github.com/dataquail/chernabog/commit/0f9ab3a10888d3675537fa8ed7b9073675a5d364))
+
 ## [2.0.0](https://github.com/dataquail/chernabog/compare/core-v1.4.0...core-v2.0.0) (2026-11-29)
 
 
