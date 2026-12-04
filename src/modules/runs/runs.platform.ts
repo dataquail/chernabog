@@ -133,6 +133,13 @@ export {
   sessionFilesIn,
 } from "./infrastructure/runtime/agents/session-files.ts";
 export { checkAnswer, stopHook } from "./infrastructure/runtime/agents/stop-hook.ts";
+export {
+  type AppFinding,
+  type AppRequests,
+  appRequests,
+  type AppsToCheck,
+  checkAppsSetup,
+} from "./infrastructure/runtime/apps-setup.ts";
 export { type CiEvent, type CiPlanResult, planCi } from "./infrastructure/runtime/ci-plan.ts";
 export {
   ciWorkflowFor,
