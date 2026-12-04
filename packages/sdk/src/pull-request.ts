@@ -1028,6 +1028,61 @@ export const readyForPerson = (pullRequest: number, message: string) =>
     Schema.String,
   );
 
+// The key a land run takes an approved pull request up under: apart from
+// review's pr-<n> and re-review's pr-<n>-<more>, whose held merges are theirs.
+export const landKey = (pullRequest: number) => `land-pr-${pullRequest}`;
+
+// The author's side of a reviewer App's approval (#477, #794): open
+// pull requests this persona opened, on the automated path (auto:ship), whose
+// record says a reviewer App approved their current head, as `land-pr-<n>`,
+// for the land flow to merge. A person reviewer's approval isn't one: their
+// review run merges it, as before. One another run owns, or a person has, is
+// left alone.
+export const approvedToLand = Effect.gen(function* () {
+  const github = yield* GitHub;
+  const me = yield* github.login;
+  const labelNames = yield* Settings.labels;
+  const { apps } = yield* Settings.reviewers;
+  const all = yield* Phases.records;
+  const items: Array<WorkItem> = [];
+
+  for (const pull of yield* github.openPullRequests) {
+    const approvedByApp = Option.exists(
+      Phases.recordOf(all, Phases.pullRequestItem(pull.number)),
+      (found) =>
+        found.phase === Phases.PHASES.pullRequest.approved &&
+        Option.exists(
+          Phases.reviewOf(found),
+          (review) =>
+            review.sha === pull.headSha &&
+            apps.some((app) => sameLogin(app.login, review.reviewer)),
+        ),
+    );
+
+    if (!approvedByApp || !sameLogin(pull.author, me) || !ships(pull, labelNames)) {
+      continue;
+    }
+
+    if (Option.isSome(yield* owner(pull.number))) {
+      continue;
+    }
+
+    items.push({
+      key: landKey(pull.number),
+      title: pull.title,
+      url: pull.url,
+      // A review item's data, as Review.pullRequestOf reads it.
+      data: {
+        pullRequest: pull.number,
+        headRef: pull.headRef,
+        agentWritten: pull.headRef.startsWith("auto/"),
+      },
+    });
+  }
+
+  return items;
+});
+
 // Whether this persona is one of the team's reviewer Apps (app:<role> in
 // reviewers:), which reviews but never merges: the author does (#477, #794).
 const isReviewerApp = Effect.gen(function* () {

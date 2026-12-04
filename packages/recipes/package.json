@@ -36,6 +36,11 @@
         ],
         "docs": "https://dataquail.github.io/chernabog/recipes/review/"
       },
+      "land": {
+        "description": "Merges the persona's own auto:ship pull requests that the team's reviewer App approved, which never merges itself",
+        "flow": "flows/land.ts",
+        "docs": "https://dataquail.github.io/chernabog/recipes/land/"
+      },
       "re-review": {
         "description": "Reviews again when asked, in its own review session; approves, or hands the pull request to a person",
         "flow": "flows/re-review.ts",
