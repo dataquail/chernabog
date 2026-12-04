@@ -11,6 +11,7 @@ import {
   activity,
   adapterFor,
   Agent,
+  type AppIdentity,
   type DoctorCheck,
   Git,
   GitHub,
@@ -36,6 +37,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as Ci from "./ci.ts";
 import { RECHECK } from "./default-prompts.ts";
 import { type CiWait, heldOnCi, sessionIdFor } from "./implement.ts";
 import type { Observed } from "./ledger-check.ts";
@@ -116,6 +118,51 @@ const sameLogin = (left: string, right: string) => left.toLowerCase() === right.
 // flow that uses it, or any block that reviews, requires ReviewerSeat.
 export const reviewerLogin = ReviewerSeat.use((seat) => seat.login);
 
+// The team's reviewer App this persona is (app:<role> in reviewers:), by its
+// login: none for a person, or an App not in the pool. A pull request can't
+// ask an App for a review, so the App reviews through its check (#477).
+export const reviewerApp = Effect.gen(function* () {
+  const me = yield* reviewerLogin;
+  const { apps } = yield* Settings.reviewers;
+
+  return Arr.findFirst(apps, (app) => sameLogin(app.login, me));
+});
+
+// The reviewer App's own check on a commit, newest first.
+const ownChecks = (app: AppIdentity, sha: string) =>
+  GitHub.use((github) => github.checkRuns(sha, { name: Ci.REVIEW_CHECK })).pipe(
+    Effect.map((runs) => runs.filter((run) => Option.contains(run.app, app.slug))),
+  );
+
+// Whether a pull request asks the reviewer App for a review: one a person
+// labelled with the review label, or one whose CI is green with no check of
+// the App's on its head. Never one the App opened. One a person has is left
+// to them by its record (askedOf), as a review request's is.
+const asksApp = (pull: PullRequest, app: AppIdentity) =>
+  Effect.gen(function* () {
+    if (sameLogin(pull.author, app.login)) {
+      return false;
+    }
+
+    if (pull.labels.includes(yield* Settings.reviewLabel)) {
+      return true;
+    }
+
+    if ((yield* ownChecks(app, pull.headSha)).length > 0) {
+      return false;
+    }
+
+    return (yield* Ci.pullRequestState(pull.number)).state === "green";
+  });
+
+// Whether a pull request asks this persona for a review: by GitHub's review
+// request, or, for the reviewer App, by its label or its CI.
+const asksFor = (pull: PullRequest, me: string, app: Option.Option<AppIdentity>) =>
+  Option.match(app, {
+    onNone: () => Effect.succeed(pull.requestedReviewers.some((login) => sameLogin(login, me))),
+    onSome: (own) => asksApp(pull, own),
+  });
+
 // An open pull request that asks this persona for a review, and its record,
 // none for one with no phase recorded, such as one a person opened.
 export type ReviewRequest = {
@@ -124,16 +171,18 @@ export type ReviewRequest = {
 };
 
 // Open pull requests that ask this persona for a review, each with its
-// record. One a run of another flow owns is left out. It requires the
-// persona's seat in the reviewer pool.
+// record: by GitHub's review request, or, for the reviewer App, which can't
+// be asked, by its label or its CI (asksApp). One a run of another flow owns
+// is left out. It requires the persona's seat in the reviewer pool.
 export const reviewRequests = Effect.gen(function* () {
   const github = yield* GitHub;
   const me = yield* reviewerLogin;
+  const app = yield* reviewerApp;
   const all = yield* Phases.records;
   const found: Array<ReviewRequest> = [];
 
   for (const pull of yield* github.openPullRequests) {
-    if (!pull.requestedReviewers.some((login) => sameLogin(login, me))) {
+    if (!(yield* asksFor(pull, me, app))) {
       continue;
     }
 
@@ -684,13 +733,95 @@ const postReview = (
     yield* github.comment(pull.number, `${heading} at \`${pull.headSha.slice(0, 7)}\`.`);
   });
 
-const reviewAndPost = (pullRequest: number, round: number, role: Option.Option<string>) =>
+// The reviewer App's check on the pull request's head, opened for a review
+// and in progress, with the review label taken off: the App's own on the head
+// when there is one, as a retry's or a review asked again by the label, else
+// a new one, queued first. None for a persona that isn't the reviewer App.
+const openReviewCheck = (pull: PullRequest) =>
   Effect.gen(function* () {
     const github = yield* GitHub;
-    const repo = yield* Repo;
-    const rules = yield* Settings.rules;
-    const run = yield* Run;
-    const pull = yield* github.pullRequest(pullRequest);
+    const label = yield* Settings.reviewLabel;
+    const app = yield* reviewerApp;
+
+    if (Option.isNone(app)) {
+      return Option.none<number>();
+    }
+
+    if (pull.labels.includes(label)) {
+      yield* github.removeLabel(pull.number, label);
+    }
+
+    const id = yield* Option.match(Arr.head(yield* ownChecks(app.value, pull.headSha)), {
+      onSome: (run) => Effect.succeed(run.id),
+      onNone: () =>
+        Effect.map(
+          github.createCheckRun({
+            name: Ci.REVIEW_CHECK,
+            headSha: pull.headSha,
+            status: "queued",
+          }),
+          (run) => run.id,
+        ),
+    });
+
+    yield* github.updateCheckRun(id, {
+      status: "in_progress",
+      output: { title: "Reviewing", summary: `Reviewing \`${pull.headSha.slice(0, 7)}\`.` },
+    });
+
+    return Option.some(id);
+  });
+
+const conclusionOf = (verdict: Verdict["verdict"]) => {
+  if (verdict === "approve") {
+    return "success";
+  }
+
+  return "action_required";
+};
+
+// Completes the reviewer App's check with the review's verdict, once the
+// review is recorded and posted, so the check never says what the record
+// doesn't: success for an approval, action required for changes asked.
+const closeReviewCheck = (check: Option.Option<number>, heading: string, verdict: Verdict) =>
+  Effect.forEach(Option.toArray(check), (id) =>
+    GitHub.use((github) =>
+      github.updateCheckRun(id, {
+        status: "completed",
+        conclusion: conclusionOf(verdict.verdict),
+        output: { title: heading, summary: verdict.summary },
+      }),
+    ),
+  );
+
+// A review that fails leaves its check failed, saying why, rather than in
+// progress for good; the review label asks for it again.
+const failReviewCheck = (check: Option.Option<number>, why: string) =>
+  Effect.forEach(Option.toArray(check), (id) =>
+    GitHub.use((github) =>
+      github.updateCheckRun(id, {
+        status: "completed",
+        conclusion: "failure",
+        output: { title: "The review failed", summary: why },
+      }),
+    ),
+  ).pipe(Effect.ignore);
+
+const reviewing = (
+  pull: PullRequest,
+  round: number,
+  role: Option.Option<string>,
+  check: Option.Option<number>,
+  context: {
+    readonly github: GitHub["Service"];
+    readonly repo: Repo["Service"];
+    readonly rules: Effect.Success<typeof Settings.rules>;
+    readonly run: Run["Service"];
+  },
+) =>
+  Effect.gen(function* () {
+    const { github, repo, rules, run } = context;
+    const pullRequest = pull.number;
 
     const worktree = yield* (yield* Worktree).checkout(
       `review-pr-${pullRequest}`,
@@ -732,12 +863,14 @@ const reviewAndPost = (pullRequest: number, round: number, role: Option.Option<s
 
     const by = Option.getOrElse(adapter, () => repo.agent);
     const me = yield* reviewerLogin;
+    const heading = headingFor(verdict.verdict, by);
     yield* postReview(
       pull,
       { sha: pull.headSha, round, verdict: verdict.verdict, reviewer: me, sessionId, adapter: by },
       verdict,
-      headingFor(verdict.verdict, by),
+      heading,
     );
+    yield* closeReviewCheck(check, heading, verdict);
 
     return {
       verdict: verdict.verdict,
@@ -748,6 +881,20 @@ const reviewAndPost = (pullRequest: number, round: number, role: Option.Option<s
       sessionId,
       adapter: by,
     };
+  });
+
+const reviewAndPost = (pullRequest: number, round: number, role: Option.Option<string>) =>
+  Effect.gen(function* () {
+    const github = yield* GitHub;
+    const repo = yield* Repo;
+    const rules = yield* Settings.rules;
+    const run = yield* Run;
+    const pull = yield* github.pullRequest(pullRequest);
+    const check = yield* openReviewCheck(pull);
+
+    return yield* reviewing(pull, round, role, check, { github, repo, rules, run }).pipe(
+      Effect.tapError((failed) => failReviewCheck(check, failed.message)),
+    );
   });
 
 // One review of the pull request's current head, in a detached worktree, in a

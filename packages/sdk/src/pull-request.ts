@@ -1028,13 +1028,27 @@ export const readyForPerson = (pullRequest: number, message: string) =>
     Schema.String,
   );
 
+// Whether this persona is one of the team's reviewer Apps (app:<role> in
+// reviewers:), which reviews but never merges: the author does (#477, #794).
+const isReviewerApp = Effect.gen(function* () {
+  const login = yield* (yield* GitHub).login;
+  const { apps } = yield* Settings.reviewers;
+
+  return apps.some((app) => sameLogin(app.login, login));
+});
+
 // Whether chernabog may merge the pull request, as `ships` decides it,
-// read once in an activity so a replay decides the same.
+// read once in an activity so a replay decides the same. Never as the
+// reviewer App, whose approval the author merges on.
 export const shipping = (pullRequest: number) =>
   activity(
     `ships-pr-${pullRequest}`,
     Effect.gen(function* () {
       const labelNames = yield* Settings.labels;
+
+      if (yield* isReviewerApp) {
+        return false;
+      }
 
       return ships(yield* (yield* GitHub).pullRequest(pullRequest), labelNames);
     }),

@@ -1069,6 +1069,8 @@ export const sources = sourcesElsewhere.and("blocks.ts", {
         settings: Routing.Settings.fields,
         doctor: [Review.reviewerCheck],
         ownWork: true,
+        // The label that asks the reviewer App for a review.
+        namedLabels: [Settings.reviewFlowLabel],
       },
     }),
     {
@@ -1083,7 +1085,7 @@ export const sources = sourcesElsewhere.and("blocks.ts", {
           ],
         },
       ],
-      events: [Events.reviewRequested],
+      events: [Events.reviewRequested, Events.pullRequestLabelled],
     },
   ),
 

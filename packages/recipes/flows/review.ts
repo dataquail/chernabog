@@ -148,7 +148,11 @@ const settings = Schema.Struct({
 });
 
 const flow = defineFlow({
-  labels: Settings.declaredLabels,
+  // With the label that asks the reviewer App for a review (Settings.reviewLabel).
+  labels: Effect.map(
+    Effect.all([Settings.declaredLabels, Settings.reviewFlowLabel]),
+    ([declared, review]) => [...declared, review],
+  ),
   settings,
   trigger,
   concurrency: 1,
@@ -162,10 +166,12 @@ const flow = defineFlow({
 });
 
 // The GitHub events that can change what its trigger finds, so it wakes in CI
-// rather than only on the schedule: a review asked of someone, and CI finishing
-// on a base, which wakes a run holding a merge. Its trigger reads each pull
-// request's phase, so a phase event wakes it too.
+// rather than only on the schedule: a review asked of someone, a pull request
+// labelled to ask the reviewer App, and CI finishing, on a base, which wakes
+// a run holding a merge, or on a pull request's head, which the reviewer App
+// reviews once it's green. Its trigger reads each pull request's phase, so a
+// phase event wakes it too.
 export default Events.declare(flow, {
-  events: [Events.reviewRequested, Events.ciCompleted],
+  events: [Events.reviewRequested, Events.pullRequestLabelled, Events.ciCompleted],
   readsPhases: true,
 });
