@@ -1494,8 +1494,6 @@ export const checkChanged = (
     }),
   );
 
-// Says why on the pull request, and asks the reviewer to review again,
-// outside an activity, for a block that asks under a name of its own.
 // Asks a reviewer again by GitHub's review request: never a reviewer App,
 // which GitHub can't ask. Its new head asks it, by its check (#793).
 const askReviewer = (pullRequest: number, reviewer: string) =>
@@ -1509,6 +1507,8 @@ const askReviewer = (pullRequest: number, reviewer: string) =>
     yield* (yield* GitHub).requestReviewers(pullRequest, [reviewer]);
   });
 
+// Says why on the pull request, and asks the reviewer to review again,
+// outside an activity, for a block that asks under a name of its own.
 export const requestAgain = (pullRequest: number, reviewer: string, said: string) =>
   Effect.gen(function* () {
     const github = yield* GitHub;
