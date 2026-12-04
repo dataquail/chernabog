@@ -1264,6 +1264,38 @@ export type CiCheck = {
     readonly state: "pending" | "passed" | "failed";
     readonly required: boolean;
     readonly url: string;
+    readonly app?: string;
+};
+export type CheckRunStatus = "queued" | "in_progress" | "completed";
+export type CheckRunConclusion = "success" | "failure" | "neutral" | "cancelled" | "skipped" | "timed_out" | "action_required" | "stale";
+export type CheckRunOutput = {
+    readonly title: string;
+    readonly summary: string;
+};
+export type CheckRun = {
+    readonly id: number;
+    readonly name: string;
+    readonly headSha: string;
+    readonly status: CheckRunStatus;
+    readonly conclusion: Option.Option<CheckRunConclusion>;
+    readonly app: Option.Option<string>;
+    readonly detailsUrl: Option.Option<string>;
+};
+export type NewCheckRun = {
+    readonly name: string;
+    readonly headSha: string;
+    readonly status: "queued" | "in_progress";
+    readonly detailsUrl?: string;
+    readonly output?: CheckRunOutput;
+};
+export type CheckRunUpdate = ({
+    readonly status: "queued" | "in_progress";
+} | {
+    readonly status: "completed";
+    readonly conclusion: CheckRunConclusion;
+}) & {
+    readonly detailsUrl?: string;
+    readonly output?: CheckRunOutput;
 };
 export type CiChecks = {
     readonly headSha: string;
@@ -1327,6 +1359,11 @@ declare const GitHub_base: Context.ServiceClass<GitHub, "@chernabog/sdk/GitHub",
     commitCiState(sha: string, options?: CommitCiOptions): Effect.Effect<CiReport, GitHubError>;
     branchCiState(branch: string): Effect.Effect<CiReport, GitHubError>;
     ciFailureDetails(run: CiFailedRun): Effect.Effect<CiFailureDetails, GitHubError>;
+    checkRuns(sha: string, options?: {
+        readonly name?: string;
+    }): Effect.Effect<ReadonlyArray<CheckRun>, GitHubError>;
+    createCheckRun(check: NewCheckRun): Effect.Effect<CheckRun, GitHubError>;
+    updateCheckRun(id: number, update: CheckRunUpdate): Effect.Effect<CheckRun, GitHubError>;
     pullRequestFiles(pullRequest: number): Effect.Effect<ReadonlyArray<string>, GitHubError>;
     treeFiles(commitSha: string, directory: string): Effect.Effect<ReadonlyArray<TreeFile>, GitHubError>;
     closedPullRequestsLabelled(label: string): Effect.Effect<ReadonlyArray<PullRequest>, GitHubError>;
@@ -1377,6 +1414,11 @@ export declare const GitHubCapability: Capabilities.Capability<{
     commitCiState(sha: string, options?: CommitCiOptions): Effect.Effect<CiReport, GitHubError>;
     branchCiState(branch: string): Effect.Effect<CiReport, GitHubError>;
     ciFailureDetails(run: CiFailedRun): Effect.Effect<CiFailureDetails, GitHubError>;
+    checkRuns(sha: string, options?: {
+        readonly name?: string;
+    }): Effect.Effect<ReadonlyArray<CheckRun>, GitHubError>;
+    createCheckRun(check: NewCheckRun): Effect.Effect<CheckRun, GitHubError>;
+    updateCheckRun(id: number, update: CheckRunUpdate): Effect.Effect<CheckRun, GitHubError>;
     pullRequestFiles(pullRequest: number): Effect.Effect<ReadonlyArray<string>, GitHubError>;
     treeFiles(commitSha: string, directory: string): Effect.Effect<ReadonlyArray<TreeFile>, GitHubError>;
     closedPullRequestsLabelled(label: string): Effect.Effect<ReadonlyArray<PullRequest>, GitHubError>;
@@ -1399,6 +1441,8 @@ export declare const GitHubCapability: Capabilities.Capability<{
     openPullRequest: (pullRequest: NewPullRequest) => Effect.Effect<PullRequest, GitHubError, never>;
     review: (pullRequest: number, review: NewReview) => Effect.Effect<void, GitHubError | PullRequestClosed, never>;
     merge: (pullRequest: number, merge: MergeRequest) => Effect.Effect<Merged, GitHubError | MergeRefused | PullRequestClosed, never>;
+    createCheckRun: (check: NewCheckRun) => Effect.Effect<CheckRun, GitHubError, never>;
+    updateCheckRun: (_: number, update: CheckRunUpdate) => Effect.Effect<CheckRun, GitHubError, never>;
     request: (method: "DELETE" | "GET" | "PATCH" | "POST" | "PUT", path: string, body: Option.Option<Schema.Json>) => Effect.Effect<Schema.Json, GitHubError, never>;
 }>;
 declare const Git_base: Context.ServiceClass<Git, "@chernabog/sdk/Git", {

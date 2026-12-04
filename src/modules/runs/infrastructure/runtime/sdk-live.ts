@@ -62,6 +62,7 @@ import {
   type GitHubTokens,
 } from "../../../../platform/github-auth.ts";
 import { Home, homePaths } from "../../../../platform/home.ts";
+import { createCheckRun, readCheckRuns, updateCheckRun } from "./check-runs.ts";
 import {
   readBranchCiState,
   readCiChecks,
@@ -861,6 +862,10 @@ export const GitHubLive = (settings: RepoSettings): Layer.Layer<GitHub, never, G
           provide(readCommitCiState(repo, sha, Option.fromUndefinedOr(options.event))),
         branchCiState: (branch) => provide(readBranchCiState(repo, branch)),
         ciFailureDetails: (run) => provide(readCiFailureDetails(repo, run)),
+        checkRuns: (sha, options = {}) =>
+          provide(readCheckRuns(repo, sha, Option.fromUndefinedOr(options.name))),
+        createCheckRun: (check) => provide(createCheckRun(repo, check)),
+        updateCheckRun: (id, update) => provide(updateCheckRun(repo, id, update)),
         pullRequestFiles: (pullRequest) =>
           provide(
             githubGetAllPages(

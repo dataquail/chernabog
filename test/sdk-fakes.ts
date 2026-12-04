@@ -8,6 +8,9 @@ import {
   Agent,
   AgentError,
   type AgentRequest,
+  type CheckRun,
+  type CheckRunConclusion,
+  type CheckRunUpdate,
   type CiCheck,
   type CiChecks,
   type CiReport,
@@ -214,6 +217,32 @@ export type MergeFake = {
   stateAfterPush: Option.Option<string>;
 };
 
+// The App a login acts as, by its slug: an App's bot is <slug>[bot].
+const appOf = (login: string) => Option.fromNullishOr(/^(.+)\[bot\]$/.exec(login)?.[1]);
+
+const PASSING: ReadonlyArray<string> = ["success", "neutral", "skipped"];
+
+const checkStateOf = (run: CheckRun): CiCheck["state"] => {
+  if (run.status !== "completed") {
+    return "pending";
+  }
+
+  if (Option.exists(run.conclusion, (conclusion) => PASSING.includes(conclusion))) {
+    return "passed";
+  }
+
+  return "failed";
+};
+
+// A check run's conclusion once an update completes it.
+const concludedOf = (update: CheckRunUpdate): Option.Option<CheckRunConclusion> => {
+  if (update.status === "completed") {
+    return Option.some(update.conclusion);
+  }
+
+  return Option.none();
+};
+
 // The checks a verdict stands for, every one required: green is one passing
 // check, red its failed checks, pending the checks it waits on.
 const checksOf = (ci: CiState, headSha: string): CiChecks => {
@@ -290,6 +319,29 @@ export const makeFake = (
   };
 
   const submitted: Array<SubmittedReview> = [];
+  // The check runs made here (#790), oldest first, each as the App that made it.
+  const checkRuns: Array<CheckRun> = [];
+
+  // The newest run of each App check on a commit, as ciChecks reports it.
+  const appChecksOn = (sha: string): ReadonlyArray<CiCheck> => {
+    const newest = new Map<string, CheckRun>();
+
+    for (const run of checkRuns) {
+      if (run.headSha === sha) {
+        newest.set(run.name, run);
+      }
+    }
+
+    return [...newest.values()].map((run) => ({
+      name: run.name,
+      kind: "check-run",
+      state: checkStateOf(run),
+      required: false,
+      url: Option.getOrElse(run.detailsUrl, () => ""),
+      ...Option.match(run.app, { onNone: () => ({}), onSome: (app) => ({ app }) }),
+    }));
+  };
+
   // What a test runs as GitHub takes a review, before it's submitted: to see
   // what the store holds at that moment.
   const reviewing = { hooks: new Array<Effect.Effect<void>>() };
@@ -1056,11 +1108,13 @@ export const makeFake = (
         ),
       ciState: () => Effect.sync(() => merge.ci),
       ciChecks: () =>
-        Effect.sync(() =>
-          Option.getOrElse(merge.checks, () =>
+        Effect.sync(() => {
+          const read = Option.getOrElse(merge.checks, () =>
             checksOf(merge.ciReads.shift() ?? merge.ci, git.head),
-          ),
-        ),
+          );
+
+          return { ...read, checks: [...read.checks, ...appChecksOn(read.headSha)] };
+        }),
       // A commit's CI is its own when a test sets it; otherwise it and a
       // branch's read as the pull request's, with no links to failed runs.
       commitCiState: (sha) =>
@@ -1082,6 +1136,77 @@ export const makeFake = (
           url: run.url,
           logTail: Option.fromUndefinedOr(logTails.get(run.url)),
         })),
+      checkRuns: (sha, options = {}) =>
+        Effect.sync(() =>
+          checkRuns
+            .filter(
+              (run) =>
+                run.headSha === sha &&
+                Option.match(Option.fromUndefinedOr(options.name), {
+                  onNone: () => true,
+                  onSome: (name) => run.name === name,
+                }),
+            )
+            .toReversed(),
+        ),
+      // Only an App can make a check run, as GitHub refuses any other token.
+      createCheckRun: (check) =>
+        Effect.suspend(() =>
+          Option.match(appOf(people.me), {
+            onNone: () =>
+              Effect.fail(
+                new GitHubError({
+                  message: "403: You must authenticate via a GitHub App to create a check run",
+                }),
+              ),
+            onSome: (app) =>
+              Effect.sync(() => {
+                const run: CheckRun = {
+                  id: checkRuns.length + 1,
+                  name: check.name,
+                  headSha: check.headSha,
+                  status: check.status,
+                  conclusion: Option.none(),
+                  app: Option.some(app),
+                  detailsUrl: Option.fromUndefinedOr(check.detailsUrl),
+                };
+
+                checkRuns.push(run);
+
+                return run;
+              }),
+          }),
+        ),
+      // Only the App that made a check run can change it.
+      updateCheckRun: (id, update) =>
+        Effect.suspend(() => {
+          const index = checkRuns.findIndex(
+            (run) =>
+              run.id === id &&
+              Option.exists(appOf(people.me), (app) => Option.contains(run.app, app)),
+          );
+
+          return Option.match(Option.fromUndefinedOr(checkRuns[index]), {
+            onNone: () =>
+              Effect.fail(new GitHubError({ message: `403: check run ${id} isn't this App's` })),
+            onSome: (found) =>
+              Effect.sync(() => {
+                const updated: CheckRun = {
+                  ...found,
+                  status: update.status,
+                  conclusion: concludedOf(update),
+                  detailsUrl: Option.orElse(
+                    Option.fromUndefinedOr(update.detailsUrl),
+                    () => found.detailsUrl,
+                  ),
+                };
+
+                checkRuns[index] = updated;
+
+                return updated;
+              }),
+          });
+        }),
       pullRequestFiles: () => Effect.sync(() => merge.files),
       treeFiles: (sha, directory) =>
         Effect.sync(() =>
@@ -1472,6 +1597,7 @@ export const makeFake = (
     comment,
     people,
     submitted,
+    checkRuns,
     reviewing,
     acts,
     trees,

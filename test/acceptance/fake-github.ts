@@ -139,21 +139,35 @@ const PullJson = Schema.Struct({
   requested_reviewers: Schema.Array(Schema.Struct({ login: Schema.String })),
 });
 
-const CheckRunsJson = Schema.Struct({
-  check_runs: Schema.Array(
-    Schema.Struct({
-      id: Schema.Finite,
-      name: Schema.String,
-      status: Schema.String,
-      conclusion: Schema.OptionFromNullOr(Schema.String),
-      started_at: Schema.OptionFromNullOr(Schema.String),
-      completed_at: Schema.OptionFromNullOr(Schema.String),
-      html_url: Schema.String,
-      check_suite: Schema.Struct({ id: Schema.Finite }),
-      app: Schema.Struct({ slug: Schema.String }),
-    }),
-  ),
+const CheckRunJson = Schema.Struct({
+  id: Schema.Finite,
+  name: Schema.String,
+  status: Schema.String,
+  conclusion: Schema.OptionFromNullOr(Schema.String),
+  started_at: Schema.OptionFromNullOr(Schema.String),
+  completed_at: Schema.OptionFromNullOr(Schema.String),
+  html_url: Schema.String,
+  check_suite: Schema.Struct({ id: Schema.Finite }),
+  app: Schema.Struct({ slug: Schema.String }),
+  head_sha: Schema.optionalKey(Schema.String),
+  details_url: Schema.optionalKey(Schema.OptionFromNullOr(Schema.String)),
 });
+
+const CheckRunsJson = Schema.Struct({ check_runs: Schema.Array(CheckRunJson) });
+
+type CheckRunJson = typeof CheckRunJson.Type;
+
+// A check run an App makes or changes through the API (#790).
+const CheckRunBody = Schema.Struct({
+  name: Schema.optionalKey(Schema.String),
+  head_sha: Schema.optionalKey(Schema.String),
+  status: Schema.optionalKey(Schema.String),
+  conclusion: Schema.optionalKey(Schema.String),
+  details_url: Schema.optionalKey(Schema.String),
+});
+
+// The App a login acts as: an App's bot is <slug>[bot].
+const appSlugOf = (login: string) => Option.fromNullishOr(/^(.+)\[bot\]$/.exec(login)?.[1]);
 
 const WorkflowRunJson = Schema.Struct({
   id: Schema.Finite,
@@ -1390,7 +1404,8 @@ export const startFakeGitHub = (options: {
   const runUrl = (run: FakeWorkflowRun) =>
     `https://github.com/${options.slug}/actions/runs/${run.id}`;
 
-  const checkRuns = (args: Args) => {
+  // The workflows' check runs on a commit, or the one every commit has.
+  const workflowCheckRuns = (args: Args): ReadonlyArray<CheckRunJson> => {
     const run = {
       id: 1,
       name: "test",
@@ -1399,32 +1414,29 @@ export const startFakeGitHub = (options: {
       html_url: `https://github.com/${options.slug}/runs/1`,
       check_suite: { id: 1 },
       app: { slug: "github-actions" },
+      head_sha: args.params[0] ?? "",
     };
 
     const onSha = workflowRuns.filter((workflowRun) => workflowRun.headSha === args.params[0]);
 
     if (onSha.length > 0) {
-      return encoded(CheckRunsJson, {
-        check_runs: onSha.map((workflowRun) => ({
-          ...run,
-          id: jobIdOf(workflowRun),
-          name: workflowRun.name,
-          status: workflowRun.status,
-          conclusion: workflowRun.conclusion,
-          html_url: `${runUrl(workflowRun)}/job/${jobIdOf(workflowRun)}`,
-          check_suite: { id: workflowRun.id },
-        })),
-      });
+      return onSha.map((workflowRun) => ({
+        ...run,
+        id: jobIdOf(workflowRun),
+        name: workflowRun.name,
+        status: workflowRun.status,
+        conclusion: workflowRun.conclusion,
+        html_url: `${runUrl(workflowRun)}/job/${jobIdOf(workflowRun)}`,
+        check_suite: { id: workflowRun.id },
+      }));
     }
 
     if (checks === "none") {
-      return encoded(CheckRunsJson, { check_runs: [] });
+      return [];
     }
 
     if (checks === "pending") {
-      return encoded(CheckRunsJson, {
-        check_runs: [{ ...run, status: "in_progress", conclusion: Option.none() }],
-      });
+      return [{ ...run, status: "in_progress", conclusion: Option.none() }];
     }
 
     const conclusion = Option.some(
@@ -1434,7 +1446,84 @@ export const startFakeGitHub = (options: {
       ),
     );
 
-    return encoded(CheckRunsJson, { check_runs: [{ ...run, status: "completed", conclusion }] });
+    return [{ ...run, status: "completed", conclusion }];
+  };
+
+  // The check runs Apps made through the API, oldest first.
+  const madeCheckRuns: Array<CheckRunJson> = [];
+
+  const checkRunMade = (run: CheckRunJson, status = 200) => encoded(CheckRunJson, run, status);
+
+  // Only an App can make a check run.
+  const createCheckRun = withBody(CheckRunBody, (body, args) =>
+    Option.match(appSlugOf(args.login), {
+      onNone: () => json({ message: "You must authenticate via a GitHub App." }, 403),
+      onSome: (slug) => {
+        const id = 9000 + madeCheckRuns.length;
+
+        const run: CheckRunJson = {
+          id,
+          name: body.name ?? "",
+          head_sha: body.head_sha ?? "",
+          status: body.status ?? "queued",
+          conclusion: Option.fromUndefinedOr(body.conclusion),
+          started_at: Option.none(),
+          completed_at: Option.none(),
+          html_url: `https://github.com/${options.slug}/runs/${id}`,
+          check_suite: { id },
+          app: { slug },
+          details_url: Option.fromUndefinedOr(body.details_url),
+        };
+
+        madeCheckRuns.push(run);
+
+        return checkRunMade(run, 201);
+      },
+    }),
+  );
+
+  // Only the App that made a check run can change it.
+  const updateCheckRun = withBody(CheckRunBody, (body, args) => {
+    const index = madeCheckRuns.findIndex(
+      (run) => run.id === numberParam(args) && Option.contains(appSlugOf(args.login), run.app.slug),
+    );
+
+    return Option.match(Option.fromUndefinedOr(madeCheckRuns[index]), {
+      onNone: () => json({ message: "Not Found" }, 404),
+      onSome: (found) => {
+        const run: CheckRunJson = {
+          ...found,
+          status: body.status ?? found.status,
+          conclusion: Option.orElse(
+            Option.fromUndefinedOr(body.conclusion),
+            () => found.conclusion,
+          ),
+          details_url: Option.orElse(Option.fromUndefinedOr(body.details_url), () =>
+            Option.flatten(Option.fromUndefinedOr(found.details_url)),
+          ),
+        };
+
+        madeCheckRuns[index] = run;
+
+        return checkRunMade(run);
+      },
+    });
+  });
+
+  // A commit's check runs: the workflows' (or the one every commit has),
+  // then those Apps made, narrowed to one name by check_name.
+  const checkRuns = (args: Args) => {
+    const sha = args.params[0] ?? "";
+    const named = Option.fromNullishOr(args.url.searchParams.get("check_name"));
+
+    const all = [
+      ...workflowCheckRuns(args),
+      ...madeCheckRuns.filter((run) => run.head_sha === sha),
+    ].filter((run) =>
+      Option.match(named, { onNone: () => true, onSome: (name) => run.name === name }),
+    );
+
+    return encoded(CheckRunsJson, { check_runs: all });
   };
 
   const workflowRunJson = (run: FakeWorkflowRun): typeof WorkflowRunJson.Type => ({
@@ -1767,6 +1856,12 @@ export const startFakeGitHub = (options: {
       method: "GET",
       pattern: new RegExp(`^${repo}/commits/([^/]+)/check-runs$`),
       handle: checkRuns,
+    },
+    { method: "POST", pattern: new RegExp(`^${repo}/check-runs$`), handle: createCheckRun },
+    {
+      method: "PATCH",
+      pattern: new RegExp(`^${repo}/check-runs/(\\d+)$`),
+      handle: updateCheckRun,
     },
     {
       method: "GET",
