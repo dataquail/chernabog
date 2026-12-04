@@ -29,3 +29,4 @@ supersedes it.
 - [22. Behavior specs in Gherkin, owned by a person, run through drivers](0022-behavior-specs-in-gherkin.md)
 - [23. Runs execute in spokes, and the daemon is a hub that can end one](0023-runs-execute-in-spokes.md)
 - [24. Local agent sessions run in a Docker or Podman sandbox, and reach the hub through a session API](0024-local-sessions-run-in-a-sandbox.md)
+- [25. Recipes are atoms, molecules and organisms](0025-recipes-are-atoms-molecules-and-organisms.md)
