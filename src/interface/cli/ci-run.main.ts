@@ -51,6 +51,7 @@ import {
   runLogFile,
   RunLogLimit,
   type RunView,
+  samePlannedWork,
   servicesFrom,
   SpokeEnding,
   SpokeEngineLive,
@@ -476,12 +477,13 @@ const refOf = (handle: FlowHandle, persona: Persona) => ({
   persona,
 });
 
-// Whether the trigger still reports the item to start, as the plan found it.
+// Whether the trigger still reports the item to start, as the plan found it,
+// or as this job's trigger recorded what the plan only held (#809).
 const stillReported = (items: ReadonlyArray<WorkItem>, key: string) =>
   Arr.findFirst(
     items,
     (found) =>
-      found.key === key &&
+      samePlannedWork(found.key, key) &&
       found.wakeOnly !== true &&
       Option.isNone(Option.fromUndefinedOr(found.held)) &&
       Option.isNone(Option.fromUndefinedOr(found.waitsOn)),

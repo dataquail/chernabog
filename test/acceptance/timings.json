@@ -30,6 +30,7 @@
     "test/acceptance/silent-exits.test.ts": 23130,
     "test/acceptance/leases.test.ts": 21011,
     "test/acceptance/ci-plan-phase.test.ts": 20723,
+    "test/acceptance/ci-plan-apps.test.ts": 19011,
     "test/acceptance/ci-run-spoke.test.ts": 19854,
     "test/acceptance/recipes.test.ts": 18155,
     "test/acceptance/reload.test.ts": 17020,
