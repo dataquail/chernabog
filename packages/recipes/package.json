@@ -16,7 +16,7 @@
   ],
   "peerDependencies": {
     "@chernabog/core": "^2.0.0",
-    "@chernabog/sdk": ">=0.14.0 <0.15.0"
+    "@chernabog/sdk": ">=0.15.0 <0.16.0"
   },
   "chernabog": {
     "recipes": {
