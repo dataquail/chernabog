@@ -1,0 +1,38 @@
+# Checks the agent's change, pushes its branch and opens its pull request.
+# Decides nothing for the flow: a gate the agent can't fix, or a push the
+# token may not make, fails through it as its blocks settled it.
+molecule: change.publish
+about: Runs the local gate on the agent's change, pushes the branch and opens the pull request.
+input:
+  issue: IssueNumber
+  worktree: WorktreePath
+  branch: BranchName
+  base: Option<BaseBranch>
+  committed: Committed, from agent.implement
+  outcome: what the agent said
+  queued: how the issue was queued
+outcomes:
+  opened: the pull request
+steps:
+  - id: gate
+    use: gate.local
+    in: { worktree: input.worktree }
+  - id: push
+    use: branch.push
+    in:
+      {
+        worktree: input.worktree,
+        branch: input.branch,
+        base: input.base,
+        committed: input.committed,
+      }
+  - id: opened
+    use: pr.open
+    in:
+      issue: input.issue
+      outcome: input.outcome
+      queued: input.queued
+      base: input.base
+      pushed: push.pushed
+  - return: opened
+    with: { pr: opened }

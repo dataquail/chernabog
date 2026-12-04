@@ -1647,6 +1647,56 @@ export const documentCiWait = (
 
 export type CiBranch = AuthorSession & BaseOptions & { readonly branch: string };
 
+// Spike #816: the three pieces of a wait for CI, exported as atoms a flow's
+// own loop composes (ADR 25): one round's reading, the round limit, and the
+// agent's fix of red CI with its push. waitForCiIn composes them as before.
+
+// One round's wait for the pull request's CI, as awaitChecks reads it.
+export const awaitCiRound = (pullRequest: number, round: number, options: CiWait) =>
+  awaitChecks(pullRequest, round, options);
+
+// Fails for a person once red CI has had every fix round the settings allow.
+export const withinCiRounds = (round: number, failedChecks: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const { rounds } = yield* Settings.ci;
+
+    if (round > rounds) {
+      return yield* new NeedsHuman({
+        reason: `CI is still red after ${rounds} fix attempts: ${failedChecks.join(", ")}`,
+      });
+    }
+  });
+
+// The agent fixes red CI in its session, and the fix is pushed.
+export const fixCi = (
+  pullRequest: number,
+  round: number,
+  failedChecks: ReadonlyArray<string>,
+  worktree: string,
+  target: CiBranch,
+  options: RepeatOptions,
+) =>
+  Effect.gen(function* () {
+    const failed = failedChecks.join(", ");
+
+    yield* fixWithAgent(
+      named(options, `fix-ci-${round}`),
+      worktree,
+      [
+        `CI failed on pull request #${pullRequest}: ${failed}.`,
+        `Read why with \`gh run list --branch ${target.branch} --limit 5\` and \`gh run view <run id> --log-failed\`.`,
+        "Fix the cause and commit. A failure unrelated to your change may be re-run once with `gh run rerun <run id> --failed`. Then answer again, once `git log` shows your commit.",
+        `A check on the pull request's title is fixed on the pull request, not in a commit: \`gh pr edit ${pullRequest} --title "<title>"\`. Your answer's title is not applied again.`,
+      ].join("\n"),
+      target,
+      Option.some(pullRequest),
+    );
+    yield* push(named(options, `push-ci-${round}`), worktree, target.branch, {
+      base: target.base,
+      withPerson: target.withPerson === true,
+    });
+  });
+
 const waitForCiIn = <E, R>(
   pullRequest: number,
   fixIn: Effect.Effect<string, E, R>,
@@ -1654,10 +1704,8 @@ const waitForCiIn = <E, R>(
   options: CiWait,
 ) =>
   Effect.gen(function* () {
-    const { rounds } = yield* Settings.ci;
-
     for (let round = options.firstRound ?? 1; ; round++) {
-      const reading = yield* awaitChecks(pullRequest, round, options);
+      const reading = yield* awaitCiRound(pullRequest, round, options);
 
       if (reading.state === "left") {
         return Option.some(round);
@@ -1669,32 +1717,8 @@ const waitForCiIn = <E, R>(
         return Option.none<number>();
       }
 
-      const failed = reading.failedChecks.join(", ");
-
-      if (round > rounds) {
-        return yield* new NeedsHuman({
-          reason: `CI is still red after ${rounds} fix attempts: ${failed}`,
-        });
-      }
-
-      const worktree = yield* fixIn;
-
-      yield* fixWithAgent(
-        named(options, `fix-ci-${round}`),
-        worktree,
-        [
-          `CI failed on pull request #${pullRequest}: ${failed}.`,
-          `Read why with \`gh run list --branch ${target.branch} --limit 5\` and \`gh run view <run id> --log-failed\`.`,
-          "Fix the cause and commit. A failure unrelated to your change may be re-run once with `gh run rerun <run id> --failed`. Then answer again, once `git log` shows your commit.",
-          `A check on the pull request's title is fixed on the pull request, not in a commit: \`gh pr edit ${pullRequest} --title "<title>"\`. Your answer's title is not applied again.`,
-        ].join("\n"),
-        target,
-        Option.some(pullRequest),
-      );
-      yield* push(named(options, `push-ci-${round}`), worktree, target.branch, {
-        base: target.base,
-        withPerson: target.withPerson === true,
-      });
+      yield* withinCiRounds(round, reading.failedChecks);
+      yield* fixCi(pullRequest, round, reading.failedChecks, yield* fixIn, target, options);
     }
   });
 
