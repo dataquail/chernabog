@@ -1,6 +1,6 @@
 # 25. Recipes are atoms, molecules and organisms
 
-Status: proposed, 2026-12-04. Epic
+Status: accepted, 2026-12-04. Epic
 [#814](https://github.com/dataquail/chernabog/issues/814) (#815, #816).
 Builds on [ADR 5](0005-the-engine-knows-no-workflow.md) (the engine knows no
 workflow) and [ADR 21](0021-one-ledger-the-forge-is-input.md) (a park is a

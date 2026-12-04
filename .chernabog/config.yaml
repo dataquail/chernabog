@@ -30,7 +30,10 @@ humanOnly:
   - anything that changes how releases are cut or published (`RELEASE.md`,
     release-please config, the Homebrew formula script)
   - a breaking change to `@chernabog/sdk`'s exports, or to a config file's
-    shape that enrolled repos already rely on
+    shape that enrolled repos already rely on, unless an accepted ADR in
+    `docs/adr/` decided it and the issue is part of that ADR's epic (as ADR 25
+    removes the TypeScript recipes and the coarse blocks, and changes what
+    a block declares)
 
 # Paths a change must not touch; one that does goes to a person instead of a pull request.
 humanOnlyPaths:
