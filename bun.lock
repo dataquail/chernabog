@@ -44,7 +44,7 @@
     },
     "packages/core": {
       "name": "@chernabog/core",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "peerDependencies": {
         "effect": "4.0.5",
       },
