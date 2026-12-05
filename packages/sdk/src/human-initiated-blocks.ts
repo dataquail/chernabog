@@ -20,7 +20,7 @@ import {
   BaseBranch,
   BranchName,
   Committed,
-  defineBlock,
+  defineAtom,
   type IssueNumber,
   onBase,
   type PullRequestNumber,
@@ -50,7 +50,7 @@ const committedNothing = <A, E, R>(effect: Effect.Effect<A, E | NothingCommitted
   );
 
 export const humanInitiatedBlocks = {
-  "hybrid.claim": defineBlock({
+  "hybrid.claim": defineAtom({
     name: "hybrid.claim",
     // Only these subjects' scopes let its claim go when the run ends.
     suits: ["issue", "spec"],
@@ -68,13 +68,13 @@ export const humanInitiatedBlocks = {
           base: Option.map(Option.fromUndefinedOr(claim.base), BaseBranch),
         })),
       ),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: { settings: { ...Settings.Base.fields, ...Settings.Board.fields } },
   }),
 
-  "hybrid.workWithPerson": defineBlock({
+  "hybrid.workWithPerson": defineAtom({
     name: "hybrid.workWithPerson",
     about:
       "Opens a session with the person and the agent on the issue, in the worktree, from the human-initiated prompt (.chernabog/prompts/human-initiated.md, or the SDK's own). It needs Claude under a launcher, since a person is in it. When they're done, the agent drafts the pull request with chernabog open-pr --draft and asks the person; their Yes, or their own chernabog open-pr, ends the session with its title, body and summary. A session the person closes first fails the run. There is one session per issue, so starting the issue again picks it back up.",
@@ -99,13 +99,13 @@ export const humanInitiatedBlocks = {
       Hybrid.workWithPerson(input.issue, input.worktree, onBase(input.base)).pipe(
         Effect.map((finished) => ({ finished, committed: new Committed({}) })),
       ),
-    failures: { NeedsHuman: "told", NotFound: "skip", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "NotFound", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: { settings: Settings.Rules.fields },
   }),
 
-  "hybrid.localGate": defineBlock({
+  "hybrid.localGate": defineAtom({
     name: "hybrid.localGate",
     about:
       "Runs the repo's local gate in the worktree, sending a failure back to the person's session to fix, up to localGateRounds.",
@@ -121,13 +121,13 @@ export const humanInitiatedBlocks = {
 
         return yield* Implement.localGate(input.worktree, { session });
       }),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: { settings: Settings.LocalGate.fields },
   }),
 
-  "hybrid.push": defineBlock({
+  "hybrid.push": defineAtom({
     name: "hybrid.push",
     about:
       "Pushes the branch the person worked on. The person watched the change written, so it pushes one that touches humanOnlyPaths too; a person still merges it. A branch with nothing committed past its base goes to a person, as does a push the remote rejects, such as a change to .github/workflows/ with a token that lacks the workflow scope.",
@@ -154,13 +154,13 @@ export const humanInitiatedBlocks = {
           withPerson: true,
         }),
       ).pipe(Effect.as({ pushed: new Pushed({}) })),
-    failures: { NeedsHuman: "person", PushRejected: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "PushRejected", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "hybrid.openPullRequest": defineBlock({
+  "hybrid.openPullRequest": defineAtom({
     name: "hybrid.openPullRequest",
     about:
       "Opens the pull request for the pushed branch with the title and body open-pr recorded, or finds the one already open, and labels it hybrid, never auto:ship, so a person merges it.",
@@ -184,13 +184,13 @@ export const humanInitiatedBlocks = {
       Hybrid.openPullRequest(input.issue, input.finished, onBase(input.base)).pipe(
         Effect.map(pullRequestRef),
       ),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "hybrid.waitForCi": defineBlock({
+  "hybrid.waitForCi": defineAtom({
     name: "hybrid.waitForCi",
     about:
       "Waits for CI on the pull request, sending red back to the person's session to fix and pushing the fix as hybrid.push does, up to ciRounds. CI still red after that, or still pending after ciTimeout, goes to a person.",
@@ -230,19 +230,13 @@ export const humanInitiatedBlocks = {
           }),
         );
       }),
-    failures: {
-      CiTimedOut: "person",
-      NeedsHuman: "person",
-      PushRejected: "person",
-      Skip: "skip",
-      StepFailed: "person",
-    },
+    raises: ["CiTimedOut", "NeedsHuman", "PushRejected", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: { settings: Settings.Ci.fields },
   }),
 
-  "hybrid.handOff": defineBlock({
+  "hybrid.handOff": defineAtom({
     name: "hybrid.handOff",
     about:
       "Hands the pull request to review: leaves the session marker, so answering a review reopens the person's session, records the hand-off, whose projection takes auto:in-progress off the issue, comments there with open-pr's summary, and asks one reviewer from the pool; a pull request closed meanwhile goes to a person. review, address-review and re-review take it from there, and a person merges.",
@@ -261,13 +255,7 @@ export const humanInitiatedBlocks = {
       readonly pr: { readonly number: PullRequestNumber; readonly url: string };
       readonly finished: Hybrid.Finished;
     }) => Hybrid.handOff(input.issue, input.pr, input.finished),
-    failures: {
-      NeedsHuman: "person",
-      NotFound: "skip",
-      PullRequestClosed: "person",
-      Skip: "skip",
-      StepFailed: "person",
-    },
+    raises: ["NeedsHuman", "NotFound", "PullRequestClosed", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     records: [

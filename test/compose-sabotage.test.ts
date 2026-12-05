@@ -197,6 +197,20 @@ const sabotaged = (
   );
 };
 
+// The generated flow with what its organism says of one error at a block's
+// step changed: the table that step's settle call takes.
+const overriding = (block: string, tag: string, disposition: string) => (source: string) => {
+  const name = block.replaceAll(".", "\\.");
+
+  return source.replaceAll(
+    new RegExp(
+      `(settle\\("${name}", catalogue\\["${name}"\\]\\.run\\(\\{[^}]*\\}\\), \\{[^}]*"${tag}":)"\\w+"`,
+      "g",
+    ),
+    `$1"${disposition}"`,
+  );
+};
+
 describe("the comparison sees an implement flow that", () => {
   const { implement: target } = targets;
 
@@ -597,7 +611,7 @@ describe("the checks of a document that runs a stage see a flow that", () => {
 
   breaking(
     "fails the run where its stage skips it",
-    (text) => text.replace('"Skip":"skip"', '"Skip":"fail"'),
+    (text) => text.replace(/(runStage\([^;]*"Skip":)"skip"/, '$1"fail"'),
     (flow) =>
       Effect.gen(function* () {
         expect((yield* stageSkipping(flow)).status).not.toBe("skipped");
@@ -635,11 +649,7 @@ describe("the comparison sees a post-merge flow that", () => {
     "skips a run whose CI stays pending, rather than leaving it to a person",
     target,
     "when CI on the merge commit stays pending past ciTimeout",
-    (source) =>
-      source.replaceAll(
-        /(catalogue\["merged\.awaitCi"\]\.run\(\{[^}]*\})\)/g,
-        '$1, { NeedsHuman: "skip" })',
-      ),
+    overriding("merged.awaitCi", "NeedsHuman", "skip"),
   );
 
   sabotaged("ignores red CI", target, red, notTaking("merged.awaitCi", "red"));
@@ -680,13 +690,6 @@ describe("the comparison sees a human-initiated flow that", () => {
   const done = "when the person and the agent are done";
   const red = "when CI is red and stays red";
 
-  // A block's run given a failure table of the sabotage's own.
-  const overriding = (block: string, failures: string) => (source: string) =>
-    source.replaceAll(
-      new RegExp(`(catalogue\\["${block.replaceAll(".", "\\.")}"\\]\\.run\\(\\{[^}]*\\})\\)`, "g"),
-      `$1, ${failures})`,
-    );
-
   sabotaged("doesn't hand off", target, done, dropping("handed", 'const handed = "x";'));
 
   sabotaged("skips the local gate", target, "when the local gate keeps failing", dropping("gate"));
@@ -705,39 +708,35 @@ describe("the comparison sees a human-initiated flow that", () => {
     "hands a failure before the session to a person, rather than failing",
     target,
     "when the worktree's install fails",
-    (source) =>
-      source.replaceAll(
-        '{"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}',
-        '{"NeedsHuman":"told","Skip":"skip","StepFailed":"person"}',
-      ),
+    overriding("worktree.prepare", "StepFailed", "person"),
   );
 
   sabotaged(
     "hands a session the person closed to a person, rather than failing",
     target,
     "when the person closes the session before open-pr",
-    overriding("hybrid.workWithPerson", '{ StepFailed: "person" }'),
+    overriding("hybrid.workWithPerson", "StepFailed", "person"),
   );
 
   sabotaged(
     "fails, rather than skipping, on an issue another run holds",
     target,
     "when another run holds the claim",
-    overriding("hybrid.claim", '{ Skip: "fail" }'),
+    overriding("hybrid.claim", "Skip", "fail"),
   );
 
   sabotaged(
     "stops, rather than telling a person, when nothing was committed",
     target,
     "when nothing was committed before open-pr",
-    overriding("hybrid.push", '{ NeedsHuman: "told" }'),
+    overriding("hybrid.push", "NeedsHuman", "told"),
   );
 
   sabotaged(
     "stops, rather than telling a person, when the push is rejected",
     target,
     "when the remote rejects the push",
-    overriding("hybrid.push", '{ PushRejected: "told" }'),
+    overriding("hybrid.push", "PushRejected", "told"),
   );
 });
 
@@ -750,13 +749,6 @@ describe("the comparison sees a plan flow that", () => {
   // Each branch taken as though the outcome hadn't come.
   const notTaking = (block: string, outcome: string) => (source: string) =>
     source.replaceAll(`catalogue["${block}"].outcomes["${outcome}"]`, "(() => Option.none())");
-
-  // A block's run given a failure table of the sabotage's own.
-  const overriding = (block: string, failures: string) => (source: string) =>
-    source.replaceAll(
-      new RegExp(`(catalogue\\["${block.replaceAll(".", "\\.")}"\\]\\.run\\(\\{[^}]*\\})\\)`, "g"),
-      `$1, ${failures})`,
-    );
 
   sabotaged(
     "makes no issues once approved",
@@ -806,28 +798,28 @@ describe("the comparison sees a plan flow that", () => {
     "stops, rather than telling a person, when the plan keeps failing its checks",
     target,
     "when the plan still fails its checks after planRounds attempts to fix it",
-    overriding("plan.draft", '{ NeedsHuman: "told" }'),
+    overriding("plan.draft", "NeedsHuman", "told"),
   );
 
   sabotaged(
     "fails, rather than telling a person, when the agent's answer isn't a plan",
     target,
     "when the agent's answer isn't a plan",
-    overriding("plan.draft", '{ StepFailed: "fail" }'),
+    overriding("plan.draft", "StepFailed", "fail"),
   );
 
   sabotaged(
     "hands a claim that fails to a person, rather than failing",
     target,
     "when the base branch is gone",
-    (source) => source.replaceAll(', {"StepFailed":"fail"}', ""),
+    overriding("issue.claim", "StepFailed", "person"),
   );
 
   sabotaged(
     "fails, rather than skipping, on a spec another run holds",
     target,
     "when another run holds the claim",
-    (source) => source.replaceAll('{"StepFailed":"fail"}', '{"StepFailed":"fail","Skip":"fail"}'),
+    overriding("issue.claim", "Skip", "fail"),
   );
 });
 

@@ -73,10 +73,19 @@ all three are in the same files.
    **What a failure means is the organism's.** An atom fails with typed
    errors and settles none of them; a molecule passes them through typed.
    The organism says what each one means for the flow (a person, a skip, a
-   failed run), for a step or for a scope of steps. Today each block
-   carries that table, and a molecule hands its caller failures already
-   settled, so an organism can't change what `CiTimedOut` inside a
-   molecule means. The spike found this, and the tables move.
+   failed run), for a step or for a scope of steps. The spike found each
+   block carrying that table, and a molecule handing its caller failures
+   already settled, so an organism couldn't change what `CiTimedOut` inside
+   a molecule meant. The tables moved (#826): an atom declares what it
+   `raises`; an organism says `failure:` on a step, a branch, a repeat, a
+   `forEach` or the whole flow, the innermost winning; and the compiler
+   refuses an error nothing says, with no default. Telling a person is
+   the organism's, like the rest of the flow's lifecycle. Some atoms tell a
+   person themselves, since only they know what to say: a claim that won't
+   take an issue on, a spec guard, a refused merge. Such an atom raises the
+   SDK's `PersonTold`, never `NeedsHuman`, so an organism can say `told` of
+   the one and `person` of the other, and `NeedsHuman` always means nobody
+   has been told.
 
    It follows that **only organisms park**. A park ends the run (ADR 21,
    decision 4; ADR 23), which is a decision about the flow's lifecycle. A
@@ -95,7 +104,8 @@ all three are in the same files.
    - Molecules form a DAG. None uses itself, directly or not, so each
      expands into a finite subgraph.
    - The ends are explicit: `end`, `park`, and a hand-off to a person.
-   - A failure's edge comes from its block's failure table.
+   - A failure's edge comes from what the organism says of it, at the step
+     or a scope around it.
 
    Data may be computed. A guard (`round > rounds`) or a message
    (`"CI is still red after ${rounds} rounds"`) labels an edge without
@@ -159,7 +169,7 @@ all three are in the same files.
 
 9. **The layers are checked, not conventions.** The compiler refuses an
    organism-only construct (`park`, `end`, a hand-off to a person, a
-   trigger) in a molecule, a `return` in an organism, a cycle among
+   trigger, a `failure:`) in a molecule, a `return` in an organism, a cycle among
    molecules, and a computed `use:`.
 
 10. **No backwards compatibility.** Chernabog is early, and only this repo

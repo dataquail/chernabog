@@ -419,10 +419,7 @@ steps:
     Effect.gen(function* () {
       const sources = yield* layers;
 
-      const unsaid = sources.organism.replace(
-        "failure: { CiTimedOut: person, NothingCommitted: person, PushRejected: person }",
-        "failure: { NothingCommitted: person, PushRejected: person }",
-      );
+      const unsaid = sources.organism.replace("            failure: { CiTimedOut: person }\n", "");
 
       expect(problemsOf(sources, [], unsaid)).toContain(
         "steps[1].on.opened.steps[0].repeat.steps[0]: ci.await can raise CiTimedOut, and nothing says what that means: give failure.CiTimedOut as person, told, skip or fail on this step, on the repeat ci, on attempt's opened branch or at the top of the flow",
@@ -430,11 +427,13 @@ steps:
     }),
   );
 
-  effect("a molecule says nothing of what an error means, and uses only atoms", () =>
-    Effect.gen(function* () {
-      const sources = yield* layers;
+  effect(
+    "a molecule says nothing of what an error means, and passes on what any block raises",
+    () =>
+      Effect.gen(function* () {
+        const sources = yield* layers;
 
-      const says = `
+        const says = `
 molecule: bad.says
 about: settles a failure itself
 input: { worktree: WorktreePath }
@@ -447,9 +446,10 @@ steps:
   - return: done
 `;
 
-      const settled = `
-molecule: bad.settled
-about: uses a block that settles its own failures
+        // Every block is an atom, which settles nothing, so a molecule may use any.
+        const passing = `
+molecule: asking
+about: asks the issue's author
 input: { issue: IssueNumber, outcome: what the agent said, queued: how it was queued }
 outcomes: { done: nothing }
 steps:
@@ -459,13 +459,16 @@ steps:
   - return: done
 `;
 
-      expect(problemsOf(sources, [says])).toContain(
-        "bad.says: steps[0].failure: a molecule says nothing of what an error means: its errors pass through it, and its organism says",
-      );
-      expect(problemsOf(sources, [settled])).toContain(
-        "bad.settled: steps[0].use: issue.askClarification still settles its own failures, so a molecule can't pass them through: use an atom",
-      );
-    }),
+        expect(problemsOf(sources, [says])).toContain(
+          "bad.says: steps[0].failure: a molecule says nothing of what an error means: its errors pass through it, and its organism says",
+        );
+
+        const asked = Result.getOrThrow(
+          Molecules.compileMolecules([...sources.molecules, passing].map(moleculeOf)),
+        ).find((each) => each.name === "asking");
+
+        expect(asked?.molecule.block.raises).toEqual(["NeedsHuman", "Skip", "StepFailed"]);
+      }),
   );
 
   effect("a molecule's contract carries what it can raise", () =>
@@ -559,8 +562,8 @@ steps:
         const sources = yield* layers;
 
         const failing = sources.organism.replace(
-          "    failure: { NotFound: skip, NothingCommitted: person, PushRejected: person }",
-          "    failure: { NeedsHuman: fail, NotFound: skip, NothingCommitted: person, PushRejected: person }",
+          "    use: implement.attempt\n",
+          "    use: implement.attempt\n    failure: { NeedsHuman: fail }\n",
         );
 
         const flow = (yield* loadedFrom({ ...sources, organism: failing })).default;
@@ -577,8 +580,8 @@ steps:
       const sources = yield* layers;
 
       const misspelt = sources.organism.replace(
-        "failure: { NeedsHuman: person, Skip: skip, StepFailed: person }",
-        "failure: { NeedHuman: person, NeedsHuman: person, Skip: skip, StepFailed: person }",
+        "  NeedsHuman: person\n",
+        "  NeedHuman: person\n  NeedsHuman: person\n",
       );
 
       const stale = sources.organism.replace(

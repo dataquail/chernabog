@@ -453,12 +453,14 @@ const describeBlock = (block: FlowCatalogue["blocks"][number]) => [
   ),
   ...listedAfter(
     "if it fails",
-    Object.entries(block.failures).map(([error, disposition]) => `${error}: ${disposition}`),
+    Object.entries(block.failures ?? {}).map(([error, disposition]) => `${error}: ${disposition}`),
   ),
+  // A block from before atoms settled its own failures, listed above; one
+  // since raises them for the flow to say.
   ...listedAfter(
     "raises, which the flow says the meaning of under failure",
     Option.match(
-      Option.liftPredicate(block.failures, (table) => Object.keys(table).length === 0),
+      Option.liftPredicate(block.failures ?? {}, (table) => Object.keys(table).length === 0),
       { onNone: (): ReadonlyArray<string> => [], onSome: () => block.raises ?? [] },
     ),
   ),

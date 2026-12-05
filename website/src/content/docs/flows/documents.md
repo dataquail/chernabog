@@ -18,6 +18,13 @@ concurrency: 1
 trigger:
   - use: review.requested
   - use: review.waitingElsewhere
+failure:
+  NeedsHuman: told
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  Skip: skip
+  StepFailed: fail
 steps:
   - id: spec
     use: pr.specGuard
@@ -105,7 +112,44 @@ steps:
   ```
 
 - Using a block adds what it needs to the flow: its settings, labels, doctor checks, and the trigger entries that wake runs parked in it.
+- `failure` says what each error the steps can raise means for the flow. See [What a failure means](#what-a-failure-means).
 - `failureContext` says what a failure going to a person can point them at, when the subject keeps something for it: on `issue`, the pull request a run opened, as `pr: [opened.number]`, the outputs that set it. `chernabog recipes blocks` lists what each subject keeps, after `failureContext keeps`.
+
+## What a failure means
+
+A block fails with typed errors, and settles none of them: what an error means for the flow is the flow's to say, under `failure`, as one of four:
+
+- `person` tells a person why, as the subject does (a comment, `auto:needs-human`), and stops.
+- `told` stops without telling anyone, because a person already knows or the flow means to stop quietly.
+- `skip` ends the run skipped: there was nothing to do.
+- `fail` ends the run failed. A failure inside a molecule names the block it came from, such as `implement.attempt/change.publish/branch.push`.
+
+`chernabog recipes blocks` lists what each block `raises`. `NeedsHuman` means nobody has been told yet. `PersonTold` means the block told a person itself before it stopped, as `issue.claim` does when it won't take an issue on, `pr.specGuard` when a behavior spec needs a person's approval, and `pr.land` when GitHub refuses the merge. So a flow usually says `NeedsHuman: person` and `PersonTold: told`.
+
+Say what each error means on the step, or on a scope of steps around it: a branch under `on`, a `repeat`, a `forEach`, or the whole flow at its top. The innermost that names an error wins, so the top says what most steps mean and a step or a scope says where it means otherwise. A scope's `failure` sits beside what it scopes, as a step's does:
+
+```yaml
+failure:
+  NeedsHuman: person
+  NotFound: skip
+  PersonTold: told
+  Skip: skip
+  StepFailed: person
+steps:
+  - id: claim
+    use: issue.claim
+    in: { issue: trigger.issue, queued: trigger.queued }
+  # ...
+  - id: ci
+    # CI that never settles goes to a person; nowhere else waits on CI.
+    failure: { CiTimedOut: person }
+    repeat:
+      state: {}
+      steps:
+        # ...
+```
+
+There is no default. An error a step can raise that nothing around it says is refused, naming the step, the error and every scope it looked in. So is an entry for an error nothing in its scope can raise, which catches a misspelling and an entry left behind when its step went. A molecule says nothing of failures: what its blocks raise passes through it, and the step that uses it says what each means, like any block's.
 
 ## Where the work comes from
 
@@ -278,7 +322,7 @@ On `spec`, the `plan.*` blocks plan the work: the `plan` recipe composes them. `
               - next: { changes: asked.changes }
 ```
 
-`plan.awaitAnswer` is a [park](#parks), so what comes after it reads the plan from its `approval`, not from `proposed`. `plan.create`, `plan.becomeEpic`, `plan.doneDrafting` and `plan.askClarification` [run last](#blocks-that-run-last), so they take no `round` in the repeat. `plan.draft` leaves the checkout to remove, so a way that ends `done` must go through `plan.doneDrafting`. The run claims the spec with `issue.claim`, whose `StepFailed` the recipe has fail the run, as `failure: { StepFailed: fail }` does.
+`plan.awaitAnswer` is a [park](#parks), so what comes after it reads the plan from its `approval`, not from `proposed`. `plan.create`, `plan.becomeEpic`, `plan.doneDrafting` and `plan.askClarification` [run last](#blocks-that-run-last), so they take no `round` in the repeat. `plan.draft` leaves the checkout to remove, so a way that ends `done` must go through `plan.doneDrafting`. The run claims the spec with `issue.claim`, whose `StepFailed` the recipe has fail the run, as `failure: { StepFailed: fail }` on its step says.
 
 ## A flow a person starts
 
@@ -288,7 +332,7 @@ A flow that a person starts by naming an issue, with `chernabog start <issue>` (
 - A document with both `start: true` and a trigger is refused, and so is one with neither.
 - A block that parks until the flow's trigger wakes it, such as `pr.awaitReady` or `pr.land`, is refused, because nothing would wake it.
 
-The `hybrid.*` blocks are the [hybrid path](/chernabog/work/flows/#the-hybrid-path), which the `human-initiated` recipe composes. `hybrid.claim` claims the issue for a person's run, and `hybrid.workWithPerson` opens the session with them that `chernabog open-pr` ends. A failure up to then fails the run, or ends it as it is, rather than going to a person, as the recipe's does. Override `worktree.prepare`'s `StepFailed` to `fail` for the same reason. A session the person closes fails the run and keeps the issue in progress for their next start. After the session, `hybrid.localGate` and `hybrid.waitForCi` send their fixes back to the person's session. `hybrid.push` pushes a change to `humanOnlyPaths` too, because the person watched it written. `hybrid.openPullRequest` labels the pull request `hybrid`, so a person merges it:
+The `hybrid.*` blocks are the [hybrid path](/chernabog/work/flows/#the-hybrid-path), which the `human-initiated` recipe composes. `hybrid.claim` claims the issue for a person's run, and `hybrid.workWithPerson` opens the session with them that `chernabog open-pr` ends. A failure up to then fails the run, or ends it as it is, rather than going to a person, as the recipe's does: those three steps say `StepFailed: fail` and `NeedsHuman: told`. A session the person closes fails the run and keeps the issue in progress for their next start. After the session, `hybrid.localGate` and `hybrid.waitForCi` send their fixes back to the person's session. `hybrid.push` pushes a change to `humanOnlyPaths` too, because the person watched it written. `hybrid.openPullRequest` labels the pull request `hybrid`, so a person merges it:
 
 ```yaml
 flow: human-initiated
@@ -296,17 +340,27 @@ subject: issue
 start: true
 failureContext:
   pr: [opened.number]
+failure:
+  CiTimedOut: person
+  NeedsHuman: person
+  NotFound: skip
+  PullRequestClosed: person
+  PushRejected: person
+  Skip: skip
+  StepFailed: person
 steps:
   - id: claim
     use: hybrid.claim
     in: { issue: trigger.issue }
+    failure: { NeedsHuman: told, StepFailed: fail }
   - id: worktree
     use: worktree.prepare
     in: { branch: claim.branch, base: claim.base }
-    failure: { StepFailed: fail }
+    failure: { NeedsHuman: told, StepFailed: fail }
   - id: session
     use: hybrid.workWithPerson
     in: { issue: trigger.issue, worktree: worktree, base: claim.base }
+    failure: { NeedsHuman: told, StepFailed: fail }
   - id: gate
     use: hybrid.localGate
     in: { issue: trigger.issue, worktree: worktree }
@@ -365,7 +419,7 @@ export default defineStage({
 
 - `in` and `with` work as they do for a block: `in` wires an input to an earlier step's output, and `with` gives it a fixed value. Every input of a stage takes either.
 - The stage's `input` and `output` schemas type its wires, both ways. The generated flow imports the stage, so a wire of the wrong type into it or out of it is reported at its line in the document, as a block's is. To wire a stage's output into an input that takes an `IssueNumber`, a `PullRequestNumber` or another of the blocks' types, brand the output field with that name, as `find-work` does.
-- A stage has no table of failures, so `failure` must say what each of its two failures means. `Skip` is a stage that exits 78, and `StepFailed` is any other failure. Each takes `person`, `told`, `skip` or `fail`, as a block's do. A document that leaves one out is refused.
+- A stage raises two errors, whose meaning the flow says under `failure`, as it does a block's: `Skip` is a stage that exits 78, and `StepFailed` is any other failure. The step can say them, or a scope around it, as [What a failure means](#what-a-failure-means) describes.
 - A stage comes to no outcomes, so it has no `on`. To branch on what it found, give it a boolean output and put `if` on a later step.
 - In a `repeat`, a stage takes `in: { round: round }`, and in a lane, `in: { lane: <item>.lane }`, as blocks do. These name its step in each round or lane and aren't passed to its input.
 - Only an Effect stage can run in a document. A shell stage's output has no types to check its wires by, so a document that runs one is refused. Wrap it in an Effect stage.

@@ -42,12 +42,12 @@ const CatalogueBlock = Schema.Struct({
   // A word for a single value, or a word for each field.
   gives: Schema.Union([Schema.String, Kinds]),
   outcomes: Schema.Array(BlockOutcome),
-  // What each error it can raise comes to, for a block that still settles
-  // its own; an atom's are its organism's to say.
-  failures: Kinds,
+  // What each error it can raise comes to, from an SDK from before every
+  // block was an atom, which settled its own; none from one since.
+  failures: Schema.optionalKey(Kinds),
   // The errors it can raise, whose meaning its organism says; none from an SDK
   // from before atoms.
-  raises: Schema.optionalKey(Schema.Array(Schema.String)),
+  raises: Schema.optionalKey(Schema.UniqueArray(Schema.String)),
   before: Schema.Array(Schema.String),
   needs: Schema.Array(Schema.String),
   opens: Schema.Array(Schema.String),

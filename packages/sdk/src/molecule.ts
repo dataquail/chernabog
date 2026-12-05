@@ -258,7 +258,6 @@ const inferBlock = (document: MoleculeDocument, outcomes: ReadonlyArray<string>)
   return {
     name: document.molecule,
     about: document.about,
-    failures: Option.none(),
     raises: unique(blocks.flatMap((block) => block.raises)).toSorted(),
     inputKinds: document.input,
     outputKinds: "the outcome it returned, and what that binds",

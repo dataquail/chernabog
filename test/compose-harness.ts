@@ -21,7 +21,16 @@ trigger:
     with: { labels: [eligible, ship] }
 failureContext:
   pr: [adopted.number, opened.number]
-failure: { NeedsHuman: person, Skip: skip, StepFailed: person }
+failure:
+  CiTimedOut: person
+  NeedsHuman: person
+  NotFound: skip
+  NothingCommitted: person
+  PersonTold: told
+  PullRequestClosed: person
+  PushRejected: person
+  Skip: skip
+  StepFailed: person
 steps:
   - id: claim
     use: issue.claim
@@ -50,13 +59,14 @@ steps:
   - id: agent
     use: agent.implement
     in: { issue: trigger.issue, worktree: worktree, base: claim.base }
-    failure: { NeedsHuman: told, NotFound: skip }
+    failure: { NeedsHuman: told }
     on:
       needs-clarification:
         as: questions
         steps:
           - id: asked
             use: issue.askClarification
+            failure: { NeedsHuman: told }
             in: { issue: trigger.issue, outcome: questions, queued: trigger.queued }
           - end: needs-human
             reason: asked
@@ -66,7 +76,6 @@ steps:
   - id: push
     use: branch.push
     in: { worktree: worktree, branch: claim.branch, base: claim.base, committed: agent.committed }
-    failure: { NothingCommitted: person, PushRejected: person }
   - id: opened
     use: pr.open
     in:
@@ -110,6 +119,13 @@ concurrency: 1
 trigger:
   - use: review.requested
   - use: review.waitingElsewhere
+failure:
+  NeedsHuman: told
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  Skip: skip
+  StepFailed: fail
 steps:
   - id: spec
     use: pr.specGuard
@@ -147,6 +163,13 @@ concurrency: 1
 trigger:
   - use: review.requested
   - use: review.waitingElsewhere
+failure:
+  NeedsHuman: told
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  Skip: skip
+  StepFailed: fail
 steps:
   - id: spec
     use: pr.specGuard
@@ -188,6 +211,13 @@ subject: pull-request
 concurrency: 1
 trigger:
   - use: review.requestedAgain
+failure:
+  NeedsHuman: told
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  Skip: skip
+  StepFailed: fail
 steps:
   - id: spec
     use: pr.specGuard
@@ -261,9 +291,19 @@ gate: usage
 concurrency: 1
 trigger:
   - use: review.changesRequested
+failure:
+  CiTimedOut: person
+  NeedsHuman: person
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  PushRejected: person
+  Skip: skip
+  StepFailed: person
 steps:
   - id: spec
     use: pr.specGuard
+    failure: { StepFailed: fail }
     in: { pr: trigger.pr }
   - id: asked
     use: review.changesAsked
@@ -286,6 +326,7 @@ steps:
             in: { pr: trigger.pr, review: asked, dispute: dispute }
           - id: disputed
             use: pr.handToPerson
+            failure: { StepFailed: fail }
             in: { pr: trigger.pr, reason: replied }
           - end: needs-human
             reason: disputed
@@ -298,6 +339,7 @@ steps:
         steps:
           - id: asking
             use: pr.handToPerson
+            failure: { StepFailed: fail }
             in: { pr: trigger.pr, reason: questions.reason }
           - end: needs-human
             reason: asking
@@ -346,6 +388,13 @@ gate: usage
 concurrency: 1
 trigger:
   - use: pr.conflicting
+failure:
+  CiTimedOut: person
+  NeedsHuman: person
+  PullRequestClosed: skip
+  PushRejected: person
+  Skip: skip
+  StepFailed: person
 steps:
   - id: worktree
     use: author.worktree
@@ -359,6 +408,7 @@ steps:
         steps:
           - id: handed
             use: pr.handToPerson
+            failure: { StepFailed: fail }
             in: { pr: trigger.pr, reason: stuck.reason }
           - end: needs-human
             reason: handed
@@ -397,6 +447,7 @@ subject: merged
 concurrency: 4
 trigger:
   - use: pr.mergedRecently
+failure: { NeedsHuman: told, Skip: skip, StepFailed: fail }
 steps:
   - id: watching
     use: merged.markWatched
@@ -465,16 +516,26 @@ subject: issue
 start: true
 failureContext:
   pr: [opened.number]
+failure:
+  CiTimedOut: person
+  NeedsHuman: person
+  NotFound: skip
+  PullRequestClosed: person
+  PushRejected: person
+  Skip: skip
+  StepFailed: person
 steps:
   - id: claim
     use: hybrid.claim
+    failure: { NeedsHuman: told, StepFailed: fail }
     in: { issue: trigger.issue }
   - id: worktree
     use: worktree.prepare
     in: { branch: claim.branch, base: claim.base }
-    failure: { NeedsHuman: told, Skip: skip, StepFailed: fail }
+    failure: { NeedsHuman: told, StepFailed: fail }
   - id: session
     use: hybrid.workWithPerson
+    failure: { NeedsHuman: told, StepFailed: fail }
     in: { issue: trigger.issue, worktree: worktree, base: claim.base }
   - id: gate
     use: hybrid.localGate
@@ -520,6 +581,7 @@ gate: usage
 concurrency: 1
 trigger:
   - use: plan.queued
+failure: { NeedsHuman: person, NotFound: skip, PersonTold: told, Skip: skip, StepFailed: person }
 steps:
   - id: claim
     use: issue.claim
@@ -538,9 +600,11 @@ steps:
               steps:
                 - id: cleared
                   use: plan.doneDrafting
+                  failure: { NeedsHuman: told, StepFailed: fail }
                   in: { issue: trigger.issue }
                 - id: posted
                   use: plan.askClarification
+                  failure: { NeedsHuman: told, StepFailed: fail }
                   in: { issue: trigger.issue, draft: questions }
                 - end: needs-human
                   reason: posted
@@ -563,6 +627,7 @@ steps:
                   in: { issue: trigger.issue, plan: approval.plan, created: created.created }
                 - id: cleaned
                   use: plan.doneDrafting
+                  failure: { NeedsHuman: told, StepFailed: fail }
                   in: { issue: trigger.issue }
                 - end: done
                   summary: epic
@@ -581,7 +646,16 @@ gate: usage
 concurrency: 1
 trigger:
   - use: epic.queued
-failure: { NeedsHuman: person, Skip: skip, StepFailed: person }
+failure:
+  CiTimedOut: person
+  NeedsHuman: told
+  NotFound: skip
+  NothingCommitted: person
+  PersonTold: told
+  PullRequestClosed: person
+  PushRejected: person
+  Skip: skip
+  StepFailed: fail
 steps:
   - id: claimed
     use: epic.claim
@@ -668,31 +742,36 @@ steps:
           steps:
             - id: claim
               use: issue.claim
+              failure: { StepFailed: person }
               in: { issue: task.issue, base: task.base, lane: task.lane }
             - id: worktree
               use: worktree.prepare
               in: { branch: claim.branch, base: claim.base, lane: task.lane }
-              failure: { NeedsHuman: told }
+              failure: { StepFailed: person }
             - id: agent
               use: agent.implement
               in: { issue: task.issue, worktree: worktree, base: claim.base, lane: task.lane }
-              failure: { NeedsHuman: told, NotFound: skip }
+              failure: { StepFailed: person }
               on:
                 needs-clarification:
                   as: questions
                   steps:
                     - id: asked
                       use: issue.askClarification
+                      failure: { StepFailed: person }
                       in: { issue: task.issue, outcome: questions, lane: task.lane }
                     - id: released
                       use: issue.releaseClaim
+                      failure: { NeedsHuman: person, StepFailed: person }
                       in: { issue: task.issue, lane: task.lane }
                     - end: done
             - id: gate
               use: gate.local
+              failure: { NeedsHuman: person, StepFailed: person }
               in: { worktree: worktree, lane: task.lane }
             - id: published
               use: stack.publish
+              failure: { NeedsHuman: person, StepFailed: person }
               in:
                 issue: task.issue
                 epic: trigger.epic
@@ -705,6 +784,7 @@ steps:
                 committed: agent.committed
             - id: ci
               use: ci.waitAndFix
+              failure: { NeedsHuman: person, StepFailed: person }
               in:
                 pr: published.pr
                 worktree: worktree
@@ -713,6 +793,7 @@ steps:
                 lane: task.lane
             - id: done
               use: issue.handOff
+              failure: { NeedsHuman: person, StepFailed: person }
               in: { issue: task.issue, pr: published.pr, outcome: agent.outcome, lane: task.lane }
         - id: recorded
           use: epic.recordEndings
@@ -765,6 +846,13 @@ concurrency: 1
 trigger:
   - use: review.requested
   - use: review.waitingElsewhere
+failure:
+  NeedsHuman: told
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  Skip: skip
+  StepFailed: fail
 steps:
   - id: which
     stage: which-pr
