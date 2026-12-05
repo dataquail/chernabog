@@ -99,12 +99,25 @@ const walkNode = (walkChain: WalkChain, node: PlanNode, loop: Loop, opened: Open
           ...inner.edges,
         ];
 
-        return { edges, exits: inner.exits };
+        // A branch with no steps of its own is the outcome the steps after
+        // the node read: the way on is from it.
+        return {
+          edges,
+          exits: Option.getOrElse(
+            Option.liftPredicate(inner.exits, () => branch.steps.length > 0),
+            () => [label],
+          ),
+        };
       });
+
+      // Once that outcome is drawn, the node goes on only by its outcomes.
+      const goesOn = Arr.filter([node.id], () =>
+        node.branches.every((branch) => branch.steps.length > 0),
+      );
 
       return {
         edges: [...inside, ...branches.flatMap((branch) => branch.edges)],
-        exits: [node.id, ...branches.flatMap((branch) => branch.exits)],
+        exits: [...goesOn, ...branches.flatMap((branch) => branch.exits)],
       };
     }
 

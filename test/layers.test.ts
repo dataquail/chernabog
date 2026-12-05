@@ -667,6 +667,122 @@ steps:
     }),
   );
 
+  effect("what every outcome carries is failure context before the branches", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      // Both its outcomes bind the pull request.
+      const checked = `
+molecule: pr.checked
+about: Reads the pull request's CI once.
+input: { pr: PullRequestNumber, round: the round }
+outcomes:
+  clear: the pull request
+  red: the pull request
+steps:
+  - id: checks
+    use: ci.await
+    in: { pr: input.pr, round: input.round }
+    on:
+      clear:
+        steps:
+          - return: clear
+            with: { pr: input.pr }
+  - return: red
+    with: { pr: input.pr }
+`;
+
+      // Clear hands off, where an error has the pull request to tell; red
+      // goes on to the CI loop, reading checked as red.
+      const organism = sources.organism
+        .replace(
+          "  pr: [adopted.number, attempt.pr.number]",
+          "  pr: [adopted.number, attempt.pr.number, checked.pr]",
+        )
+        .replace(
+          "  - id: ci\n",
+          `  - id: checked
+    use: pr.checked
+    in: { pr: attempt.pr.number, round: attempt.pr.number }
+    failure: { CiTimedOut: person }
+    on:
+      clear:
+        steps:
+          - id: handedEarly
+            use: issue.handOff
+            in: { issue: trigger.issue, pr: attempt.pr, outcome: attempt.outcome }
+          - end: done
+            summary: handedEarly
+  - id: ci\n`,
+        );
+
+      const { flow } = Result.getOrThrow(
+        compiled({ molecules: [...sources.molecules, checked], organism }),
+      );
+
+      const call = flow.indexOf("const checked = ");
+      const context = flow.indexOf("failureContext.pr = Option.some(checked.pr);", call);
+      const branch = flow.indexOf('PlanNodes.branched("checked"', call);
+
+      expect(call).toBeGreaterThan(-1);
+      expect(context).toBeGreaterThan(call);
+      expect(context).toBeLessThan(branch);
+    }),
+  );
+
+  effect("a molecule reads the outcome its call left unrouted when the rest return", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      const flat = `
+molecule: attempt.flat
+about: Implements the issue and hands its pull request off.
+input: { issue: IssueNumber, queued: queued, branch: BranchName, base: Option<BaseBranch> }
+outcomes:
+  asked: what the agent asked
+  handed: the hand-off
+steps:
+  - id: attempt
+    use: implement.attempt
+    in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
+    on:
+      questions:
+        as: asked
+        steps:
+          - return: asked
+            with: { outcome: asked.outcome }
+  - id: handedOff
+    use: issue.handOff
+    in: { issue: input.issue, pr: attempt.pr, outcome: attempt.outcome }
+  - return: handed
+`;
+
+      const modules = Result.getOrThrow(
+        Molecules.compileMolecules([...sources.molecules, flat].map(moleculeOf)),
+      );
+
+      const module = modules.find((each) => each.name === "attempt.flat");
+
+      expect(module?.source).toContain('if (attempt.$outcome !== "opened")');
+      expect(module?.contract.closesOn).toEqual({ asked: [], handed: ["hand-off"] });
+    }),
+  );
+
+  effect("an outcome the molecule's author says to route is routed, though the rest leave", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      // Only implement.attempt has the agent's questions as an outcome.
+      const chosen = sources.molecules.map((source) =>
+        source.replace("outcomes:\n  questions:", "mustRoute: [opened]\noutcomes:\n  questions:"),
+      );
+
+      expect(problemsOf({ ...sources, molecules: chosen }, [])).toContain(
+        "implement.attempt can come to opened, and this doesn't say what then",
+      );
+    }),
+  );
+
   effect("an outcome left unrouted is refused while a branch it routes may fall through", () =>
     Effect.gen(function* () {
       const sources = yield* layers;

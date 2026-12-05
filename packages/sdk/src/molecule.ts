@@ -28,6 +28,8 @@ import {
   type FlowDocument,
   generate,
   inCatalogue,
+  isForEach,
+  isRepeat,
   isReturn,
   isStage,
   isUse,
@@ -219,6 +221,30 @@ const exitsOf = (
 
   if (isReturn(step)) {
     return [{ outcome: step.return, open, closed }];
+  }
+
+  // A stage's branches go out by their own returns or on to the steps after
+  // it; it may take none of them.
+  if (isStage(step)) {
+    return [
+      ...Object.values(step.on ?? {}).flatMap((branch) =>
+        exitsOf(library, [...branch.steps, ...rest], open, closed),
+      ),
+      ...exitsOf(library, rest, open, closed),
+    ];
+  }
+
+  // A body that may run goes out by its returns, or past it as it was: a
+  // body's work is done only where it ran.
+  if (isRepeat(step)) {
+    return [
+      ...exitsOf(library, step.repeat.steps, open, closed),
+      ...exitsOf(library, rest, open, closed),
+    ];
+  }
+
+  if (isForEach(step)) {
+    return [...exitsOf(library, step.steps, open, closed), ...exitsOf(library, rest, open, closed)];
   }
 
   if (!isUse(step)) {
@@ -543,6 +569,7 @@ const compileOne = (
   return Result.map(inputTypes(document), (types) => ({
     name: document.molecule,
     contract: inferContract(library, document, outcomes),
+    routeChosen: document.mustRoute ?? [],
     atoms: atomsOf(library, document.steps),
     module: moduleOf(document.molecule),
     plan: planOfSteps(document.steps, library),
