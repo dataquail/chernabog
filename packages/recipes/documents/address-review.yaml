@@ -1,0 +1,161 @@
+# The address-review organism (ADR 25): what a team tunes. It answers a
+# review that asks for changes on a pull request this persona wrote, in the
+# session that wrote the code. The author weighs the findings first: a
+# dispute goes to a person, unpushed. Otherwise it makes the changes, which
+# the local gate checks and the push sends, and says what changed on the
+# pull request. While CI runs the run parks, and ends; a new run takes the
+# pull request up at the reading once CI settles. Red CI the author fixes for
+# a few rounds before a person is asked, and once CI is through the reviewer
+# is asked again. The CI loop is copied from the implement organism, not a
+# molecule, until the organisms that have one agree on it (decision 5); here
+# the author's session fixes, in the pull request's own branch. A run owns
+# the pull request throughout, by its subject, and a run that takes it up
+# owns it again. A repo copies it into .chernabog/documents/; it becomes the
+# address-review recipe in #825.
+flow: address-review
+subject: changes-asked
+gate: usage
+concurrency: 1
+trigger:
+  - use: review.changesRequested
+# What each error the steps raise means for this flow (ADR 25, decision 2):
+# anything that stops it goes to a person, unless the pull request closed or
+# went, which leaves nothing to do.
+failure:
+  NeedsHuman: person
+  NotFound: skip
+  NothingCommitted: person
+  PersonTold: told
+  PullRequestClosed: skip
+  PushRejected: person
+  Skip: skip
+  StepFailed: person
+steps:
+  # One that changes a behavior spec no person approved goes to a person, unanswered.
+  - id: spec
+    use: pr.specGuard
+    failure: { StepFailed: fail }
+    in: { pr: trigger.pr }
+  - id: asked
+    use: review.changesAsked
+    in: { pr: trigger.pr, reviewer: trigger.reviewer, reviewedSha: trigger.reviewedSha }
+  # A pull request a person worked on with the agent reopens their session in front of them.
+  - id: author
+    use: author.session
+    in: { pr: trigger.pr }
+  - id: worktree
+    use: author.worktree
+    in: { branch: trigger.branch }
+  - id: considered
+    use: author.consider
+    in: { pr: trigger.pr, review: asked, session: author }
+    on:
+      # A dispute is a person's to settle: it never pushes, nor asks the reviewer again.
+      decline:
+        as: dispute
+        steps:
+          - id: replied
+            use: author.dispute
+            in: { pr: trigger.pr, review: asked, dispute: dispute }
+          - id: disputed
+            use: pr.handToPerson
+            failure: { StepFailed: fail }
+            in: { pr: trigger.pr, reason: replied }
+          - end: needs-human
+            reason: disputed
+  - id: addressed
+    use: author.address
+    in: { pr: trigger.pr, review: asked, session: author }
+    on:
+      needs-clarification:
+        as: questions
+        steps:
+          - id: asking
+            use: pr.handToPerson
+            failure: { StepFailed: fail }
+            in: { pr: trigger.pr, reason: questions.reason }
+          - end: needs-human
+            reason: asking
+  - id: changed
+    use: author.checkChanged
+    in: { pr: trigger.pr, review: asked, reviewedSha: trigger.reviewedSha, worktree: worktree }
+  # In the author's session: only a fix made in front of a person may touch
+  # humanOnlyPaths.
+  - id: gate
+    use: author.localGate
+    in: { pr: trigger.pr, review: asked, worktree: worktree, session: author }
+  - id: push
+    use: author.push
+    in:
+      worktree: worktree
+      branch: trigger.branch
+      base: trigger.base
+      review: asked
+      session: author
+      committed: addressed.committed
+  # What the author said goes on the pull request while the run has it: a
+  # run that takes the pull request up after CI has only what the park carries.
+  - id: said
+    use: review.sayAddressed
+    in: { pr: trigger.pr, round: asked.round, summary: addressed.summary, pushed: push.pushed }
+  # Each round reads CI once. Pending parks the run until CI settles, and the
+  # run that takes the pull request up reads it again; red has the author fix
+  # it, in its own session and a worktree made again for the fix, until red
+  # has had every round the settings allow, which goes to a person; clear
+  # leaves the loop.
+  - id: ci
+    repeat:
+      state: {}
+      steps:
+        - id: checks
+          use: ci.read
+          in: { pr: trigger.pr, round: round }
+          on:
+            clear:
+              steps:
+                - exit: clear
+            pending:
+              steps:
+                - park: awaiting-fix-ci
+                  until: { use: ci.settled, in: { pr: trigger.pr } }
+                  within: 2 hours
+                  carry: [round, asked.round]
+                  resume: checks
+                  expired:
+                    - id: late
+                      use: pr.handToPerson
+                      in: { pr: trigger.pr }
+                      with: { reason: "CI didn't settle within 2 hours." }
+                    - end: needs-human
+                      reason: late
+            red:
+              as: failing
+              steps:
+                - id: limit
+                  use: ci.withinRounds
+                  in: { round: round, failedChecks: failing }
+                  failure: { CiRoundsSpent: person }
+                - id: tree
+                  use: worktree.prepare
+                  in: { branch: trigger.branch, base: trigger.base, round: round }
+                # The author's session fixes, found again in the round, so a
+                # run that takes the pull request up carries none.
+                - id: fixed
+                  use: author.fixCi
+                  in:
+                    pr: trigger.pr
+                    round: round
+                    failedChecks: failing
+                    worktree: tree
+                    branch: trigger.branch
+                    base: trigger.base
+                    reviewRound: asked.round
+                - next: {}
+    on:
+      clear:
+        steps:
+          - id: again
+            use: review.askReviewerAgain
+            in: { pr: trigger.pr, round: asked.round, reviewer: trigger.reviewer }
+          - end: done
+            summary: again
