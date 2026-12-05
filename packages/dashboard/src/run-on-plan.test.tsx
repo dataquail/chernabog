@@ -537,7 +537,7 @@ describe("a run with a plan is drawn on it", () => {
       Option.some(nodeAt("attempt/worktree")),
     );
 
-    expect(page).toContain('aria-label="close implement.attempt at attempt"');
+    expect(page).toContain('aria-label="close @chernabog/recipes/implement.attempt@0 at attempt"');
     expect(boxOf(page, "attempt/worktree")).toContain("state-ok");
   });
 

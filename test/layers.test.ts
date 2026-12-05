@@ -476,7 +476,7 @@ outcomes:
   opened: the change
 steps:
   - id: attempt
-    use: implement.attempt
+    use: ./implement.attempt
     in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
     on:
       questions:
@@ -500,7 +500,9 @@ steps:
         Molecules.compileMolecules([...(yield* layers).molecules, MAYBE_HANDED].map(moleculeOf)),
       );
 
-      const contract = modules.find((each) => each.name === "attempt.maybe")?.contract;
+      const contract = modules.find(
+        (each) => each.name === "@chernabog/recipes/attempt.maybe@0",
+      )?.contract;
 
       expect(contract?.closes).toEqual([]);
       expect(contract?.closesOn).toEqual({ asked: [], opened: [] });
@@ -520,7 +522,7 @@ outcomes:
   handed: the hand-off
 steps:
   - id: attempt
-    use: implement.attempt
+    use: ./implement.attempt
     in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
     on:
       questions:
@@ -547,7 +549,7 @@ outcomes:
   handed: the hand-off
 steps:
   - id: inner
-    use: attempt.handed
+    use: ./attempt.handed
     in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
     on:
       asked:
@@ -562,7 +564,10 @@ steps:
         Molecules.compileMolecules([...sources.molecules, handed, outer].map(moleculeOf)),
       );
 
-      expect(modules.find((each) => each.name === "attempt.outer")?.contract.closesOn).toEqual({
+      expect(
+        modules.find((each) => each.name === "@chernabog/recipes/attempt.outer@0")?.contract
+          .closesOn,
+      ).toEqual({
         asked: [],
         handed: ["hand-off"],
       });
@@ -919,15 +924,17 @@ steps:
         const sources = yield* layers;
 
         const failing = sources.organism.replace(
-          "    use: implement.attempt\n",
-          "    use: implement.attempt\n    failure: { NeedsHuman: fail }\n",
+          `    use: "${ATTEMPT}"\n`,
+          `    use: "${ATTEMPT}"\n    failure: { NeedsHuman: fail }\n`,
         );
 
         const flow = (yield* loadedFrom({ ...sources, organism: failing })).default;
         const run = yield* observe(flow, "implement", leavesUncommitted, IMPLEMENT_WORK_ITEM);
 
         expect(run.status).toBe("failed");
-        expect(run.summary).toContain("implement.attempt/change.publish/branch.push");
+        expect(run.summary).toContain(
+          "@chernabog/recipes/implement.attempt@0/@chernabog/recipes/change.publish@0/branch.push",
+        );
       }),
     60_000,
   );
@@ -1049,12 +1056,12 @@ const attemptAt = (organism: string, major: number) =>
 // The organism with its main path on implement.attempt@3 and, where the claim
 // adopts a pull request, a branch of its own on implement.attempt@2 instead.
 const ADOPTED_STEPS =
-  /( {6}adopted:\n {8}as: adopted\n {8}failure: \{ CiTimedOut: person \}\n {8}steps:\n)[\s\S]*?( {2}- id: attempt\n)/;
+  /( {6}adopted:\n {8}as: adopted\n) {8}failure: \{ CiTimedOut: person \}\n( {8}steps:\n)[\s\S]*?( {2}- id: attempt\n)/;
 
 const onTwoMajors = (organism: string) =>
   attemptAt(organism, 3).replace(
     ADOPTED_STEPS,
-    `$1          - id: earlier
+    `$1$2          - id: earlier
             use: acme-ci/implement.attempt@2
             in: { issue: trigger.issue, queued: trigger.queued, branch: claim.branch, base: claim.base }
             on:
@@ -1075,7 +1082,7 @@ const onTwoMajors = (organism: string) =>
                     in: { issue: trigger.issue, pr: earlierWork.pr, outcome: earlierWork.outcome }
                   - end: done
                     summary: handedEarlier
-$2`,
+$3`,
   );
 
 describe("molecules at majors (ADR 25, decision 7)", () => {
