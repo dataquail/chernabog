@@ -983,12 +983,61 @@ const checkBinding = (
   }
 };
 
+// Whether a sequence's last step leaves it: an end, or a next, which goes on
+// to the next round.
+const leaves = (steps: ReadonlyArray<Step>) =>
+  Option.exists(Option.fromUndefinedOr(steps.at(-1)), (step) => isEnd(step) || isNext(step));
+
+// Whether a step always runs where it is: it has no `if`.
+const always = (step: UseStep) => Option.isNone(Option.fromUndefinedOr(step.if));
+
+// Whether a run through the steps always leaves them: by an end or a next,
+// or a block every outcome of which is taken, by branches that always leave.
+const alwaysLeaves = (library: Library, steps: ReadonlyArray<Step>): boolean =>
+  leaves(steps) ||
+  Option.exists(Option.fromUndefinedOr(steps.at(-1)), (last) => {
+    if (!isUse(last) || !always(last)) {
+      return false;
+    }
+
+    return Option.exists(
+      blockNamed(library, last.use),
+      (block) =>
+        block.exhaustive &&
+        Object.keys(block.outcomes).every((outcome) => outcome in (last.on ?? {})) &&
+        branchesOf(last).every(([, branch]) => alwaysLeaves(library, branch.steps)),
+    );
+  });
+
+// The one outcome of a molecule's step its branches leave unrouted, when
+// each outcome they route always leaves (ADR 25, #822): the steps after it
+// read that outcome's fields from the step's id, as the generated code
+// narrows the step's output to it. None for a step with an `if`, whose
+// output is optional, or a block, whose output isn't one per outcome.
+export const remainingOutcome = (library: Library, step: UseStep): Option.Option<string> =>
+  Option.flatMap(Option.liftPredicate(step, always), (plain) =>
+    Option.flatMap(moleculeNamed(library, plain.use), (molecule) => {
+      const left = Object.keys(molecule.contract.outcomes).filter(
+        (outcome) => !(outcome in (plain.on ?? {})),
+      );
+
+      return Option.filter(
+        Arr.head(left),
+        () =>
+          left.length === 1 &&
+          branchesOf(plain).every(([, branch]) => alwaysLeaves(library, branch.steps)),
+      );
+    }),
+  );
+
 const checkRouting = (checking: Checking, step: UseStep, block: Contract, at: string) => {
   const routed = step.on ?? {};
   const outcomes = Object.keys(block.outcomes);
+  const remaining = remainingOutcome(checking.library, step);
 
+  // The outcome left unrouted goes on to the steps after it.
   for (const outcome of block.mustRoute) {
-    if (!(outcome in routed)) {
+    if (!(outcome in routed) && !Option.contains(remaining, outcome)) {
       say(
         checking,
         `${at}.on`,
@@ -1873,15 +1922,30 @@ const walkOrder = (ordering: Ordering, items: ReadonlyArray<Placed>, way: Way): 
   // its outcomes goes on as it entered.
   const unrouted = Object.keys(block.outcomes).filter((key) => !(key in (step.on ?? {})));
 
+  // The one outcome left unrouted, which the steps after it read, opens
+  // what it opens there too.
+  const remaining = remainingOutcome(ordering.library, step);
+
   for (const outcome of unrouted) {
     const closed = Option.getOrElse(
       Record.get(block.closesOn, outcome),
       (): ReadonlyArray<string> => [],
     );
 
+    const opened = Option.getOrElse(
+      Option.flatMap(
+        Option.filter(remaining, (left) => left === outcome),
+        (left) => Record.get(block.opensOn, left),
+      ),
+      (): ReadonlyArray<string> => [],
+    );
+
     walkOrder(ordering, rest, {
       ...entered,
-      open: new Map([...entered.open].filter(([what]) => !closed.includes(what))),
+      open: new Map([
+        ...[...entered.open].filter(([what]) => !closed.includes(what)),
+        ...opened.map((what) => [what, step.use] as const),
+      ]),
     });
   }
 
@@ -2147,11 +2211,6 @@ type ResumeNode = {
   readonly claims: Option.Option<string>;
 };
 
-// Whether a sequence's last step leaves it: an end, or a next, which goes on
-// to the next round.
-const leaves = (steps: ReadonlyArray<Step>) =>
-  Option.exists(Option.fromUndefinedOr(steps.at(-1)), (step) => isEnd(step) || isNext(step));
-
 // The frames a run that takes a park up reaches: up to the first whose steps
 // end the run or the round, as a branch that ends never goes on to the steps
 // after it.
@@ -2164,9 +2223,6 @@ const reachedFrames = (frames: ReadonlyArray<Frame>): ReadonlyArray<Frame> => {
 
   return frames.slice(0, ending + 1);
 };
-
-// Whether a step always runs where it is: it has no `if`.
-const always = (step: UseStep) => Option.isNone(Option.fromUndefinedOr(step.if));
 
 // A step a run that parks there can be taken up at: one whose block parks,
 // and that always runs.
@@ -2351,24 +2407,6 @@ const nextsIn = (steps: ReadonlyArray<Step>): ReadonlyArray<NextStep> =>
     }
 
     return nextsIn(inside(step));
-  });
-
-// Whether a run through the steps always leaves them: by an end or a next,
-// or a block every outcome of which is taken, by branches that always leave.
-const alwaysLeaves = (library: Library, steps: ReadonlyArray<Step>): boolean =>
-  leaves(steps) ||
-  Option.exists(Option.fromUndefinedOr(steps.at(-1)), (last) => {
-    if (!isUse(last) || !always(last)) {
-      return false;
-    }
-
-    return Option.exists(
-      blockNamed(library, last.use),
-      (block) =>
-        block.exhaustive &&
-        Object.keys(block.outcomes).every((outcome) => outcome in (last.on ?? {})) &&
-        branchesOf(last).every(([, branch]) => alwaysLeaves(library, branch.steps)),
-    );
   });
 
 // Whether a round taken up at a node goes on as the run that parked would
@@ -3424,6 +3462,24 @@ const emitUse = (
   const settling = Option.liftPredicate(step.failure ?? {}, () => emitting.settles);
 
   const { remembered } = emitting;
+  const remaining = remainingOutcome(emitting.library, step);
+
+  // After the branches, which always leave, the output is the outcome they
+  // left, as TypeScript reads it from the guard; failure context that reads
+  // it is set once it is.
+  const narrowed = Option.match(remaining, {
+    onNone: (): ReadonlyArray<string> => [],
+    onSome: (outcome) => [
+      `${indent}if (${step.id}.$outcome !== ${printJson(outcome)}) {`,
+      `${indent}  return yield* Effect.die(${printJson(`unreachable: ${step.id} left ${outcome}`)});`,
+      `${indent}}`,
+    ],
+  });
+
+  const rememberedNow = Option.match(remaining, {
+    onNone: () => emitRemembered(remembered, step.id, indent),
+    onSome: (): ReadonlyArray<string> => [],
+  });
 
   return [
     ...emitCall(
@@ -3433,10 +3489,15 @@ const emitUse = (
       indent,
       running,
     ),
-    ...emitRemembered(remembered, step.id, indent),
+    ...rememberedNow,
     ...branchesOf(step).flatMap(([outcome, branch]) =>
       emitBranch(remembered, step, outcome, branch, round, indent, bodyOf(outcome, branch)),
     ),
+    ...narrowed,
+    ...Option.match(remaining, {
+      onNone: (): ReadonlyArray<string> => [],
+      onSome: () => emitRemembered(remembered, step.id, indent),
+    }),
   ];
 };
 
@@ -3549,6 +3610,8 @@ type Emitting = {
   // Whether these are an organism's steps, which settle what their atoms and
   // molecules raise; a molecule's pass it through.
   readonly settles: boolean;
+  // The molecules the steps can use, whose outputs a step narrows.
+  readonly library: Library;
 };
 
 // How a block step runs where the document has it: at a node a run can take
@@ -3606,7 +3669,12 @@ const emitStep = (
       round,
       indent,
       emitSteps(
-        { remembered: step.failureContext ?? {}, parkable: new Set(), settles: emitting.settles },
+        {
+          remembered: step.failureContext ?? {},
+          parkable: new Set(),
+          settles: emitting.settles,
+          library: emitting.library,
+        },
         step.steps,
         `${path}.steps`,
         round,
@@ -4146,6 +4214,7 @@ const emit = (
     remembered: document.failureContext ?? {},
     parkable: new Set(resumesOf(document, library).nodes.map((node) => node.step.id)),
     settles: true,
+    library,
   };
 
   const tellsPullRequest = Option.exists(Record.get(subjectsByName, document.subject), (found) => {
@@ -4558,9 +4627,13 @@ export const eventsOf = (document: FlowDocument, library: Library = NO_MOLECULES
 };
 
 // A molecule's body: its steps, as a generated module runs them.
-export const emitMoleculeSteps = (steps: ReadonlyArray<Step>, indent: string) =>
+export const emitMoleculeSteps = (
+  steps: ReadonlyArray<Step>,
+  indent: string,
+  library: Library = NO_MOLECULES,
+) =>
   emitSteps(
-    { remembered: {}, parkable: new Set(), settles: false },
+    { remembered: {}, parkable: new Set(), settles: false, library },
     steps,
     "steps",
     "Option.none()",
