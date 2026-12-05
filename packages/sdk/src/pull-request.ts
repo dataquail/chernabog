@@ -18,6 +18,7 @@ import {
   Progress,
   type PullRequest,
   PullRequestClosed,
+  Repo,
   Run,
   Runs,
   Skip,
@@ -168,6 +169,8 @@ export type MergeOptions = {
 export type Hold = {
   readonly data?: { readonly [key: string]: Json };
   readonly inRun?: boolean;
+  // What mergeHolding's holds in place share across its attempts.
+  readonly held?: InRunHold;
 };
 
 // How merge's refusal for a red base begins (baseRed), which mergeHolding
@@ -527,6 +530,25 @@ const holdMarker = {
 export const holdKeysOf = (bodies: ReadonlyArray<string>) =>
   bodies.flatMap((body) => Option.toArray(holdMarker.read(body))).map((marker) => marker.key);
 
+const DraftState = Schema.Struct({ draft: Schema.optionalKey(Schema.Boolean) });
+
+// Whether the pull request is a draft now, as GitHub's REST answer says; one
+// that doesn't say isn't.
+export const isDraft = (pullRequest: number) =>
+  Effect.gen(function* () {
+    const repo = yield* Repo;
+
+    const pull = yield* (yield* GitHub).request(
+      "GET",
+      `/repos/${repo.slug}/pulls/${pullRequest}`,
+      Option.none(),
+    );
+
+    return Schema.decodeUnknownOption(DraftState)(pull).pipe(
+      Option.exists((state) => state.draft === true),
+    );
+  });
+
 // One look at the base branch's CI before a merge: the base, while it holds
 // the merge, and when it looked, so a replay decides the same.
 const BaseCheck = Schema.Struct({ held: Schema.Option(Schema.String), at: Schema.Finite });
@@ -624,18 +646,32 @@ const holdNamed = (attempt: number, round: number) =>
     },
   );
 
+// What a merge's holds in place share across mergeHolding's attempts: when
+// the first began, and whether the pull request was told, so a hold that
+// comes back after a merge refused for a red base counts on from the first
+// and says so once.
+type InRunHold = { since: Option.Option<number>; said: boolean };
+
+// Whether a person has the pull request now (its with-person record),
+// journaled as `step`.
+const personHas = (pullRequest: number, step: string) =>
+  activity(step, Phases.withPerson(Phases.pullRequestItem(pullRequest)), Schema.Boolean);
+
 // Holds inside the run while the pull request's base is red, as a flow
 // document's pr.land does: a block never parks (ADR 25, decision 11). It
 // reads the base as the recipe's hold does, says so on the pull request once,
 // and reads it again, durably, a minute apart or an eighth of a shorter
-// limit, for at most mergeHoldTimeout, or ciTimeout where that is unset,
-// counted by when each reading was journaled from the first (or from when an
-// earlier run's hold began), so it never holds for ever; past it, it fails
-// with MergeRefused, for a person. Interim: #824 makes review's and
+// limit, for at most mergeHoldTimeout, or ciTimeout where that is unset, and
+// never past Settings.InRunWaitMost, counted from the first red reading (or from
+// when an earlier run's hold began); past it, it fails with MergeRefused, for
+// a person. A pull request closed meanwhile is merge's to report; one a
+// person has ends the run skipped. Interim: #824 makes review's and
 // re-review's organisms park on the hold.
-const holdInRun = (pullRequest: number, attempt: number) =>
+const holdInRun = (pullRequest: number, attempt: number, held: InRunHold) =>
   Effect.gen(function* () {
-    let since = yield* heldSince(pullRequest);
+    if (Option.isNone(held.since)) {
+      held.since = yield* heldSince(pullRequest);
+    }
 
     for (let round = 1; ; round++) {
       const named = holdNamed(attempt, round);
@@ -645,20 +681,37 @@ const holdInRun = (pullRequest: number, attempt: number) =>
         return;
       }
 
-      const first = Option.getOrElse(since, () => check.at);
-      since = Option.some(first);
+      if (
+        round > 1 &&
+        (yield* personHas(pullRequest, `merge-hold-person-pr-${pullRequest}-${named}`))
+      ) {
+        return yield* new Skip({
+          reason: `#${pullRequest} was handed to a person while its merge held`,
+        });
+      }
+
+      const first = Option.getOrElse(held.since, () => check.at);
+      held.since = Option.some(first);
 
       const { timeout } = yield* Settings.ci;
-      const limit = Option.getOrElse(yield* holdLimit(pullRequest), () => timeout);
+      const configured = Option.getOrElse(yield* holdLimit(pullRequest), () => timeout);
+      const limit = Duration.min(configured, yield* Settings.InRunWaitMost);
 
       if (check.at - first >= Duration.toMillis(limit)) {
         return yield* new MergeRefused({
           pullRequest,
-          reason: `CI on ${check.held.value} stayed red for ${Duration.format(limit)}`,
+          reason: `CI on ${check.held.value} stayed red for ${Duration.format(limit)}${Option.match(
+            Option.liftPredicate(limit, (capped) => Duration.isLessThan(capped, configured)),
+            {
+              onNone: () => "",
+              onSome: () => ", as long as a run holds a merge in place",
+            },
+          )}`,
         });
       }
 
-      if (round === 1) {
+      if (!held.said) {
+        held.said = true;
         yield* comment(
           pullRequest,
           `Holding the merge: CI is failing on \`${check.held.value}\`. It merges once CI there is green again.`,
@@ -684,7 +737,11 @@ const holdInRun = (pullRequest: number, attempt: number) =>
 export const holdWhileBaseRed = (pullRequest: number, attempt = 1, hold: Hold = {}) =>
   Effect.gen(function* () {
     if (hold.inRun === true) {
-      return yield* holdInRun(pullRequest, attempt);
+      return yield* holdInRun(
+        pullRequest,
+        attempt,
+        hold.held ?? { since: Option.none(), said: false },
+      );
     }
 
     // A hold an earlier run of this work item began counts from then.
@@ -773,8 +830,10 @@ const waitWhilePending = (pullRequest: number, named: string) =>
 // with `id`), and each later one adds `hold-<n>`.
 export const mergeHolding = (pullRequest: number, options: MergeOptions) =>
   Effect.gen(function* () {
+    const held: InRunHold = { since: Option.none(), said: false };
+
     for (let attempt = 1; ; attempt++) {
-      yield* holdWhileBaseRed(pullRequest, attempt, options);
+      yield* holdWhileBaseRed(pullRequest, attempt, { ...options, held });
       yield* waitWhilePending(
         pullRequest,
         `${attempt}${Option.getOrElse(
@@ -885,8 +944,7 @@ const heldItem = (held: Held): WorkItem => ({
  * items are `wakeOnly`, so they start none. Use a source that offers the
  * pull request from its `merge-held` phase record, so a new run takes the
  * merge up: `PullRequest.heldMerges(owns)` in a recipe's trigger, or
- * `PullRequest.heldMergesOf(flow, dataOf)`, which a document's `pr.land`
- * already offers (#694).
+ * `PullRequest.heldMergesOf(flow, dataOf)` in a flow's own source.
  */
 export const baseTurnedGreen = Effect.gen(function* () {
   if (!(yield* Settings.mergeHold).enabled) {
@@ -962,8 +1020,9 @@ export const heldMerges = (owns: (key: string, pullRequest: number) => boolean) 
     return items;
   });
 
-// For a flow document's pr.land (Block.parks): the held merges the runs of
-// `flow` held, as work a run may start (ADR 0021, decision 4), each with the
+// The held merges the runs of `flow` held, for a flow's own source, as work
+// a run may start (ADR 0021, decision 4); a flow document's pr.land holds
+// in its run and records none (ADR 25, decision 11). Each comes with the
 // work item `itemOf` makes of its pull request and the key that holds it:
 // once CI on the base is no longer red, or the hold has lasted
 // mergeHoldTimeout since the record's `at`, when the run that takes it up

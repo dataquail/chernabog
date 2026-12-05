@@ -10,7 +10,16 @@
 // a document runs it after its repeat's exit (ADR 25, decision 12), so its
 // step names are the recipe's.
 
-import { Claims, GitHub, NeedsHuman, reportAs, Run, sleep, type WorkItem } from "@chernabog/core";
+import {
+  Claims,
+  GitHub,
+  NeedsHuman,
+  reportAs,
+  Run,
+  Skip,
+  sleep,
+  type WorkItem,
+} from "@chernabog/core";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -115,15 +124,33 @@ export const planSources = {
 // minutes, or an eighth of a shorter `within`.
 const ANSWER_POLL = Duration.minutes(5);
 
+// What a wait inside the run comes to: a person's answer; `timeout`, once
+// `within` has passed since the plan was posted; `gone`, once the spec is
+// closed or a person has it; or `unanswered`, once the run has waited as
+// long as it may.
+type Waited = "approved" | "changes-requested" | "timeout" | "gone" | "unanswered";
+
 // A document's wait on a person's answer to the plan of `round`, inside the
 // run: a block never parks (ADR 25, decision 11), so it reads the answer
-// again, durably, until a person gives one, or `within` has passed since the
-// spec's proposed record says the plan was posted, which reads as a timeout.
-// Its readings are bounded too, so a record moved under it can't hold the run
-// for ever. Interim: #825 makes the plan organism park on the answer.
+// again, durably, for at most Settings.InRunWaitMost, or `within` where that is
+// shorter, and stops early once the spec is closed or a person has it.
+// Interim: #825 makes the plan organism park on the answer.
+// A wait's time up is `within` run out, or, when the run may not wait that
+// long, the run having waited as long as it may.
+const whenCapped = (found: Plan.Answer, capped: boolean): Waited => {
+  if (found === "timeout" && capped) {
+    return "unanswered";
+  }
+
+  return found;
+};
+
 const documentAnswer = (spec: number, round: number, within: Days) =>
   Effect.gen(function* () {
-    const limit = Duration.fromInputUnsafe(within);
+    const most = yield* Settings.InRunWaitMost;
+    // Short of `within` when the run may not wait that long.
+    const capped = Duration.isLessThan(most, Duration.fromInputUnsafe(within));
+    const limit = Duration.min(Duration.fromInputUnsafe(within), most);
     const every = Duration.min(ANSWER_POLL, Duration.divideUnsafe(limit, 8));
     const polls = Math.ceil(Duration.toMillis(limit) / Duration.toMillis(every)) + 1;
 
@@ -132,14 +159,19 @@ const documentAnswer = (spec: number, round: number, within: Days) =>
         yield* sleep(`plan-${round}-answer-wait-${poll}`, every);
       }
 
-      const answer = yield* Plan.answerPolled(spec, round, within, poll);
+      // Timed out once `limit` has passed since the plan was proposed.
+      const answer = yield* Plan.answerPolled(spec, round, limit, poll);
 
       if (Option.isSome(answer)) {
-        return answer.value;
+        return whenCapped(answer.value, capped);
+      }
+
+      if (!(yield* Plan.stillWaiting(spec, `plan-${round}-still-waiting-${poll}`))) {
+        return "gone" satisfies Waited;
       }
     }
 
-    return "timeout";
+    return whenCapped("timeout", capped);
   });
 
 // What a person answered, and the plan they answered: the one plan.propose
@@ -152,19 +184,39 @@ const answered = (answer: Plan.Answer, plan: Option.Option<Plan.Plan>): Answered
   plan: Option.filter(plan, () => answer === "approved"),
 });
 
-// The answer, or, with nobody answering within `within`, a person's to pick up.
-const answerOrPerson = <E, R>(answer: Effect.Effect<string, E, R>, within: Days) =>
-  Effect.flatMap(answer, (found) => {
-    if (found === "timeout") {
-      return Effect.fail(new NeedsHuman({ reason: `nobody answered the plan within ${within}` }));
-    }
+// The answer. Nobody answering within `within` is a person's to pick up,
+// and so is a run that waited in place as long as it may, which says so: no
+// run offers the spec again until a person queues it. A spec closed or
+// handed to a person meanwhile leaves the run nothing to do.
+const answerOrPerson = <E, R>(answer: Effect.Effect<Waited, E, R>, spec: number, within: Days) =>
+  Effect.flatMap(
+    Effect.zip(answer, Settings.InRunWaitMost),
+    ([found, most]): Effect.Effect<Plan.Answer, NeedsHuman | Skip> => {
+      if (found === "timeout") {
+        return Effect.fail(new NeedsHuman({ reason: `nobody answered the plan within ${within}` }));
+      }
 
-    if (found === "approved") {
-      return Effect.succeed<Plan.Answer>("approved");
-    }
+      if (found === "unanswered") {
+        return Effect.fail(
+          new NeedsHuman({
+            reason: `nobody answered the plan while this run waited (${Duration.format(most)}); answer it, then queue #${spec} again`,
+          }),
+        );
+      }
 
-    return Effect.succeed<Plan.Answer>("changes-requested");
-  });
+      if (found === "gone") {
+        return Effect.fail(
+          new Skip({ reason: `#${spec} was closed or handed to a person while its plan waited` }),
+        );
+      }
+
+      if (found === "approved") {
+        return Effect.succeed<Plan.Answer>("approved");
+      }
+
+      return Effect.succeed<Plan.Answer>("changes-requested");
+    },
+  );
 
 // What every plan block suits: each reads or writes the spec's plan, whose
 // checkout only a spec's scope removes when a person must take over.
@@ -242,7 +294,7 @@ export const planBlocks = {
     suits: ON_SPEC,
     fixed: ["within"],
     about:
-      "Waits inside the run until a person answers the posted plan: approved when the spec carries auto:plan-approved, or changes when a member of the repo comments on it. It reads the answer again, durably, every 5 minutes or an eighth of a shorter `within`, and never parks. Nobody answering within `within` of when the plan was posted raises NeedsHuman, for a person.",
+      "Waits inside the run until a person answers the posted plan: approved when the spec carries auto:plan-approved, or changes when a member of the repo comments on it. It reads the answer again, durably, every 5 minutes or an eighth of a shorter `within`, and never parks. It waits in the run for an hour at most, well inside a spoke's phase bound: nobody answering by then, or within `within` of when the plan was posted, raises NeedsHuman, for a person. A spec closed or handed to a person meanwhile raises Skip.",
     inputKinds: {
       round: "the round",
       plan: "the plan as posted, from plan.propose",
@@ -264,7 +316,11 @@ export const planBlocks = {
         const spec = yield* Implement.issueOf(run.item);
 
         return answered(
-          yield* answerOrPerson(documentAnswer(spec, input.round, input.within), input.within),
+          yield* answerOrPerson(
+            documentAnswer(spec, input.round, input.within),
+            spec,
+            input.within,
+          ),
           Option.some(input.plan),
         );
       }),

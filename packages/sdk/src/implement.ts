@@ -949,6 +949,15 @@ const describedIn = (body: string): Option.Option<Described> => {
   });
 };
 
+// What a pull request's body says of the change: its description, between
+// the Closes lines and the footer Chernabog wrote, or the whole body of one
+// that hasn't that shape.
+export const descriptionOf = (body: string) =>
+  Option.match(describedIn(body), {
+    onNone: () => body.trim(),
+    onSome: (parts) => parts.description,
+  });
+
 const describePrompt = (description: string) =>
   [
     "## The pull request's description",
@@ -1458,8 +1467,9 @@ export const CI_SETTLED = "ci-settled";
 
 // Where a wait for CI parks, by round: the item, the phase and the data its
 // record keeps, which the wait's constructor says (parkOnIssue,
-// parkOnAdopted, Review.parkOnPullRequest, documentCiWait, Conflict's), so a
-// park always has its record (Phases.park).
+// parkOnAdopted, Review.parkOnPullRequest, Conflict's), so a park always has
+// its record (Phases.park). Only a recipe's wait parks: a flow document's
+// waits inside its run (ADR 25, decision 11).
 export type CiParking = (round: number) => Pick<Phases.Parking, "item" | "phase" | "data">;
 
 // How a wait for CI goes on: with `park`, a first reading still pending

@@ -388,6 +388,20 @@ const parkDataOf = (site: ParkedSite, found: PhaseRecord) =>
     (data) => data.flow === site.flow && data.node === site.node,
   );
 
+// A record on a park's phase that no organism's park wrote: no `node` names
+// the park it came from. Only an earlier version of the flow writes one, a
+// block's park before #855 (ADR 25, decision 11), since a phase two flows
+// park on is refused at compile.
+const NamesAPark = Schema.Struct({ node: Schema.String });
+
+const fromBefore = (found: PhaseRecord) =>
+  !Option.exists(found.data, (data) => Option.isSome(Schema.decodeUnknownOption(NamesAPark)(data)));
+
+// Why an item parked by an earlier version of the flow is held: this one
+// can't take its wait up, and a person decides what it needs.
+export const fromBeforeWhy = (phase: string) =>
+  `parked on ${phase} by an earlier version of this flow, whose wait this one can't take up: a person moves it on`;
+
 const ROUND = /^\d+$/;
 
 // The park of `parks` that `recorded` is the phase of, in any round.
@@ -438,7 +452,8 @@ const offered = (
     return { ...item, held: settled.why };
   });
 
-// The items a document's parks left, as its subject offers them.
+// The items a document's parks left, as its subject offers them, and those
+// an earlier version of the flow parked on their phases, held (fromBefore).
 export const parkedOn = (
   parks: ReadonlyArray<ParkedSite>,
   offer: (
@@ -453,6 +468,14 @@ export const parkedOn = (
         for (const data of Option.toArray(parkDataOf(site, found))) {
           for (const work of Option.toArray(yield* offer(name))) {
             items.push(yield* offered(site, found, data.carried, work));
+          }
+        }
+
+        // An earlier version's park is held, saying why, so it shows in
+        // status rather than being dropped.
+        if (fromBefore(found)) {
+          for (const work of Option.toArray(yield* offer(name))) {
+            items.push({ ...work, held: fromBeforeWhy(found.phase) });
           }
         }
       }
