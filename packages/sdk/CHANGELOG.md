@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.16.0](https://github.com/dataquail/chernabog/compare/sdk-v0.15.0...sdk-v0.16.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* **sdk:** every block an atom, and documents say what each error means ([#841](https://github.com/dataquail/chernabog/issues/841))
+* **sdk:** atoms raise their errors, and organisms say what each means ([#839](https://github.com/dataquail/chernabog/issues/839))
+
+### Features
+
+* **recipes:** compile installs an alias per molecule major and holds each to its recorded contract ([#847](https://github.com/dataquail/chernabog/issues/847)) ([ed354fd](https://github.com/dataquail/chernabog/commit/ed354fde0ed321508c8934e133731c06b3519c80))
+* **recipes:** recipes compile resolves molecules from the repo and its packages ([#844](https://github.com/dataquail/chernabog/issues/844)) ([d9b51a2](https://github.com/dataquail/chernabog/commit/d9b51a283259093c5fd397ad413a4bbfb3e905f1))
+* **sdk:** a claiming atom's contract says what it claims, and how a run takes the claim again ([#851](https://github.com/dataquail/chernabog/issues/851)) ([3b85696](https://github.com/dataquail/chernabog/commit/3b8569644b7b3d3494cf07548107248d108aca27))
+* **sdk:** a repeat exits with a named value, routed by its on:, and is bounded by a round limit ([#850](https://github.com/dataquail/chernabog/issues/850)) ([5387d1a](https://github.com/dataquail/chernabog/commit/5387d1aeeb09b9c28856b7b389c3825b45226832))
+* **sdk:** an organism parks, and a new run takes it up at its resume node ([#852](https://github.com/dataquail/chernabog/issues/852)) ([6e75f8d](https://github.com/dataquail/chernabog/commit/6e75f8dd8c142add04b3307009b0098819b0ddce))
+* **sdk:** atoms raise their errors, and organisms say what each means ([#839](https://github.com/dataquail/chernabog/issues/839)) ([94a4c11](https://github.com/dataquail/chernabog/commit/94a4c11e834071059fe5d17b178412aa8681a3b7))
+* **sdk:** every block an atom, and documents say what each error means ([#841](https://github.com/dataquail/chernabog/issues/841)) ([3e51b07](https://github.com/dataquail/chernabog/commit/3e51b07c72bd043668f62fd93380ee8e103fb408))
+* **sdk:** molecules named by package and major, with contract and body hashes in the plan ([#846](https://github.com/dataquail/chernabog/issues/846)) ([4026776](https://github.com/dataquail/chernabog/commit/4026776bf655f5c5875e62869b334b3fcd5f9f0f))
+* **sdk:** molecules, the layer between atoms and organisms ([#838](https://github.com/dataquail/chernabog/issues/838)) ([e1e040e](https://github.com/dataquail/chernabog/commit/e1e040eba8f36a1cd4dce4e6d1a3259057138bb4))
+* **sdk:** one contract for atoms and molecules, passed in with no module state ([#842](https://github.com/dataquail/chernabog/issues/842)) ([b6b6c38](https://github.com/dataquail/chernabog/commit/b6b6c38b66c4ea8f6da60b070b62dc72d808ffc8))
+* **sdk:** read a molecule's remaining outcome without nesting under it ([#848](https://github.com/dataquail/chernabog/issues/848)) ([f7a0e50](https://github.com/dataquail/chernabog/commit/f7a0e50a16858898cc33f387ea04f74ef8eb051a))
+* **sdk:** record atoms' contracts and refuse a change within a major ([#834](https://github.com/dataquail/chernabog/issues/834)) ([5489de7](https://github.com/dataquail/chernabog/commit/5489de7a3eb75d7193c8c249261f46192497f1c0))
+
 ## [0.15.0](https://github.com/dataquail/chernabog/compare/sdk-v0.14.0...sdk-v0.15.0) (2026-12-04)
 
 
