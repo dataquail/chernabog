@@ -82,3 +82,7 @@ The services are core's: each is a port the binary provides.
 | `RunLog`          | The run's log                                                                                        |
 
 Each service is a layer, so a team can replace one with its own implementation, and tests can use fakes.
+
+## Atoms only grow within a major
+
+`ATOMS.json` records every atom and its contract (inputs, output, outcomes, raised failures, step names), as `packages/core/API.md` records core (ADR 25, decision 8). Within an SDK major an atom's contract never changes and an atom never goes: `test/sdk-atoms.test.ts` fails when one does. A breaking change ships as a new atom beside the old (`ci.await@2` next to `ci.await`); the old one goes at the SDK's next major. After adding an atom run `bun run gen:sdk-atoms` and review the diff; the script refuses to overwrite a changed or removed atom unless given `--major`.

@@ -1,12 +1,23 @@
 import { describe, expect, test } from "bun:test";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 
-import { brokenAtoms, currentAtoms, renderAtoms, sdkAtomsFile } from "../scripts/sdk-atoms.ts";
+import {
+  brokenAtoms,
+  currentAtoms,
+  parseAtoms,
+  renderAtoms,
+  sdkAtomsFile,
+} from "../scripts/sdk-atoms.ts";
+import { effect } from "./effect-test.ts";
 
 const recorded = { "ci.await": { inputs: { pr: "required" }, output: "nothing" } };
 
 describe("atoms only grow within an SDK major", () => {
   test("changing an atom's input in place is broken", () => {
-    const changed = { "ci.await": { inputs: { pr: "required", within: "required" }, output: "nothing" } };
+    const changed = {
+      "ci.await": { inputs: { pr: "required", within: "required" }, output: "nothing" },
+    };
 
     expect(brokenAtoms(recorded, changed)).toEqual([
       `atom "ci.await"'s contract changed; ship the change as a new atom beside it (ci.await@2)`,
@@ -27,11 +38,14 @@ describe("atoms only grow within an SDK major", () => {
 
     expect(brokenAtoms(recorded, grown)).toEqual([]);
   });
-
-  test("packages/sdk/ATOMS.json is what the SDK declares, and breaks no recorded atom", async () => {
-    const text = await Bun.file(sdkAtomsFile).text();
-
-    expect(brokenAtoms(JSON.parse(text), currentAtoms())).toEqual([]);
-    expect(text).toBe(renderAtoms(currentAtoms()));
-  });
 });
+
+effect("packages/sdk/ATOMS.json is what the SDK declares, and breaks no recorded atom", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const text = yield* fs.readFileString(sdkAtomsFile);
+
+    expect(brokenAtoms(parseAtoms(text), currentAtoms())).toEqual([]);
+    expect(text).toBe(renderAtoms(currentAtoms()));
+  }),
+);
