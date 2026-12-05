@@ -72,7 +72,22 @@ export type PlanNode =
     >
   | NodeOf<"if", { readonly condition: string; readonly steps: ReadonlyArray<PlanNode> }>
   | NodeOf<"first", { readonly first: ReadonlyArray<string> }>
-  | NodeOf<"return", { readonly return: string; readonly with: Wiring }>;
+  | NodeOf<"return", { readonly return: string; readonly with: Wiring }>
+  // An organism's park: the phase it records, what it waits for, how long,
+  // what it carries, the node a run that takes it up starts at, whether that
+  // run takes its item's claim again first, and what a run past within does.
+  | NodeOf<
+      "park",
+      {
+        readonly park: string;
+        readonly until: string;
+        readonly within: string;
+        readonly carry: ReadonlyArray<string>;
+        readonly resume: string;
+        readonly claimsAgain: boolean;
+        readonly expired: ReadonlyArray<PlanNode>;
+      }
+    >;
 
 const Wiring = Schema.Record(Schema.String, Schema.Json);
 
@@ -133,6 +148,16 @@ export const PlanNode: Schema.Codec<PlanNode> = Schema.Union([
   Schema.Struct({ ...node("if"), condition: Schema.String, steps: Nodes }),
   Schema.Struct({ ...node("first"), first: Schema.Array(Schema.String) }),
   Schema.Struct({ ...node("return"), return: Schema.String, with: Wiring }),
+  Schema.Struct({
+    ...node("park"),
+    park: Schema.String,
+    until: Schema.String,
+    within: Schema.String,
+    carry: Schema.Array(Schema.String),
+    resume: Schema.String,
+    claimsAgain: Schema.Boolean,
+    expired: Nodes,
+  }),
 ]);
 
 // A molecule as a plan records it (ADR 25, decision 7): the version it
@@ -196,6 +221,8 @@ const under = (call: string, step: PlanNode): PlanNode => {
     case "forEach":
     case "if":
       return { ...step, id, steps: step.steps.map((each) => under(call, each)) };
+    case "park":
+      return { ...step, id, expired: step.expired.map((each) => under(call, each)) };
     case "end":
     case "next":
     case "exit":

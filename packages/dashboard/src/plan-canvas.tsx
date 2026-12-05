@@ -324,6 +324,22 @@ const Step: Item = ({ canvas, node }) => {
           ⇥ exit {node.exit}
         </NodeBox>
       );
+    // A park ends the run; a dashed arrow goes back to where a run that takes
+    // it up starts, and its expired steps fork below it.
+    case "park":
+      return (
+        <>
+          <NodeBox canvas={canvas} className="park" id={node.id}>
+            ⏸ park {node.park}
+          </NodeBox>
+          <div className="plan-fork">
+            <div className="plan-branch">
+              <span className="plan-outcome">past {node.within}</span>
+              <Chain canvas={canvas} steps={node.expired} />
+            </div>
+          </div>
+        </>
+      );
     case "repeat":
       return (
         <>
@@ -411,7 +427,7 @@ const loopStart = (edge: PlanEdge, from: Box) => {
 };
 
 const curve = (edge: PlanEdge, from: Box, to: Box) => {
-  if (edge.kind === "loop") {
+  if (edge.kind === "loop" || edge.kind === "park") {
     // Up from the top of the node, and down into the top of the repeat's frame,
     // at its start; a frame's own loop leaves from its end.
     const startX = loopStart(edge, from);
@@ -664,6 +680,22 @@ const Said = ({ node }: { readonly node: PlanNode }) => {
       );
     case "first":
       return <p>The first of {node.first.join(", ")} that ran.</p>;
+    case "park":
+      return (
+        <>
+          <Line label="records the phase" text={node.park} />
+          <Line label="until" text={node.until} />
+          <Line label="within" text={node.within} />
+          <Line label="carries" text={node.carry.join(", ")} />
+          <Line
+            label="a run that takes it up"
+            text={`${Option.getOrElse(
+              Option.liftPredicate("takes the claim again, then ", () => node.claimsAgain),
+              () => "",
+            )}starts at ${node.resume}`}
+          />
+        </>
+      );
     case "return":
       return (
         <>

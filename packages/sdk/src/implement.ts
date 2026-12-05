@@ -2012,6 +2012,20 @@ const openIssue = (number: number) =>
     return Option.filter(issue, (found) => found.state !== "closed");
   });
 
+// The issue a record is on, as work a run may start again, routed by its
+// assignees: none for a record on anything else, or an issue closed or gone.
+// What a document's park offers its item as (Resume.parkedOn).
+export const parkedIssue = (name: string) =>
+  Effect.gen(function* () {
+    for (const number of Option.toArray(issueNamed(name))) {
+      for (const issue of Option.toArray(yield* openIssue(number))) {
+        return Option.some(yield* routed(issue, issueItem(issue)));
+      }
+    }
+
+    return Option.none<WorkItem>();
+  });
+
 // Issues whose run waits on a draft it adopted (their record is
 // awaiting-ready), once its author has marked it ready or the wait's time is
 // up. Each is work a run may start (ADR 0021, decision 4): a CI job that

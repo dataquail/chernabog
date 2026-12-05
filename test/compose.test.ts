@@ -197,7 +197,7 @@ describe("Compose.read", () => {
       {
         path: "steps[0]",
         message:
-          "must be a step: use (a block, with an id), stage (a step of the repo's own, with an id), end, next, exit, first, repeat, forEach or, in a molecule, return",
+          "must be a step: use (a block, with an id), stage (a step of the repo's own, with an id), end, next, exit, first, repeat, forEach, park or, in a molecule, return",
       },
     ]);
   });

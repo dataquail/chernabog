@@ -281,6 +281,22 @@ const walkNode = (
     case "exit":
     case "return":
       return EMPTY;
+    // A park ends this run; a run that takes it up is another. Only a run
+    // past its within runs its expired steps, which it draws beneath it.
+    case "park":
+      return {
+        edges: [
+          ...Option.toArray(
+            Option.map(Arr.head(node.body), (first): PlanEdge => ({
+              from: key,
+              to: nodeKey(first),
+              kind: "expired",
+            })),
+          ),
+          ...walkChain(node.body, Option.none(), rounds, open).edges,
+        ],
+        exits: [],
+      };
     case "next":
       return {
         edges: Option.toArray(

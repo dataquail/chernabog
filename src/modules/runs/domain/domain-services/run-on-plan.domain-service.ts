@@ -515,6 +515,30 @@ const walker = (read: Read, returned: Returned): Walk => {
       });
     }
 
+    // A park the run reached records itself as an end does, where the run
+    // stopped; its expired steps run in a run that takes it up late.
+    if (node.kind === "park") {
+      const body = sequence(walk, node.expired, place, passed);
+      const state = gather(body.map((child) => child.state));
+
+      return Option.match(Option.fromUndefinedOr(read.ends.get(key)), {
+        onNone: () => {
+          if (touched(state)) {
+            return { ...base, state, ...spanOf(body, [], state), body };
+          }
+
+          return unrun(read.molecules, node, place, unreached(passed));
+        },
+        onSome: (at): NodeOnPlan => ({
+          ...base,
+          state: "ok",
+          startedAt: Option.some(at),
+          endedAt: Option.some(at),
+          body,
+        }),
+      });
+    }
+
     if (node.kind === "end") {
       return Option.match(Option.fromUndefinedOr(read.ends.get(key)), {
         onNone: () => unrun(read.molecules, node, place, unreached(passed)),

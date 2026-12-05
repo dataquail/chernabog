@@ -57,7 +57,8 @@ const walk = (steps: ReadonlyArray<NodeOnPlan>): Walked => {
       return NOTHING;
     }
 
-    if (node.kind === "end") {
+    // A park ends the run where it is.
+    if (node.kind === "end" || node.kind === "park") {
       return { stops: [], ended: true };
     }
 

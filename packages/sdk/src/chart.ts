@@ -265,6 +265,39 @@ const drawLanes = (
 
 // A step that runs only on a condition: a diamond that runs it on yes and
 // goes on past it on no.
+// A park (ADR 25, decision 11) ends the run: a dashed arrow, labelled by its
+// phase, goes to where a run that takes it up starts, through the claim it
+// takes again first when the organism claims; past within, its expired
+// steps run.
+const drawPark = (
+  drawSteps: DrawSteps,
+  drawing: Drawing,
+  node: Extract<PlanNode, { readonly kind: "park" }>,
+  prefix: string,
+  exit: Exit,
+) => {
+  const id = idOf(`${prefix}${node.id}`);
+  const resume = idOf(`${prefix}${node.resume}`);
+  const expired = drawSteps(drawing, node.expired, prefix, exit);
+
+  drawing.nodes.add(`${prefix}${node.id}`);
+  drawing.lines.push(`  ${id}[/${label(`park ${node.park} until ${node.until}`)}/]`);
+
+  if (node.claimsAgain) {
+    const claim = `${id}_claim`;
+
+    drawing.lines.push(`  ${claim}[${label("claim again")}]`);
+    drawing.lines.push(`  ${id} -.->|${node.park}| ${claim}`);
+    drawing.lines.push(`  ${claim} -.-> ${resume}`);
+  } else {
+    drawing.lines.push(`  ${id} -.->|${node.park}| ${resume}`);
+  }
+
+  drawing.lines.push(`  ${id} -->|${label(`past ${node.within}`)}| ${expired}`);
+
+  return id;
+};
+
 const drawIf = (
   drawSteps: DrawSteps,
   drawing: Drawing,
@@ -324,6 +357,9 @@ const drawNode = (
 
     case "if":
       return drawIf(drawSteps, drawing, node, prefix, exit);
+
+    case "park":
+      return drawPark(drawSteps, drawing, node, prefix, exit);
 
     default:
       drawing.lines.push(`  ${idOf(path)}[${label(node.kind)}] --> ${exit.next}`);
