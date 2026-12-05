@@ -43,6 +43,7 @@ import {
   Committed,
   type Contribution,
   type Days,
+  defineAtom,
   defineBlock,
   defineSource,
   type FailureContext,
@@ -57,6 +58,7 @@ import {
   pullRequestRef,
   Pushed,
   runStage,
+  settle,
   type Source,
   ToPerson,
   WorktreePath,
@@ -453,7 +455,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
     mustRoute: [],
   }),
 
-  "worktree.prepare": defineBlock({
+  "worktree.prepare": defineAtom({
     name: "worktree.prepare",
     about: "Makes a worktree on the branch.",
     inputKinds: { branch: "BranchName", base: "Option<BaseBranch>", lane: "LaneId" },
@@ -470,13 +472,13 @@ export const catalogue = elsewhere.and("blocks.ts", {
         ...onBase(input.base),
         ...inLane(input.lane),
       }).pipe(Effect.map(WorktreePath)),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "agent.implement": defineBlock({
+  "agent.implement": defineAtom({
     name: "agent.implement",
     about:
       "Has the agent implement the issue in the worktree and commit. It finishes done, or with questions for a person.",
@@ -504,7 +506,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
         ...onBase(input.base),
         ...inLane(input.lane),
       }).pipe(Effect.map((outcome) => ({ outcome, committed: new Committed({}) }))),
-    failures: { NeedsHuman: "told", NotFound: "skip", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "NotFound", "Skip", "StepFailed"],
     outcomes: {
       "needs-clarification": (done: { readonly outcome: Implement.ImplementOutcome }) =>
         Option.liftPredicate(done.outcome, (outcome) => outcome.status === "needs-clarification"),
@@ -545,7 +547,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
     contributes: {},
   }),
 
-  "gate.local": defineBlock({
+  "gate.local": defineAtom({
     name: "gate.local",
     about: "Runs the repo's local gate in the worktree, resuming the agent to fix a failure.",
     inputKinds: { worktree: "WorktreePath", lane: "LaneId" },
@@ -560,13 +562,13 @@ export const catalogue = elsewhere.and("blocks.ts", {
 
         return yield* Implement.localGate(input.worktree, { ...session, ...inLane(input.lane) });
       }),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     contributes: { settings: Settings.LocalGate.fields },
     outcomes: {},
     mustRoute: [],
   }),
 
-  "branch.push": defineBlock({
+  "branch.push": defineAtom({
     name: "branch.push",
     about: "Pushes the branch.",
     inputKinds: {
@@ -588,19 +590,13 @@ export const catalogue = elsewhere.and("blocks.ts", {
       Implement.push("push", input.worktree, input.branch, onBase(input.base)).pipe(
         Effect.as({ pushed: new Pushed({}) }),
       ),
-    failures: {
-      NeedsHuman: "person",
-      NothingCommitted: "person",
-      PushRejected: "person",
-      Skip: "skip",
-      StepFailed: "person",
-    },
+    raises: ["NeedsHuman", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "pr.open": defineBlock({
+  "pr.open": defineAtom({
     name: "pr.open",
     fixed: ["draft"],
     about:
@@ -642,7 +638,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
         ...onBase(input.base),
         draft: input.draft === true,
       }).pipe(Effect.map((opened) => ({ ...pullRequestRef(opened), draft: input.draft === true }))),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
@@ -1114,9 +1110,20 @@ export const sources = sourcesElsewhere.and("blocks.ts", {
 // What a loop's state can start from, by the name a document uses it by.
 export const loopStates = { ...epicLoopStates, ...planLoopStates };
 
-export { Approved, Committed, defineBlock, gather, laneScopes, Pushed, runStage, ToPerson };
+export {
+  Approved,
+  Committed,
+  defineAtom,
+  defineBlock,
+  gather,
+  laneScopes,
+  Pushed,
+  runStage,
+  settle,
+  ToPerson,
+};
 
-export type { Disposition, Failures, StageFailures, StageKey } from "./block.ts";
+export type { Disposition, Failures, Raises, StageFailures, StageKey } from "./block.ts";
 
 // What each source does and takes, for someone choosing one.
 export const sourceDescriptions = {

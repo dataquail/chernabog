@@ -45,10 +45,9 @@ const allRouted = (block: string, routed: ReadonlyArray<string>) =>
       found.exhaustive && Object.keys(found.outcomes).every((outcome) => routed.includes(outcome)),
   );
 
-const sendsToPerson = (block: string) =>
-  Option.exists(blockNamed(block), (found) =>
-    Object.values(found.failures).some((disposition) => disposition === "person"),
-  );
+// Whether what the flow says of the step's errors sends one to a person.
+const sendsToPerson = (node: CallNode) =>
+  Object.values(node.failure).some((disposition) => disposition === "person");
 
 // Each return in a molecule's body, with the outcome it returns.
 const returnsIn = (
@@ -125,7 +124,20 @@ const drawCall = (
   if (Option.isSome(molecule)) {
     const title = `${Option.getOrElse(block, () => "")} · ${node.id}`;
 
-    return drawMolecule(drawSteps, drawing, { path, title, body: molecule.value }, targets, exit);
+    const entry = drawMolecule(
+      drawSteps,
+      drawing,
+      { path, title, body: molecule.value },
+      targets,
+      exit,
+    );
+
+    // What the organism says of the molecule's errors is said at its call.
+    if (drawing.failures && sendsToPerson(node)) {
+      drawing.lines.push(`  ${idOf(path)}_box -.-> ${PERSON}`);
+    }
+
+    return entry;
   }
 
   const name = Option.getOrElse(block, () => `stage ${node.id}`);
@@ -141,7 +153,7 @@ const drawCall = (
     drawing.lines.push(`  ${idOf(path)} --> ${exit.next}`);
   }
 
-  if (drawing.failures && Option.exists(block, sendsToPerson)) {
+  if (drawing.failures && sendsToPerson(node)) {
     drawing.lines.push(`  ${idOf(path)} -.-> ${PERSON}`);
   }
 

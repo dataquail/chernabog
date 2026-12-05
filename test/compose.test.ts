@@ -1433,15 +1433,20 @@ describe("tsc on a document's flow file", () => {
 
   rejected(
     "a failure a block can't raise, overridden",
-    changing(implement, "worktree", (step) => ({ ...step, failure: { CiTimedOut: "person" } })),
+    changing(implement, "claim", (step) => ({ ...step, failure: { CiTimedOut: "person" } })),
     "CiTimedOut",
   );
 
-  rejected(
-    "a disposition there isn't",
-    changing(implement, "worktree", (step) => ({ ...step, failure: { StepFailed: "ignore" } })),
-    "ignore",
-  );
+  // The compiler refuses it before tsc sees it, on any step.
+  test("a disposition there isn't", () => {
+    expect(
+      Compose.check(
+        changing(implement, "claim", (step) => ({ ...step, failure: { StepFailed: "ignore" } })),
+      ),
+    ).toEqual([
+      { path: "steps[0].failure.StepFailed", message: "must be person, told, skip or fail" },
+    ]);
+  });
 
   rejected(
     "a merge with no approval",
@@ -2906,14 +2911,9 @@ describe("a document that runs a stage", () => {
 
       expect(checked(unsaid)).toEqual([
         {
-          path: "steps[0].failure",
+          path: "steps[0]",
           message:
-            "which-pr can fail with Skip, and this doesn't say what that means: give failure.Skip as person, told, skip or fail",
-        },
-        {
-          path: "steps[0].failure",
-          message:
-            "which-pr can fail with StepFailed, and this doesn't say what that means: give failure.StepFailed as person, told, skip or fail",
+            "which-pr can raise Skip and StepFailed, and nothing says what they mean: give failure.Skip, failure.StepFailed as person, told, skip or fail on this step or at the top of the flow",
         },
       ]);
     });
@@ -2921,9 +2921,9 @@ describe("a document that runs a stage", () => {
     test("with one failure left out", () => {
       const half = changingStage(staged, (step) => ({ ...step, failure: { Skip: "skip" } }));
 
-      expect(stagePaths(half)).toEqual(["steps[0].failure"]);
+      expect(stagePaths(half)).toEqual(["steps[0]"]);
       expect(said(half)).toEqual([
-        "which-pr can fail with StepFailed, and this doesn't say what that means: give failure.StepFailed as person, told, skip or fail",
+        "which-pr can raise StepFailed, and nothing says what that means: give failure.StepFailed as person, told, skip or fail on this step or at the top of the flow",
       ]);
     });
 
@@ -2937,7 +2937,7 @@ describe("a document that runs a stage", () => {
         { path: "steps[0].failure.StepFailed", message: "must be person, told, skip or fail" },
         {
           path: "steps[0].failure.NeedsHuman",
-          message: "a stage fails only with Skip or StepFailed",
+          message: "which-pr can't raise NeedsHuman: it raises Skip, StepFailed",
         },
       ]);
     });

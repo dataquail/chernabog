@@ -14,7 +14,7 @@ import YAML from "yaml";
 
 import implement from "../packages/recipes/flows/implement.ts";
 import { readRunHistoryHandler } from "../src/modules/runs/queries/read-run-history.handler.ts";
-import { IMPLEMENT_SCENARIOS, IMPLEMENT_WORK_ITEM, observe } from "./compose-scenarios.ts";
+import { IMPLEMENT_SCENARIOS, IMPLEMENT_WORK_ITEM, observe, queued } from "./compose-scenarios.ts";
 import { effect } from "./effect-test.ts";
 
 const documentOf = (source: string) =>
@@ -66,40 +66,92 @@ const problemsOf = (sources: Layers, extra: ReadonlyArray<string>, flow = source
 
 // Written as a repo's .chernabog/ would hold them, under node_modules so the
 // SDK and effect resolve as a repo's do.
-const written = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const { flow, modules } = Result.getOrThrow(compiled(yield* layers));
-  const cache = yield* path.fromFileUrl(new URL("../node_modules/.cache", import.meta.url));
+const writtenFrom = (sources: Layers) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { flow, modules } = Result.getOrThrow(compiled(sources));
+    const cache = yield* path.fromFileUrl(new URL("../node_modules/.cache", import.meta.url));
 
-  yield* fs.makeDirectory(cache, { recursive: true });
+    yield* fs.makeDirectory(cache, { recursive: true });
 
-  const directory = yield* fs.makeTempDirectoryScoped({ directory: cache, prefix: "layers-" });
+    const directory = yield* fs.makeTempDirectoryScoped({ directory: cache, prefix: "layers-" });
 
-  yield* fs.makeDirectory(path.join(directory, "flows"));
-  yield* fs.makeDirectory(path.join(directory, "molecules"));
+    yield* fs.makeDirectory(path.join(directory, "flows"));
+    yield* fs.makeDirectory(path.join(directory, "molecules"));
 
-  for (const module of modules) {
-    yield* fs.writeFileString(path.join(directory, "molecules", module.module), module.source);
-  }
+    for (const module of modules) {
+      yield* fs.writeFileString(path.join(directory, "molecules", module.module), module.source);
+    }
 
-  const file = path.join(directory, "flows", "implement.ts");
+    const file = path.join(directory, "flows", "implement.ts");
 
-  yield* fs.writeFileString(file, flow);
+    yield* fs.writeFileString(file, flow);
 
-  return {
-    file,
-    files: [file, ...modules.map((module) => path.join(directory, "molecules", module.module))],
-  };
+    return {
+      file,
+      files: [file, ...modules.map((module) => path.join(directory, "molecules", module.module))],
+    };
+  });
+
+const written = Effect.flatMap(layers, writtenFrom);
+
+const loadedFrom = (sources: Layers) =>
+  Effect.gen(function* () {
+    const { file } = yield* writtenFrom(sources);
+
+    return yield* Effect.promise(
+      (): Promise<{ readonly default: Flow; readonly plan: Compose.FlowPlan }> => import(file),
+    );
+  });
+
+const loaded = Effect.flatMap(layers, loadedFrom);
+
+// One round's reading of CI as a molecule, so what it raises reaches the
+// organism through a molecule: CiTimedOut, when CI never settles.
+const CI_ROUND = `
+molecule: ci.round
+about: Reads one round of the pull request's CI.
+input: { pr: PullRequestNumber, round: the round }
+outcomes:
+  clear: the checks that failed, none
+  red: the checks that failed
+steps:
+  - id: checks
+    use: ci.await
+    in: { pr: input.pr, round: input.round }
+    on:
+      clear:
+        steps:
+          - return: clear
+            with: { failedChecks: checks.failedChecks }
+  - return: red
+    with: { failedChecks: checks.failedChecks }
+`;
+
+// The organism with its CI loop reading through ci.round, saying at that step
+// what CI that never settles means there.
+const overCiRound = (sources: Layers, failure: string) => ({
+  molecules: [...sources.molecules, CI_ROUND],
+  organism: sources.organism.replace(
+    `                - id: checks
+                  use: ci.await
+                  in: { pr: work.pr.number, round: round }
+`,
+    `                - id: checks
+                  use: ci.round
+                  in: { pr: work.pr.number, round: round }
+${failure}`,
+  ),
 });
 
-const loaded = Effect.gen(function* () {
-  const { file } = yield* written;
+// A run whose pull request's CI never settles.
+const ciNeverSettles = () => {
+  const fake = queued();
+  fake.merge.ci = { state: "pending", waitingOn: ["test"] };
 
-  return yield* Effect.promise(
-    (): Promise<{ readonly default: Flow; readonly plan: Compose.FlowPlan }> => import(file),
-  );
-});
+  return fake;
+};
 
 describe("the implement organism over molecules", () => {
   effect("compiles", () =>
@@ -235,21 +287,6 @@ steps:
     }),
   );
 
-  effect("refuses a failure on a molecule's step, which its blocks settle", () =>
-    Effect.gen(function* () {
-      const sources = yield* layers;
-
-      const said = sources.organism.replace(
-        "    use: implement.attempt\n",
-        "    use: implement.attempt\n    failure: { NeedsHuman: skip }\n",
-      );
-
-      expect(problemsOf(sources, [], said)).toContain(
-        "steps[1].failure: implement.attempt is a molecule, whose blocks settle their own failures",
-      );
-    }),
-  );
-
   effect("only a molecule returns", () =>
     Effect.gen(function* () {
       const sources = yield* layers;
@@ -323,6 +360,7 @@ steps:
       about: "",
       in: {},
       with: {},
+      failure: {},
       branches: [
         {
           outcome,
@@ -361,6 +399,7 @@ steps:
             about: "",
             in: {},
             with: {},
+            failure: {},
             branches: [],
           },
         ],
@@ -375,6 +414,119 @@ steps:
     // The return inside the condition goes where the molecule's caller goes on.
     expect(chart.text).toContain("shipped_steps_0__on_merged_steps_0_ --> finished");
   });
+
+  effect("refuses an error the organism leaves unsaid, naming where it looked", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      const unsaid = sources.organism.replace(
+        "failure: { CiTimedOut: person, NothingCommitted: person, PushRejected: person }",
+        "failure: { NothingCommitted: person, PushRejected: person }",
+      );
+
+      expect(problemsOf(sources, [], unsaid)).toContain(
+        "steps[1].on.opened.steps[0].repeat.steps[0]: ci.await can raise CiTimedOut, and nothing says what that means: give failure.CiTimedOut as person, told, skip or fail on this step, on the repeat ci, on attempt's opened branch or at the top of the flow",
+      );
+    }),
+  );
+
+  effect("a molecule says nothing of what an error means, and uses only atoms", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      const says = `
+molecule: bad.says
+about: settles a failure itself
+input: { worktree: WorktreePath }
+outcomes: { done: nothing }
+steps:
+  - id: gate
+    use: gate.local
+    in: { worktree: input.worktree }
+    failure: { Skip: fail }
+  - return: done
+`;
+
+      const settled = `
+molecule: bad.settled
+about: uses a block that settles its own failures
+input: { issue: IssueNumber, outcome: what the agent said, queued: how it was queued }
+outcomes: { done: nothing }
+steps:
+  - id: told
+    use: issue.askClarification
+    in: { issue: input.issue, outcome: input.outcome, queued: input.queued }
+  - return: done
+`;
+
+      expect(problemsOf(sources, [says])).toContain(
+        "bad.says: steps[0].failure: a molecule says nothing of what an error means: its errors pass through it, and its organism says",
+      );
+      expect(problemsOf(sources, [settled])).toContain(
+        "bad.settled: steps[0].use: issue.askClarification still settles its own failures, so a molecule can't pass them through: use an atom",
+      );
+    }),
+  );
+
+  effect("a molecule's contract carries what it can raise", () =>
+    Effect.gen(function* () {
+      const modules = Result.getOrThrow(
+        Molecules.compileMolecules((yield* layers).molecules.map(moleculeOf)),
+      );
+
+      expect(modules.find((each) => each.name === "change.publish")?.molecule.block.raises).toEqual(
+        ["NeedsHuman", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
+      );
+      expect(
+        modules.find((each) => each.name === "implement.attempt")?.molecule.block.raises,
+      ).toEqual([
+        "NeedsHuman",
+        "NotFound",
+        "NothingCommitted",
+        "PushRejected",
+        "Skip",
+        "StepFailed",
+      ]);
+    }),
+  );
+
+  effect(
+    "an organism routes CiTimedOut raised inside a molecule to skip",
+    () =>
+      Effect.gen(function* () {
+        const sources = yield* layers;
+        const settings = { ciTimeout: "0 millis" };
+
+        const skipping = (yield* loadedFrom(
+          overCiRound(sources, "                  failure: { CiTimedOut: skip }\n"),
+        )).default;
+
+        // The same molecule, where the organism's CI loop still says person.
+        const asking = (yield* loadedFrom(overCiRound(sources, ""))).default;
+
+        const skipped = yield* observe(
+          skipping,
+          "implement",
+          ciNeverSettles,
+          IMPLEMENT_WORK_ITEM,
+          void 0,
+          settings,
+        );
+
+        const asked = yield* observe(
+          asking,
+          "implement",
+          ciNeverSettles,
+          IMPLEMENT_WORK_ITEM,
+          void 0,
+          settings,
+        );
+
+        expect(skipped.status).toBe("skipped");
+        expect(asked.status).toBe("needs-human");
+      }),
+    60_000,
+  );
 
   effect(
     "every node a run records is on the chart drawn from its plan",

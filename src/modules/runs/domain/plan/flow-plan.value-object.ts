@@ -27,6 +27,10 @@ type Branched = {
   readonly branches: ReadonlyArray<PlanBranch>;
 };
 
+// What each error the step can raise means for the flow; absent from a plan
+// compiled before plans carried it.
+type Failing = { readonly failure?: Wiring };
+
 type NodeOf<Kind extends string, Fields> = {
   readonly id: string;
   readonly path: string;
@@ -34,8 +38,8 @@ type NodeOf<Kind extends string, Fields> = {
 } & Fields;
 
 export type PlanNode =
-  | NodeOf<"use", { readonly block: string; readonly about?: string } & Branched>
-  | NodeOf<"stage", { readonly stage: string } & Branched>
+  | NodeOf<"use", { readonly block: string; readonly about?: string } & Branched & Failing>
+  | NodeOf<"stage", { readonly stage: string } & Branched & Failing>
   | NodeOf<"end", { readonly end: "done"; readonly summary?: string }>
   | NodeOf<"end", { readonly end: "needs-human"; readonly reason: string }>
   | NodeOf<"repeat", { readonly state: Wiring; readonly steps: ReadonlyArray<PlanNode> }>
@@ -79,8 +83,14 @@ export const PlanNode: Schema.Codec<PlanNode> = Schema.Union([
     // compiled before plans carried it.
     about: Schema.optionalKey(Schema.String),
     ...branched,
+    failure: Schema.optionalKey(Wiring),
   }),
-  Schema.Struct({ ...node("stage"), stage: Schema.String, ...branched }),
+  Schema.Struct({
+    ...node("stage"),
+    stage: Schema.String,
+    ...branched,
+    failure: Schema.optionalKey(Wiring),
+  }),
   Schema.Struct({
     ...node("end"),
     end: Schema.Literal("done"),

@@ -41,7 +41,7 @@ const contractOf = (block: (typeof Blocks.catalogue)[keyof typeof Blocks.catalog
   either: block.either,
   output: block.outputKinds,
   outcomes: block.outcomeKinds,
-  raises: Object.keys(block.failures).toSorted(),
+  raises: [...block.raises],
   stepNames: block.stepNames,
 });
 

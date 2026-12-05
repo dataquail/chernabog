@@ -257,7 +257,8 @@ const inferBlock = (document: MoleculeDocument, outcomes: ReadonlyArray<string>)
   return {
     name: document.molecule,
     about: document.about,
-    failures: Object.fromEntries(blocks.flatMap((block) => Object.entries(block.failures))),
+    failures: Option.none(),
+    raises: unique(blocks.flatMap((block) => block.raises)).toSorted(),
     inputKinds: document.input,
     outputKinds: "the outcome it returned, and what that binds",
     outcomeKinds: document.outcomes,
@@ -520,18 +521,14 @@ export const withCompiled = <A>(compiled: ReadonlyArray<CompiledMolecule>, compi
 
 // What a generated molecule module's code calls.
 
-// A molecule as its callers use it: its run, which passes its blocks'
-// failures through as they settled them, ignoring a caller's own meaning for
-// them, and its outcomes' readers, which its generated module writes out.
+// A molecule as its callers use it: its run, which passes its blocks' errors
+// through, typed, for the organism to settle, and its outcomes' readers,
+// which its generated module writes out.
 export const define = <Input, Output, E, R, Outcomes>(
   name: string,
   run: (input: Input) => Effect.Effect<Output, E, R>,
   outcomes: Outcomes,
-) => ({
-  name,
-  run: (input: Input, _overrides: { readonly [tag: string]: string } = {}) => run(input),
-  outcomes,
-});
+) => ({ name, run, outcomes });
 
 // The node `id` of a molecule's step, under the node its caller ran it at:
 // `attempt/worktree`, in the caller's round when it has none of its own.

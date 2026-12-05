@@ -21,6 +21,7 @@ trigger:
     with: { labels: [eligible, ship] }
 failureContext:
   pr: [adopted.number, opened.number]
+failure: { NeedsHuman: person, Skip: skip, StepFailed: person }
 steps:
   - id: claim
     use: issue.claim
@@ -45,9 +46,11 @@ steps:
   - id: worktree
     use: worktree.prepare
     in: { branch: claim.branch, base: claim.base }
+    failure: { NeedsHuman: told }
   - id: agent
     use: agent.implement
     in: { issue: trigger.issue, worktree: worktree, base: claim.base }
+    failure: { NeedsHuman: told, NotFound: skip }
     on:
       needs-clarification:
         as: questions
@@ -63,6 +66,7 @@ steps:
   - id: push
     use: branch.push
     in: { worktree: worktree, branch: claim.branch, base: claim.base, committed: agent.committed }
+    failure: { NothingCommitted: person, PushRejected: person }
   - id: opened
     use: pr.open
     in:
@@ -468,7 +472,7 @@ steps:
   - id: worktree
     use: worktree.prepare
     in: { branch: claim.branch, base: claim.base }
-    failure: { StepFailed: fail }
+    failure: { NeedsHuman: told, Skip: skip, StepFailed: fail }
   - id: session
     use: hybrid.workWithPerson
     in: { issue: trigger.issue, worktree: worktree, base: claim.base }
@@ -577,6 +581,7 @@ gate: usage
 concurrency: 1
 trigger:
   - use: epic.queued
+failure: { NeedsHuman: person, Skip: skip, StepFailed: person }
 steps:
   - id: claimed
     use: epic.claim
@@ -667,9 +672,11 @@ steps:
             - id: worktree
               use: worktree.prepare
               in: { branch: claim.branch, base: claim.base, lane: task.lane }
+              failure: { NeedsHuman: told }
             - id: agent
               use: agent.implement
               in: { issue: task.issue, worktree: worktree, base: claim.base, lane: task.lane }
+              failure: { NeedsHuman: told, NotFound: skip }
               on:
                 needs-clarification:
                   as: questions

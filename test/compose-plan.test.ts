@@ -127,6 +127,14 @@ describe("a flow document's plan", () => {
           ],
         },
       ],
+      // A block that still settles its own failures: its table.
+      failure: { NeedsHuman: "told", Skip: "skip", StepFailed: "person" },
+    });
+
+    // An atom's: what the flow says at the step, its own over the flow's.
+    expect(nodeAt(plan, "steps[2]")).toMatchObject({
+      block: "agent.implement",
+      failure: { NeedsHuman: "told", NotFound: "skip", Skip: "skip", StepFailed: "person" },
     });
 
     expect(nodeAt(plan, "steps[2].on.needs-clarification.steps[1]")).toEqual({
@@ -252,6 +260,7 @@ describe("a flow document's plan", () => {
               ],
             },
           ],
+          failure: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
         },
       ],
     });
@@ -266,6 +275,7 @@ describe("a flow document's plan", () => {
       in: { pr: "trigger.pr" },
       with: {},
       branches: [],
+      failure: { Skip: "skip", StepFailed: "fail" },
     });
   });
 
