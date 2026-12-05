@@ -603,8 +603,14 @@ const describeBlock = (block: FlowCatalogue["blocks"][number]) => [
       `  limits rounds: with ${input} wired to a repeat's round, on every way to next, it bounds the repeat`,
   ),
   ...Option.toArray(Option.fromUndefinedOr(block.claims)).map(
-    (item) =>
-      `  claims: the run's ${item}, which a run that takes a park up after it claims again, before anything else`,
+    (claims) =>
+      `  claims: the run's ${claims.item}, which a run that takes a park up after it claims again, before anything else${Arr.match(
+        claims.keepOn,
+        {
+          onEmpty: () => "",
+          onNonEmpty: (keepOn) => `; its markers are kept when a run ends ${keepOn.join(" or ")}`,
+        },
+      )}`,
   ),
 ];
 

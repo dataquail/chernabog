@@ -999,6 +999,24 @@ const wrongPhaseOn = (item: ItemKind, phase: string): Option.Option<string> => {
   );
 };
 
+// A claim outside a lane is on the run's own item, which a run that takes a
+// park up claims again: a block that claims another kind of item can't be
+// there. In a lane it claims the lane's item, as issue.claim does each task
+// of an epic, which no run takes again, since a lane never parks.
+const checkClaimedItem = (checking: Checking, block: Contract, place: Place, at: string) => {
+  for (const claims of Option.toArray(Option.filter(block.claims, () => !place.inLane))) {
+    for (const item of Option.toArray(Record.get(subjectItems, checking.subject))) {
+      if (claims.item !== item) {
+        say(
+          checking,
+          `${at}.use`,
+          `${block.name} claims the run's ${claims.item}, and a flow on ${checking.subject} runs on its ${item}: a run that takes a park up claims its own item again`,
+        );
+      }
+    }
+  }
+};
+
 // The phase a block such as progress.advance records, as its document names
 // it. A team's own phase may be any name of its own, but one a slip away from
 // one of the SDK's would pass for it nowhere, and leave the flow that reads
@@ -1785,6 +1803,12 @@ const checkUse = (
 
   checkInputs(checking, step, block, names, at);
   checkRecordedPhase(checking, step, block, at);
+
+  // On a subject it doesn't suit, that is already its problem.
+  if (suits.includes(checking.subject)) {
+    checkClaimedItem(checking, block, place, at);
+  }
+
   checkRouting(checking, step, block, at);
   checkStepKey(checking, step, block, place, at);
 
@@ -3685,7 +3709,7 @@ export const describe = (stages: ReadonlyArray<StageDefinition> = []): Schema.Js
     // that takes a park up after it claims again.
     ...Option.match(block.claims, {
       onNone: () => ({}),
-      onSome: (claims) => ({ claims: claims.item }),
+      onSome: (claims) => ({ claims: { item: claims.item, keepOn: [...claims.keepOn] } }),
     }),
     // The phases it may record, and the input naming one it records as its
     // document says; and the phases its wakes find parked runs by.

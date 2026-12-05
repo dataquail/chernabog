@@ -43,6 +43,12 @@ const contractOf = (block: (typeof Blocks.catalogue)[keyof typeof Blocks.catalog
   outcomes: block.outcomeKinds,
   raises: [...block.raises],
   stepNames: block.stepNames,
+  // What it claims, which a run that takes a park up claims again as it says;
+  // none for an atom that claims nothing, so its record is as it was.
+  ...Option.match(block.claims, {
+    onNone: () => ({}),
+    onSome: (claims) => ({ claims: { item: claims.item, keepOn: [...claims.keepOn] } }),
+  }),
 });
 
 const sorted = <A>(entries: Record<string, A>): Record<string, A> =>

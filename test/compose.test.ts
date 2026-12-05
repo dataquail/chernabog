@@ -3493,7 +3493,12 @@ describe("the plan document", () => {
     const { blocks } = Schema.decodeUnknownSync(
       Schema.Struct({
         blocks: Schema.Array(
-          Schema.Struct({ name: Schema.String, claims: Schema.optionalKey(Schema.String) }),
+          Schema.Struct({
+            name: Schema.String,
+            claims: Schema.optionalKey(
+              Schema.Struct({ item: Schema.String, keepOn: Schema.Array(Schema.String) }),
+            ),
+          }),
         ),
       }),
     )(Compose.describe());
@@ -3501,13 +3506,38 @@ describe("the plan document", () => {
     expect(
       blocks.flatMap((block) =>
         Option.toArray(
-          Option.map(Option.fromUndefinedOr(block.claims), (item) => [block.name, item]),
+          Option.map(Option.fromUndefinedOr(block.claims), (claims) => [block.name, claims]),
         ),
       ),
     ).toEqual([
-      ["hybrid.claim", "issue"],
-      ["issue.claim", "issue"],
+      ["epic.claim", { item: "epic", keepOn: [] }],
+      ["hybrid.claim", { item: "issue", keepOn: ["failed"] }],
+      ["issue.claim", { item: "issue", keepOn: [] }],
     ]);
+  });
+
+  test("refuses a claim on an item other than its flow's, outside a lane", () => {
+    const claimsAnIssue = documentOf(
+      EPIC_DOCUMENT.replace(
+        `  - id: claimed
+    use: epic.claim
+    in: { epic: trigger.epic }`,
+        `  - id: claimed
+    use: epic.claim
+    in: { epic: trigger.epic }
+  - id: taken
+    use: issue.claim
+    in: { issue: trigger.epic }`,
+      ),
+    );
+
+    expect(Compose.check(claimsAnIssue)).toContainEqual({
+      path: "steps[1].use",
+      message:
+        "issue.claim claims the run's issue, and a flow on epic runs on its epic: a run that takes a park up claims its own item again",
+    });
+    // In a lane, issue.claim claims each task's issue, which is the epic's way.
+    expect(Compose.check(documentOf(EPIC_DOCUMENT))).toEqual([]);
   });
 
   test("says which blocks limit rounds, and by which input", () => {

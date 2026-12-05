@@ -12,7 +12,7 @@ import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Record from "effect/Record";
 
-import type { Contract } from "./block.ts";
+import type { Claims, Contract } from "./block.ts";
 import type { PlanNode } from "./compose.ts";
 
 export type RecordedContract = {
@@ -35,9 +35,29 @@ export type RecordedContract = {
   readonly waits: boolean;
   // The phases it records, as `item:phase`, or `item:phase on outcome`.
   readonly records: ReadonlyArray<string>;
+  // What it claims, as `item` or `item keeps on ending, …`; absent for one
+  // that claims nothing, as from a record from before claims were in it.
+  readonly claims?: string;
 };
 
 const sorted = (names: ReadonlyArray<string>) => [...new Set(names)].toSorted();
+
+// A claim as a record writes it: the item, and the endings its markers are
+// kept on; nothing for a molecule that claims nothing, so its record and its
+// hash are as they were.
+const claimsText = (claims: Option.Option<Claims>) =>
+  Option.match(claims, {
+    onNone: () => ({}),
+    onSome: (claim) => ({
+      claims: Arr.match(claim.keepOn, {
+        onEmpty: () => claim.item,
+        onNonEmpty: (keepOn) => `${claim.item} keeps on ${sorted(keepOn).join(", ")}`,
+      }),
+    }),
+  });
+
+const recordedClaims = (contract: RecordedContract) =>
+  Option.getOrElse(Option.fromUndefinedOr(contract.claims), () => "none");
 
 const sortedTable = (table: { readonly [key: string]: ReadonlyArray<string> }) =>
   Record.fromEntries(
@@ -86,6 +106,7 @@ export const recordOf = (
       }),
     ),
   ),
+  ...claimsText(contract.claims),
 });
 
 const sha256 = (value: Parameters<typeof printJson>[0]) =>
@@ -209,6 +230,11 @@ const flagChanges = (was: RecordedContract, now: RecordedContract): ContractChan
   breaking: [
     ...when(!was.waits && now.waits, "it now waits"),
     ...when(printJson(was.records) !== printJson(now.records), "the phases it records changed"),
+    // A run that takes a park up after it claims again as it says.
+    ...when(
+      recordedClaims(was) !== recordedClaims(now),
+      `what it claims changed, from ${recordedClaims(was)} to ${recordedClaims(now)}`,
+    ),
     ...when(
       printJson(was.stepNames) !== printJson(now.stepNames),
       `its step names changed, from ${was.stepNames.join(", ")} to ${now.stepNames.join(", ")}`,
