@@ -1,13 +1,14 @@
-// A flow's chart, drawn from its plan alone,
-// with each molecule it uses expanded in place. A node's id is the one a run
-// records it by (PlanNodes, Molecules.at): `attempt/published/gate` is the
-// gate inside change.publish inside the organism's `attempt` step, so where
-// a run went is a set of nodes on this chart.
+// A flow's chart, drawn from its plan alone, with each molecule it uses
+// expanded in place (the plan carries their plans) or collapsed into one box.
+// A node's id is the one a run records it by (PlanNodes, Molecules.at):
+// `attempt/published/gate` is the gate inside change.publish inside the
+// organism's `attempt` step, so where a run went is a set of nodes on this
+// chart, a node inside a collapsed molecule drawn at its call (`shownAt`).
 
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 
-import { blockNamed, type FlowPlan, type PlanNode } from "./compose.ts";
+import { blockNamed, type FlowPlan, NO_MOLECULES, type PlanNode } from "./compose.ts";
 
 // Where a sequence goes when it runs out, and where a `next` goes back to.
 type Exit = { readonly next: string; readonly loop: Option.Option<string> };
@@ -18,6 +19,8 @@ type Drawing = {
   readonly nodes: Set<string>;
   readonly molecules: { readonly [name: string]: ReadonlyArray<PlanNode> };
   readonly failures: boolean;
+  // Whether the molecule called at a path is drawn as one box.
+  readonly collapsed: (path: string) => boolean;
 };
 
 type CallNode = Extract<PlanNode, { readonly kind: "use" | "stage" }>;
@@ -36,11 +39,11 @@ const label = (text: string) => `"${text.replaceAll('"', "'")}"`;
 
 const PERSON = "to_a_person";
 
-// Whether every way past a block is one of its routed outcomes, so nothing
-// falls through to the next step.
+// Whether every way past an atom is one of its routed outcomes, so nothing
+// falls through to the next step. A molecule's ways out are its returns.
 const allRouted = (block: string, routed: ReadonlyArray<string>) =>
   Option.exists(
-    blockNamed(block),
+    blockNamed(NO_MOLECULES, block),
     (found) =>
       found.exhaustive && Object.keys(found.outcomes).every((outcome) => routed.includes(outcome)),
   );
@@ -105,6 +108,26 @@ const drawMolecule = (
   return entry;
 };
 
+// A molecule collapsed: one box at its call, an edge for each outcome it
+// returns, to where its caller routes that outcome, or on.
+const drawCollapsed = (
+  drawing: Drawing,
+  call: { readonly path: string; readonly title: string; readonly body: ReadonlyArray<PlanNode> },
+  targets: { readonly [outcome: string]: string },
+  exit: Exit,
+) => {
+  drawing.nodes.add(call.path);
+  drawing.lines.push(`  ${idOf(call.path)}_box[[${label(call.title)}]]`);
+
+  const outcomes = [...new Set(returnsIn(call.body, "").map(([, outcome]) => outcome))];
+
+  for (const outcome of outcomes) {
+    drawing.lines.push(`  ${idOf(call.path)}_box -->|${outcome}| ${targets[outcome] ?? exit.next}`);
+  }
+
+  return `${idOf(call.path)}_box`;
+};
+
 const drawCall = (
   drawSteps: DrawSteps,
   drawing: Drawing,
@@ -125,12 +148,14 @@ const drawCall = (
   if (Option.isSome(molecule)) {
     const title = `${Option.getOrElse(block, () => "")} · ${node.id}`;
 
-    const entry = drawMolecule(
-      drawSteps,
-      drawing,
-      { path, title, body: molecule.value },
-      targets,
-      exit,
+    const call = { path, title, body: molecule.value };
+
+    const entry = Option.match(
+      Option.liftPredicate(call, () => drawing.collapsed(path)),
+      {
+        onNone: () => drawMolecule(drawSteps, drawing, call, targets, exit),
+        onSome: (shut) => drawCollapsed(drawing, shut, targets, exit),
+      },
     );
 
     // What the organism says of the molecule's errors is said at its call.
@@ -287,15 +312,30 @@ const drawSteps: DrawSteps = (drawing, nodes, prefix, exit) =>
       exit.next,
     );
 
-// The flow's chart in Mermaid, with the molecules it uses, by name, expanded;
-// with `failures`, each block that can send the run to a person has a dotted
-// edge there. `nodes` are the ids a run records, each of which is drawn.
-export const mermaid = (
-  plan: FlowPlan,
-  molecules: { readonly [name: string]: ReadonlyArray<PlanNode> },
-  failures = false,
-) => {
-  const drawing: Drawing = { lines: [], nodes: new Set(), molecules, failures };
+// How a chart is drawn: with `failures`, each block that can send the run to
+// a person has a dotted edge there; `collapsed` names the molecule calls drawn
+// as one box, by the path a run records them at (`attempt`,
+// `attempt/published`), or "all" of them.
+export type ChartOptions = {
+  readonly failures?: boolean;
+  readonly collapsed?: ReadonlyArray<string> | "all";
+};
+
+const collapsing = (collapsed: ReadonlyArray<string> | "all") => (path: string) =>
+  collapsed === "all" || collapsed.includes(path);
+
+// The flow's chart in Mermaid, with the molecules it uses expanded but for
+// those collapsed. `nodes` are the ids drawn, each as a run records it.
+export const mermaid = (plan: FlowPlan, options: ChartOptions = {}) => {
+  const failures = options.failures ?? false;
+
+  const drawing: Drawing = {
+    lines: [],
+    nodes: new Set(),
+    molecules: plan.molecules ?? {},
+    failures,
+    collapsed: collapsing(options.collapsed ?? []),
+  };
 
   drawing.lines.push(`  finished([${label("run finished")}])`);
 
@@ -315,4 +355,16 @@ export const mermaid = (
     ].join("\n"),
     nodes: drawing.nodes,
   };
+};
+
+// Where a node a run recorded is drawn on a chart: itself, or, inside a
+// collapsed molecule, the nearest call around it that is drawn.
+export const shownAt = (nodes: ReadonlySet<string>, id: string): Option.Option<string> => {
+  const parts = id.split("/");
+
+  return Option.fromUndefinedOr(
+    parts
+      .map((_, index) => parts.slice(0, parts.length - index).join("/"))
+      .find((path) => nodes.has(path)),
+  );
 };

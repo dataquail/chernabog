@@ -6,6 +6,7 @@ import { Chart, Compose, type Flow, Molecules } from "@chernabog/sdk";
 import { describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -45,22 +46,26 @@ const layers = Effect.gen(function* () {
 
 type Layers = Effect.Success<typeof layers>;
 
-// The organism's flow file and its molecules' modules, or what's wrong.
+const jsonOf = (source: string) => Schema.decodeUnknownSync(Schema.Json)(YAML.parse(source));
+
+// The organism's flow file and its molecules' modules, or what's wrong, as a
+// repo's compile makes them: from the organism and every molecule there is.
 const compiled = (sources: Layers) =>
-  Result.flatMap(Molecules.compileMolecules(sources.molecules.map(moleculeOf)), (modules) =>
-    Result.map(
-      Molecules.withCompiled(modules, () => Compose.generate(documentOf(sources.organism))),
-      (flow) => ({ flow, modules }),
-    ),
-  );
+  Molecules.compileFlow({
+    document: jsonOf(sources.organism),
+    molecules: sources.molecules.map((source, index) => ({
+      origin: `molecules/${index}.yaml`,
+      contents: jsonOf(source),
+    })),
+  });
 
 // What compiling these molecules, then this organism over them, says is wrong.
 const problemsOf = (sources: Layers, extra: ReadonlyArray<string>, flow = sources.organism) =>
   Result.match(Molecules.compileMolecules([...sources.molecules, ...extra].map(moleculeOf)), {
     onFailure: (problems) => problems.map((problem) => `${problem.path}: ${problem.message}`),
     onSuccess: (modules) =>
-      Molecules.withCompiled(modules, () =>
-        Compose.check(documentOf(flow)).map((problem) => `${problem.path}: ${problem.message}`),
+      Compose.check(documentOf(flow), [], Molecules.libraryOf(modules)).map(
+        (problem) => `${problem.path}: ${problem.message}`,
       ),
   }).join("\n");
 
@@ -77,11 +82,13 @@ const writtenFrom = (sources: Layers) =>
 
     const directory = yield* fs.makeTempDirectoryScoped({ directory: cache, prefix: "layers-" });
 
-    yield* fs.makeDirectory(path.join(directory, "flows"));
-    yield* fs.makeDirectory(path.join(directory, "molecules"));
+    // Beside the flow, as recipes compile writes them.
+    const molecules = path.join(directory, "flows", "molecules");
+
+    yield* fs.makeDirectory(molecules, { recursive: true });
 
     for (const module of modules) {
-      yield* fs.writeFileString(path.join(directory, "molecules", module.module), module.source);
+      yield* fs.writeFileString(path.join(molecules, module.module), module.source);
     }
 
     const file = path.join(directory, "flows", "implement.ts");
@@ -90,7 +97,7 @@ const writtenFrom = (sources: Layers) =>
 
     return {
       file,
-      files: [file, ...modules.map((module) => path.join(directory, "molecules", module.module))],
+      files: [file, ...modules.map((module) => path.join(molecules, module.module))],
     };
   });
 
@@ -287,6 +294,302 @@ steps:
     }),
   );
 
+  effect("a molecule is usable only where its compile is passed in", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      const modules = Result.getOrThrow(
+        Molecules.compileMolecules(sources.molecules.map(moleculeOf)),
+      );
+
+      // Compiling molecules leaves nothing behind for a later compile to find.
+      expect(modules.length).toBe(2);
+
+      const without = Compose.check(documentOf(sources.organism)).map((problem) => problem.message);
+
+      expect(
+        without.some((message) => message.startsWith("no block named implement.attempt")),
+      ).toBe(true);
+      expect(Compose.check(documentOf(sources.organism), [], Molecules.libraryOf(modules))).toEqual(
+        [],
+      );
+    }),
+  );
+
+  effect("compiles only the molecules an organism reaches, and says where a problem is", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      const unused = `
+molecule: unused
+about: no organism uses it
+input: { worktree: Worktree }
+outcomes: { done: nothing }
+steps:
+  - return: nowhere
+`;
+
+      const source = (origin: string, text: string) => ({ origin, contents: jsonOf(text) });
+
+      const reached = Result.getOrThrow(
+        Molecules.compileFlow({
+          document: jsonOf(sources.organism),
+          molecules: [
+            ...sources.molecules.map((text, index) => source(`m${index}.yaml`, text)),
+            source("unused.yaml", unused),
+          ],
+        }),
+      );
+
+      // The broken molecule no step reaches is never compiled.
+      expect(reached.modules.map((each) => each.module)).toEqual([
+        "change.publish.ts",
+        "implement.attempt.ts",
+      ]);
+      expect(reached.flow).toContain('from "./molecules/implement.attempt.ts"');
+
+      const twice = Molecules.compileFlow({
+        document: jsonOf(sources.organism),
+        molecules: [
+          ...sources.molecules.map((text, index) => source(`m${index}.yaml`, text)),
+          source(".chernabog/molecules/change.publish.yaml", sources.molecules[0] ?? ""),
+        ],
+      });
+
+      // Until names are scoped by package (#820), two of one name are refused.
+      expect(
+        Result.getFailure(twice).pipe(Option.map((found) => found.map((each) => each.origin))),
+      ).toEqual(Option.some(["m0.yaml", ".chernabog/molecules/change.publish.yaml"]));
+
+      const broken = Molecules.compileFlow({
+        document: jsonOf(sources.organism),
+        molecules: sources.molecules.map((text, index) =>
+          source(`m${index}.yaml`, text.replace("use: gate.local", "use: gate.nowhere")),
+        ),
+      });
+
+      // A molecule's problem is in its own file, at its path there.
+      expect(Result.getFailure(broken)).toEqual(
+        Option.some([expect.objectContaining({ origin: "m0.yaml", path: "steps[0].use" })]),
+      );
+    }),
+  );
+
+  effect("a molecule's contract says what each way out does", () =>
+    Effect.gen(function* () {
+      const handed = `
+molecule: attempt.handed
+about: Implements the issue and hands its pull request off.
+input: { issue: IssueNumber, queued: queued, branch: BranchName, base: Option<BaseBranch> }
+outcomes:
+  asked: what the agent asked
+  handed: the hand-off
+steps:
+  - id: attempt
+    use: implement.attempt
+    in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
+    on:
+      questions:
+        as: asked
+        steps:
+          - return: asked
+            with: { outcome: asked.outcome }
+      opened:
+        as: work
+        steps:
+          - id: handedOff
+            use: issue.handOff
+            in: { issue: input.issue, pr: work.pr, outcome: work.outcome }
+  - return: handed
+`;
+
+      const modules = Result.getOrThrow(
+        Molecules.compileMolecules([...(yield* layers).molecules, handed].map(moleculeOf)),
+      );
+
+      const contract = modules.find((each) => each.name === "attempt.handed")?.contract;
+
+      // The hand-off is done only on the way out by handed; the questions are
+      // left to ask on the way out by asked.
+      expect(contract?.closes).toEqual([]);
+      expect(contract?.closesOn).toEqual({ asked: [], handed: ["hand-off"] });
+      expect(contract?.opensOn).toEqual({ asked: ["ask-questions"], handed: [] });
+    }),
+  );
+
+  // A molecule that implements the issue and hands its pull request off, but
+  // only when it opened as a draft.
+  const MAYBE_HANDED = `
+molecule: attempt.maybe
+about: Implements the issue, handing a draft pull request off.
+input: { issue: IssueNumber, queued: queued, branch: BranchName, base: Option<BaseBranch> }
+outcomes:
+  asked: what the agent asked
+  opened: the change
+steps:
+  - id: attempt
+    use: implement.attempt
+    in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
+    on:
+      questions:
+        as: asked
+        steps:
+          - return: asked
+            with: { outcome: asked.outcome }
+      opened:
+        as: work
+        steps:
+          - id: handedOff
+            use: issue.handOff
+            if: work.pr.draft
+            in: { issue: input.issue, pr: work.pr, outcome: work.outcome }
+  - return: opened
+`;
+
+  effect("a step that may not run does nothing on the way out past it", () =>
+    Effect.gen(function* () {
+      const modules = Result.getOrThrow(
+        Molecules.compileMolecules([...(yield* layers).molecules, MAYBE_HANDED].map(moleculeOf)),
+      );
+
+      const contract = modules.find((each) => each.name === "attempt.maybe")?.contract;
+
+      expect(contract?.closes).toEqual([]);
+      expect(contract?.closesOn).toEqual({ asked: [], opened: [] });
+    }),
+  );
+
+  effect("an outcome a step leaves unrouted does what its way out does", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      const handed = `
+molecule: attempt.handed
+about: Implements the issue and hands its pull request off.
+input: { issue: IssueNumber, queued: queued, branch: BranchName, base: Option<BaseBranch> }
+outcomes:
+  asked: what the agent asked
+  handed: the hand-off
+steps:
+  - id: attempt
+    use: implement.attempt
+    in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
+    on:
+      questions:
+        as: asked
+        steps:
+          - return: asked
+            with: { outcome: asked.outcome }
+      opened:
+        as: work
+        steps:
+          - id: handedOff
+            use: issue.handOff
+            in: { issue: input.issue, pr: work.pr, outcome: work.outcome }
+  - return: handed
+`;
+
+      // Its handed way out falls through to the return, having handed off.
+      const outer = `
+molecule: attempt.outer
+about: Implements the issue through attempt.handed.
+input: { issue: IssueNumber, queued: queued, branch: BranchName, base: Option<BaseBranch> }
+outcomes:
+  asked: what the agent asked
+  handed: the hand-off
+steps:
+  - id: inner
+    use: attempt.handed
+    in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
+    on:
+      asked:
+        as: asked
+        steps:
+          - return: asked
+            with: { outcome: asked.outcome }
+  - return: handed
+`;
+
+      const modules = Result.getOrThrow(
+        Molecules.compileMolecules([...sources.molecules, handed, outer].map(moleculeOf)),
+      );
+
+      expect(modules.find((each) => each.name === "attempt.outer")?.contract.closesOn).toEqual({
+        asked: [],
+        handed: ["hand-off"],
+      });
+    }),
+  );
+
+  effect("says a molecule document that names no molecule at its own file", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      const nameless = Molecules.compileFlow({
+        document: jsonOf(sources.organism),
+        molecules: [
+          ...sources.molecules.map((text, index) => ({
+            origin: `m${index}.yaml`,
+            contents: jsonOf(text),
+          })),
+          { origin: "typo.yaml", contents: jsonOf(MAYBE_HANDED.replace("molecule:", "molecul:")) },
+        ],
+      });
+
+      expect(Result.getFailure(nameless)).toEqual(
+        Option.some([expect.objectContaining({ origin: "typo.yaml", path: "molecule" })]),
+      );
+    }),
+  );
+
+  effect("a chart collapses a molecule into one box, its outcomes its edges", () =>
+    Effect.gen(function* () {
+      const { plan } = yield* loaded;
+
+      expect(Object.keys(plan.molecules ?? {})).toEqual(["change.publish", "implement.attempt"]);
+
+      const open = Chart.mermaid(plan);
+      const shut = Chart.mermaid(plan, { collapsed: ["attempt/published"] });
+      const all = Chart.mermaid(plan, { collapsed: "all" });
+
+      expect(open.nodes.has("attempt/published/gate")).toBe(true);
+      expect(shut.nodes.has("attempt/published/gate")).toBe(false);
+      expect(shut.nodes.has("attempt/published")).toBe(true);
+      expect(shut.nodes.has("attempt/worktree")).toBe(true);
+      expect(shut.text).toContain('attempt_published_box[["change.publish · published"]]');
+      expect(all.nodes.has("attempt/worktree")).toBe(false);
+      expect(all.text).toContain("attempt_box -->|questions|");
+      expect(all.text).toContain("attempt_box -->|opened|");
+      // A node a run records inside a collapsed molecule is drawn at its call.
+      expect(Chart.shownAt(all.nodes, "attempt/published/gate")).toEqual(Option.some("attempt"));
+      expect(Chart.shownAt(open.nodes, "attempt/published/gate")).toEqual(
+        Option.some("attempt/published/gate"),
+      );
+    }),
+  );
+
+  effect("a plan's hash covers its molecules' plans", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      const hashOf = (molecules: ReadonlyArray<string>) =>
+        Result.getOrThrow(
+          Result.map(Molecules.compileMolecules(molecules.map(moleculeOf)), (modules) =>
+            Compose.plan(documentOf(sources.organism), Molecules.libraryOf(modules)),
+          ),
+        ).hash;
+
+      const before = hashOf(sources.molecules);
+
+      const after = hashOf(
+        sources.molecules.map((text) => text.replace("id: gate", "id: checked")),
+      );
+
+      expect(after).not.toBe(before);
+      expect(hashOf(sources.molecules)).toBe(before);
+    }),
+  );
+
   effect("only a molecule returns", () =>
     Effect.gen(function* () {
       const sources = yield* layers;
@@ -307,11 +610,11 @@ steps:
       );
 
       const attempt = modules.find((each) => each.name === "implement.attempt");
-      const block = attempt?.molecule.block;
+      const block = attempt?.contract;
 
       // What all its blocks suit: none of them leans on an issue's scope alone.
-      expect(attempt?.molecule.suits).toEqual(["epic", "issue", "spec"]);
-      expect(attempt?.molecule.atoms).toEqual([
+      expect(block?.suits).toEqual(Option.some(["epic", "issue", "spec"]));
+      expect(attempt?.atoms).toEqual([
         "worktree.prepare",
         "agent.implement",
         "gate.local",
@@ -320,6 +623,9 @@ steps:
       ]);
       // The agent's questions leave them to ask, and the pull request a hand-off.
       expect(block?.opensOn).toEqual({ questions: ["ask-questions"], opened: ["hand-off"] });
+      // Nothing it opens is done on its way out.
+      expect(block?.closes).toEqual([]);
+      expect(block?.closesOn).toEqual({ questions: [], opened: [] });
       expect(block?.mustRoute).toEqual(["questions", "opened"]);
       expect(block?.stepNames).toEqual([
         "prepare-worktree",
@@ -385,27 +691,25 @@ steps:
       steps: [node],
     });
 
-    const chart = Chart.mermaid(
-      {
-        flow: "shipping",
-        subject: "pull-request",
-        hash: "",
-        steps: [
-          {
-            id: "shipped",
-            path: "steps[0]",
-            kind: "use",
-            block: "ship",
-            about: "",
-            in: {},
-            with: {},
-            failure: {},
-            branches: [],
-          },
-        ],
-      },
-      { ship: [onCondition(merge("merged"))] },
-    );
+    const chart = Chart.mermaid({
+      flow: "shipping",
+      subject: "pull-request",
+      hash: "",
+      steps: [
+        {
+          id: "shipped",
+          path: "steps[0]",
+          kind: "use",
+          block: "ship",
+          about: "",
+          in: {},
+          with: {},
+          failure: {},
+          branches: [],
+        },
+      ],
+      molecules: { ship: [onCondition(merge("merged"))] },
+    });
 
     expect(chart.nodes.has("shipped/merged")).toBe(true);
     expect(chart.text).toContain('shipped_steps_0__if{"if input.ship"}');
@@ -467,7 +771,7 @@ steps:
           Molecules.compileMolecules([...sources.molecules, passing].map(moleculeOf)),
         ).find((each) => each.name === "asking");
 
-        expect(asked?.molecule.block.raises).toEqual(["NeedsHuman", "Skip", "StepFailed"]);
+        expect(asked?.contract.raises).toEqual(["NeedsHuman", "Skip", "StepFailed"]);
       }),
   );
 
@@ -477,12 +781,14 @@ steps:
         Molecules.compileMolecules((yield* layers).molecules.map(moleculeOf)),
       );
 
-      expect(modules.find((each) => each.name === "change.publish")?.molecule.block.raises).toEqual(
-        ["NeedsHuman", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
-      );
-      expect(
-        modules.find((each) => each.name === "implement.attempt")?.molecule.block.raises,
-      ).toEqual([
+      expect(modules.find((each) => each.name === "change.publish")?.contract.raises).toEqual([
+        "NeedsHuman",
+        "NothingCommitted",
+        "PushRejected",
+        "Skip",
+        "StepFailed",
+      ]);
+      expect(modules.find((each) => each.name === "implement.attempt")?.contract.raises).toEqual([
         "NeedsHuman",
         "NotFound",
         "NothingCommitted",
@@ -604,13 +910,8 @@ steps:
       Effect.gen(function* () {
         const { default: flow, plan } = yield* loaded;
 
-        const modules = Result.getOrThrow(
-          Molecules.compileMolecules((yield* layers).molecules.map(moleculeOf)),
-        );
-
-        const chart = Molecules.withCompiled(modules, () =>
-          Chart.mermaid(plan, Object.fromEntries(modules.map((each) => [each.name, each.plan]))),
-        );
+        // The plan carries its molecules' plans, which the chart expands.
+        const chart = Chart.mermaid(plan);
 
         const recorded = new Set<string>();
 
