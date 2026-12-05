@@ -1,0 +1,79 @@
+# The implement organism (ADR 25): what a team tunes. It claims the issue,
+# has implement.attempt make and open the change, and decides what each
+# outcome means: questions go to the issue's author, and an opened pull
+# request waits on CI, which the agent fixes for a few rounds before a
+# person is asked. The CI loop is copied in, not a molecule, until the
+# organisms that have one agree on it (decision 5).
+flow: implement
+subject: issue
+gate: usage
+concurrency: 1
+trigger:
+  - use: issues.queued
+    with: { labels: [eligible, ship] }
+failureContext:
+  pr: [adopted.number, work.pr.number]
+steps:
+  - id: claim
+    use: issue.claim
+    in: { issue: trigger.issue, queued: trigger.queued }
+    with: { adopt: true }
+    on:
+      adopted:
+        as: adopted
+        steps:
+          - id: ready
+            use: pr.awaitReady
+            in: { issue: trigger.issue, adopted: adopted }
+            with: { within: 14 days }
+          - id: adoptedCi
+            use: ci.waitPreparing
+            in: { adopted: adopted, branch: claim.branch, base: claim.base }
+          - id: handedOver
+            use: issue.handOffAdopted
+            in: { issue: trigger.issue, adopted: adoptedCi.adopted, branch: adoptedCi.branch }
+          - end: done
+            summary: handedOver
+  - id: attempt
+    use: implement.attempt
+    in: { issue: trigger.issue, queued: trigger.queued, branch: claim.branch, base: claim.base }
+    on:
+      questions:
+        as: asked
+        steps:
+          - id: told
+            use: issue.askClarification
+            in: { issue: trigger.issue, outcome: asked.outcome, queued: trigger.queued }
+          - end: needs-human
+            reason: told
+      opened:
+        as: work
+        steps:
+          - id: ci
+            repeat:
+              state: {}
+              steps:
+                - id: checks
+                  use: ci.await
+                  in: { pr: work.pr.number, round: round }
+                  on:
+                    clear:
+                      steps:
+                        - id: handedOff
+                          use: issue.handOff
+                          in: { issue: trigger.issue, pr: work.pr, outcome: work.outcome }
+                        - end: done
+                          summary: handedOff
+                - id: limit
+                  use: ci.withinRounds
+                  in: { round: round, failedChecks: checks.failedChecks }
+                - id: fixed
+                  use: ci.fix
+                  in:
+                    pr: work.pr.number
+                    round: round
+                    failedChecks: checks.failedChecks
+                    worktree: work.worktree
+                    branch: claim.branch
+                    base: claim.base
+                - next: {}

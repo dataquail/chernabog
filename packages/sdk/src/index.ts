@@ -8,6 +8,7 @@ import * as PullRequestSteps from "./pull-request.ts";
 // pins its own version; the binary only provides core.
 export * as Backfill from "./backfill.ts";
 export * as Blocks from "./blocks.ts";
+export * as Chart from "./chart.ts";
 export * as Ci from "./ci.ts";
 export * as Compose from "./compose.ts";
 export * as Conflict from "./conflict.ts";
@@ -17,6 +18,7 @@ export * as Events from "./events.ts";
 export * as Hybrid from "./hybrid.ts";
 export * as Implement from "./implement.ts";
 export * as Ledger from "./ledger.ts";
+export * as Molecules from "./molecule.ts";
 export * as Phases from "./phases.ts";
 export * as Plan from "./plan.ts";
 export * from "./prompt.ts";
