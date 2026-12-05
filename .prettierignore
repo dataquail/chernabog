@@ -17,3 +17,5 @@ test/fakebin/
 .architecture-campaigns/
 # Generated: test/dashboard-plans.test.ts holds it to what Compose.plan compiles.
 packages/dashboard/src/document-plans.ts
+# Generated: test/sdk-atoms.test.ts holds it to what scripts/gen-sdk-atoms.ts writes.
+packages/sdk/ATOMS.json
