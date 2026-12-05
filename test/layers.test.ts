@@ -310,7 +310,11 @@ steps:
         `${PUBLISH}: is another molecule's name too`,
       );
       expect(problemsOf(sources, [named("change/publish")])).toContain(
-        "@chernabog/recipes/change/publish@0: must be a molecule name: a letter or digit, then letters, digits, ., _ and -",
+        "@chernabog/recipes/change/publish@0: must be a molecule name: a lowercase letter or digit, then lowercase letters, digits, ., _ and -",
+      );
+      // Its module's file would be another's on a file system that ignores case.
+      expect(problemsOf(sources, [named("Change.publish")])).toContain(
+        "@chernabog/recipes/Change.publish@0: must be a molecule name: a lowercase letter",
       );
       // A flow names a molecule by its package, so an atom's name, or one
       // that reads as another once it is code, is no clash.
@@ -1202,6 +1206,8 @@ const attemptAt = (organism: string, major: number) =>
 
 // The organism with its main path on implement.attempt@3 and, where the claim
 // adopts a pull request, a branch of its own on implement.attempt@2 instead.
+// Its CI is the main path's, so the adopted branch no longer says what
+// CI that never settles means.
 const ADOPTED_STEPS =
   /( {6}adopted:\n {8}as: adopted\n) {8}failure: \{ CiTimedOut: person \}\n( {8}steps:\n)[\s\S]*?( {2}- id: attempt\n)/;
 

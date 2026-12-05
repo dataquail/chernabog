@@ -7,11 +7,13 @@
 
 import * as Option from "effect/Option";
 
-// A molecule's own name, as its document's `molecule:` says it.
-const NAME = "[A-Za-z0-9][\\w.-]*";
+// A molecule's own name, as its document's `molecule:` says it. Its module
+// is a file named from it, so it is lowercase: on a file system that
+// ignores case, two names one letter's case apart would be one file.
+const NAME = "[a-z0-9][a-z0-9_.-]*";
 
-// An npm package's name, scoped or not.
-const PACKAGE = "(?:@[a-z0-9~-][\\w.~-]*/)?[a-z0-9~-][\\w.~-]*";
+// An npm package's name, scoped or not, which npm keeps lowercase too.
+const PACKAGE = "(?:@[a-z0-9~-][a-z0-9_.~-]*/)?[a-z0-9~-][a-z0-9_.~-]*";
 
 const MAJOR = "0|[1-9]\\d*";
 

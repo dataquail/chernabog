@@ -4044,6 +4044,9 @@ export type FlowPlan = {
   // Of the organism and the body hashes of the molecules it reaches, so two
   // compiles of one document over the same molecules give the same one, and
   // a fix to a molecule is a new one for exactly the flows that reach it.
+  // A release that changes no body keeps the hash, so chernabog, which keeps
+  // a plan by its hash, keeps the version and contract hash of the first
+  // release it saw with that body; the steps a run is drawn on are the same.
   readonly hash: string;
   readonly steps: ReadonlyArray<PlanNode>;
   // Each molecule a step uses, and those they use in turn, by the name a
