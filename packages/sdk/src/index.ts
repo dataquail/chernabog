@@ -24,6 +24,7 @@ export * as Plan from "./plan.ts";
 export * from "./prompt.ts";
 export * as Resume from "./resume.ts";
 export * as Review from "./review.ts";
+export * as Rounds from "./rounds.ts";
 export * as Routing from "./routing.ts";
 export * as Settings from "./settings.ts";
 export * as Stack from "./stack.ts";

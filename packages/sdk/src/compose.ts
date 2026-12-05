@@ -98,7 +98,10 @@ export type StageStep = {
 };
 
 // Runs its steps over and over, each round with `round` and the `state` as the
-// last `next` left it, until one of them ends.
+// last `next` left it, until one of them ends or leaves it by an `exit`
+// (ADR 25, decision 12). `on` routes each exit, as a block's outcomes are
+// routed, binding its value with `as`; an exit it doesn't route goes on to
+// the step after the repeat.
 export type RepeatStep = {
   readonly id: string;
   readonly failure?: FailureSaid;
@@ -106,10 +109,18 @@ export type RepeatStep = {
     readonly state: { readonly [name: string]: string };
     readonly steps: ReadonlyArray<Step>;
   };
+  readonly on?: { readonly [exit: string]: Branch };
 };
 
 // Goes on to the next round, with what changed of the state.
 export type NextStep = { readonly next: { readonly [name: string]: string } };
+
+// Leaves the innermost repeat by the exit it names, with what `with` gives,
+// each field a reference, as a molecule's return does.
+export type ExitStep = {
+  readonly exit: string;
+  readonly with?: { readonly [field: string]: string };
+};
 
 // Runs its steps once for each item, as lines of work beside each other, `as`
 // naming the item. Each ends for itself, in `scope`, and its output is how
@@ -137,7 +148,15 @@ export type ReturnStep = {
 };
 
 export type Step =
-  UseStep | StageStep | EndStep | RepeatStep | NextStep | ForEachStep | FirstStep | ReturnStep;
+  | UseStep
+  | StageStep
+  | EndStep
+  | RepeatStep
+  | NextStep
+  | ExitStep
+  | ForEachStep
+  | FirstStep
+  | ReturnStep;
 
 const EndStep = Schema.Union([
   Schema.Struct({ end: Schema.Literal("done"), summary: Schema.optionalKey(Schema.String) }),
@@ -164,6 +183,10 @@ const Step: Schema.Codec<Step> = Schema.Union([
     with: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   }),
   Schema.Struct({ next: Schema.Record(Schema.String, Schema.String) }),
+  Schema.Struct({
+    exit: Schema.String,
+    with: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  }),
   Schema.Struct({ id: Schema.String, first: Schema.Array(Schema.String) }),
   Schema.Struct({
     id: Schema.String,
@@ -172,6 +195,7 @@ const Step: Schema.Codec<Step> = Schema.Union([
       state: Schema.Record(Schema.String, Schema.String),
       steps: Steps,
     }),
+    on: Schema.optionalKey(Branches),
   }),
   Schema.Struct({
     id: Schema.String,
@@ -237,7 +261,7 @@ const TRIGGER_OR_START =
   "name where the flow's work comes from, or say start: true for a flow a person starts with chernabog start <issue>";
 
 const STEP_KINDS =
-  "use (a block, with an id), stage (a step of the repo's own, with an id), end, next, first, repeat, forEach or, in a molecule, return";
+  "use (a block, with an id), stage (a step of the repo's own, with an id), end, next, exit, first, repeat, forEach or, in a molecule, return";
 
 type StepsAt = (value: Option.Option<Schema.Json>, path: string) => ReadonlyArray<Problem>;
 
@@ -271,9 +295,17 @@ const nestedProblems = (step: JsonObject, at: string, stepsAt: StepsAt): Readonl
 };
 
 const stepProblems = (step: JsonObject, at: string, stepsAt: StepsAt): ReadonlyArray<Problem> => {
-  const kinds = ["use", "stage", "end", "next", "first", "repeat", "forEach", "return"].filter(
-    (key) => key in step,
-  );
+  const kinds = [
+    "use",
+    "stage",
+    "end",
+    "next",
+    "exit",
+    "first",
+    "repeat",
+    "forEach",
+    "return",
+  ].filter((key) => key in step);
 
   if (kinds.length === 0) {
     return [{ path: at, message: `must be a step: ${STEP_KINDS}` }];
@@ -283,7 +315,10 @@ const stepProblems = (step: JsonObject, at: string, stepsAt: StepsAt): ReadonlyA
     return [{ path: at, message: "uses a block or runs a stage, not both" }];
   }
 
-  if (!("end" in step || "next" in step || "return" in step) && !Predicate.isString(step.id)) {
+  if (
+    !("end" in step || "next" in step || "exit" in step || "return" in step) &&
+    !Predicate.isString(step.id)
+  ) {
     return [{ path: at, message: `a ${kinds[0]} step needs an id, which later steps name it by` }];
   }
 
@@ -594,6 +629,8 @@ const isCall = (step: Step): step is CallStep => isUse(step) || isStage(step);
 
 const isNext = (step: Step): step is NextStep => "next" in step;
 
+export const isExit = (step: Step): step is ExitStep => "exit" in step;
+
 export const isRepeat = (step: Step): step is RepeatStep => "repeat" in step;
 
 export const isForEach = (step: Step): step is ForEachStep => "forEach" in step;
@@ -602,12 +639,41 @@ const isFirst = (step: Step): step is FirstStep => "first" in step;
 
 const rootOf = (reference: string) => reference.split(".")[0];
 
-const branchesOf = (step: CallStep): ReadonlyArray<readonly [string, Branch]> =>
+const branchesOf = (step: CallStep | RepeatStep): ReadonlyArray<readonly [string, Branch]> =>
   Object.entries(step.on ?? {});
+
+// The exits a repeat's rounds take, each with where it is: deep in their
+// branches, and in the routes of a repeat inside, which run in this round, but
+// not in that repeat's own rounds, whose exits are its own, or in lanes.
+export const exitsIn = (
+  steps: ReadonlyArray<Step>,
+  path: string,
+): ReadonlyArray<{ readonly step: ExitStep; readonly path: string }> =>
+  steps.flatMap((step, index) => {
+    const at = `${path}[${index}]`;
+
+    if (isExit(step)) {
+      return [{ step, path: at }];
+    }
+
+    if (isCall(step) || isRepeat(step)) {
+      return branchesOf(step).flatMap(([outcome, branch]) =>
+        exitsIn(branch.steps, `${at}.on.${outcome}.steps`),
+      );
+    }
+
+    return [];
+  });
+
+// The names of a repeat's exits, inferred from its rounds' exit steps, as a
+// molecule's outcomes are from its returns.
+export const exitNamesOf = (step: RepeatStep): ReadonlyArray<string> => [
+  ...new Set(exitsIn(step.repeat.steps, "").map((each) => each.step.exit)),
+];
 
 const inside = (step: Step): ReadonlyArray<Step> => {
   if (isRepeat(step)) {
-    return step.repeat.steps;
+    return [...step.repeat.steps, ...branchesOf(step).flatMap(([, branch]) => branch.steps)];
   }
 
   if (isForEach(step)) {
@@ -622,7 +688,7 @@ const inside = (step: Step): ReadonlyArray<Step> => {
 };
 
 const boundBy = (step: Step): ReadonlyArray<string> => {
-  if (!isCall(step)) {
+  if (!isCall(step) && !isRepeat(step)) {
     return [];
   }
 
@@ -1019,11 +1085,11 @@ const checkBinding = (
 };
 
 // Whether a sequence's last step leaves it: an end, a next, which goes on
-// to the next round, or a molecule's return.
+// to the next round, an exit from the repeat, or a molecule's return.
 const leaves = (steps: ReadonlyArray<Step>) =>
   Option.exists(
     Option.fromUndefinedOr(steps.at(-1)),
-    (step) => isEnd(step) || isNext(step) || isReturn(step),
+    (step) => isEnd(step) || isNext(step) || isExit(step) || isReturn(step),
   );
 
 // Whether a step always runs where it is: it has no `if`.
@@ -1115,44 +1181,18 @@ const checkRouting = (checking: Checking, step: UseStep, block: Contract, at: st
 // Each group of step names a path has used, and the block that used it.
 type Used = ReadonlyMap<string, string>;
 
-// How a walk came out of its steps: whether every way ends, what it used, and,
-// for a way that runs off them, the block that runs last it passed, which
-// puts what follows on the run's way out too.
+// How a walk came out of its steps: whether every way ends, and what it used.
 type Walked = {
   readonly ends: boolean;
   readonly seen: Used;
-  readonly leaving: Option.Option<string>;
 };
 
-// Where a walk is: inside a repeat, `next` means something, and its rounds'
-// steps run again each round; inside a lane, they run once for each lane.
-// Past a block that runs only on a run's way out, in a repeat, `leaving`
-// names it, and no way may go on to another round.
+// Where a walk is: inside a repeat, `next` and `exit` mean something, and its
+// rounds' steps run again each round; inside a lane, they run once for each
+// lane.
 type Place = {
   readonly inLoop: boolean;
   readonly inLane: boolean;
-  readonly leaving: Option.Option<string>;
-};
-
-// Where a walk is once a branch runs on into what follows: on its way out if
-// it was, or if the branch passed a block that runs last.
-const stillLeaving = (place: Place, leaving: Option.Option<string>): Place => ({
-  ...place,
-  leaving: Option.orElse(place.leaving, () => leaving),
-});
-
-// Where a walk is past a step: past a block that runs only on a run's way
-// out, inside a repeat, it is on its way out of the run.
-const pastStep = (library: Library, step: Step, place: Place): Place => {
-  if (!place.inLoop || !isUse(step) || Option.isSome(place.leaving)) {
-    return place;
-  }
-
-  if (Option.exists(blockNamed(library, step.use), (block) => block.last)) {
-    return { ...place, leaving: Option.some(step.use) };
-  }
-
-  return place;
 };
 
 // A run resumes by its step names, and a second use of one replays the first's
@@ -1185,8 +1225,7 @@ const checkStepKey = (
     return;
   }
 
-  // One that runs only on a run's way out runs once, as checkNext sees to.
-  if (place.inLoop && !block.last) {
+  if (place.inLoop) {
     if (!("round" in block.inputs)) {
       say(
         checking,
@@ -1256,8 +1295,23 @@ const checkSpin = (
       return false;
     }
 
-    if (isEnd(step) || isRepeat(step)) {
+    if (isEnd(step) || isExit(step)) {
       return false;
+    }
+
+    // An inner repeat's routes run in this round, and the round goes on past
+    // it by an exit it doesn't route or a route that runs off its steps; its
+    // own rounds are its own, checked as a loop of their own.
+    if (isRepeat(step)) {
+      const unsettled = branchesOf(step).map(([exit, branch]) =>
+        checkSpin(checking, branch.steps, still, `${at}.on.${exit}.steps`),
+      );
+
+      const unrouted = exitNamesOf(step).some((exit) => !Object.hasOwn(step.on ?? {}, exit));
+
+      still = still || !(unrouted || unsettled.some((each) => each));
+
+      continue;
     }
 
     if (isUse(step)) {
@@ -1270,9 +1324,76 @@ const checkSpin = (
   return !still;
 };
 
+// The blocks that bound a repeat's rounds, by the input their round is wired
+// to (ADR 25, decision 12).
+const roundLimits = (library: Library) =>
+  [...Object.values(contractsByName), ...Object.values(library).map((each) => each.contract)]
+    .flatMap((block) => Option.toArray(Option.as(block.boundsRounds, block.name)))
+    .toSorted();
+
+// Whether the step is a round limit with its round wired to the repeat's.
+const limitsRounds = (library: Library, step: UseStep) =>
+  Option.isNone(Option.fromUndefinedOr(step.if)) &&
+  Option.exists(
+    Option.flatMap(blockNamed(library, step.use), (block) => block.boundsRounds),
+    (input) => step.in?.[input] === "round",
+  );
+
+// A repeat must be bounded (ADR 25, decision 12): every way through a round
+// to a next passes a round limit wired to the repeat's round. Says so of each
+// next a way reaches without one.
+const checkBounded = (
+  checking: Checking,
+  repeat: RepeatStep,
+  steps: ReadonlyArray<Step>,
+  bounded: boolean,
+  path: string,
+) => {
+  let passed = bounded;
+
+  for (const [index, step] of steps.entries()) {
+    const at = `${path}[${index}]`;
+
+    if (isNext(step)) {
+      if (!passed) {
+        say(
+          checking,
+          at,
+          `${repeat.id} goes round again here with no round limit on the way: every way to next must pass ${oneOf(roundLimits(checking.library))} with its round wired to round`,
+        );
+      }
+
+      return;
+    }
+
+    if (isEnd(step) || isExit(step) || isReturn(step)) {
+      return;
+    }
+
+    // An inner repeat's routes run in this round; its own rounds are its own.
+    if (isRepeat(step)) {
+      for (const [exit, branch] of branchesOf(step)) {
+        checkBounded(checking, repeat, branch.steps, passed, `${at}.on.${exit}.steps`);
+      }
+
+      continue;
+    }
+
+    if (isCall(step)) {
+      passed = passed || (isUse(step) && limitsRounds(checking.library, step));
+
+      for (const [outcome, branch] of branchesOf(step)) {
+        checkBounded(checking, repeat, branch.steps, passed, `${at}.on.${outcome}.steps`);
+      }
+    }
+  }
+};
+
 const checkLoop = (checking: Checking, step: RepeatStep, at: string) => {
-  if (!hasEnd(step.repeat.steps)) {
-    say(checking, `${at}.repeat`, "no round ends this loop");
+  checkBounded(checking, step, step.repeat.steps, false, `${at}.repeat.steps`);
+
+  if (!hasEnd(step.repeat.steps) && exitsIn(step.repeat.steps, "").length === 0) {
+    say(checking, `${at}.repeat`, "no round ends this loop or leaves it by an exit");
   }
 
   checkSpin(checking, step.repeat.steps, false, `${at}.repeat.steps`);
@@ -1319,14 +1440,6 @@ const checkNext = (
     say(checking, at, "next means something only inside a repeat");
   }
 
-  for (const leaving of Option.toArray(place.leaving)) {
-    say(
-      checking,
-      at,
-      `${leaving} runs only on a run's way out, and this way goes on to another round`,
-    );
-  }
-
   for (const [name, reference] of Object.entries(step.next)) {
     checkReference(checking, names, reference, `${at}.next.${name}`);
   }
@@ -1366,14 +1479,38 @@ const checkForEach = (
   walk(step.steps, `${at}.steps`, new Set([...names, step.as]), new Map(), {
     inLoop: false,
     inLane: true,
-    leaving: Option.none(),
   });
 };
 
+// An exit leaves the innermost repeat, with what its `with` names there.
+const checkExit = (
+  checking: Checking,
+  step: ExitStep,
+  names: ReadonlySet<string>,
+  place: Place,
+  at: string,
+) => {
+  if (!place.inLoop) {
+    say(checking, at, "exit leaves a repeat, and means something only inside one");
+  }
+
+  if (!IDENTIFIER.test(step.exit)) {
+    say(checking, `${at}.exit`, `${step.exit} can't name an exit`);
+  }
+
+  for (const [field, reference] of Object.entries(step.with ?? {})) {
+    checkReference(checking, names, reference, `${at}.with.${field}`);
+  }
+};
+
+// A repeat's rounds, then the routes of its exits, which run after it with the
+// names from before it: nothing a round bound is there. Whether every way
+// through it ends: every exit it takes is routed, to steps that end.
 const checkRepeat = (
   checking: Checking,
   step: RepeatStep,
   names: ReadonlySet<string>,
+  used: Map<string, string>,
   place: Place,
   walk: Walk,
   at: string,
@@ -1388,7 +1525,7 @@ const checkRepeat = (
     `${at}.repeat.steps`,
     new Set([...names, "round", "state"]),
     new Map(),
-    { ...place, inLoop: true, leaving: Option.none() },
+    { ...place, inLoop: true },
   );
 
   // Running off its steps would go round again, and lose what the round changed.
@@ -1396,9 +1533,51 @@ const checkRepeat = (
     say(
       checking,
       `${at}.repeat.steps`,
-      "a round can run off its steps: end it, or go on with next",
+      "a round can run off its steps: end it, go on with next, or leave by an exit",
     );
   }
+
+  const exits = exitNamesOf(step);
+
+  const walked = branchesOf(step).map(([exit, branch]) => {
+    if (!exits.includes(exit)) {
+      say(
+        checking,
+        `${at}.on.${exit}`,
+        Option.getOrElse(
+          Option.liftPredicate(
+            `${step.id} has no exit named ${exit}; its rounds leave it by ${oneOf(exits)}`,
+            () => exits.length > 0,
+          ),
+          () => `${step.id}'s rounds take no exit to route`,
+        ),
+      );
+    }
+
+    // The repeat's own name is taken in its routes, which its generated
+    // code declares before them.
+    const named = new Set([...names, step.id]);
+
+    checkBinding(checking, branch, named, `${at}.on.${exit}.as`);
+
+    return walk(
+      branch.steps,
+      `${at}.on.${exit}.steps`,
+      new Set([...named, ...Option.toArray(Option.fromUndefinedOr(branch.as))]),
+      used,
+      place,
+    );
+  });
+
+  for (const [name, use] of walked.filter((branch) => !branch.ends).flatMap((b) => [...b.seen])) {
+    used.set(name, use);
+  }
+
+  return {
+    ends:
+      exits.every((exit) => Object.hasOwn(step.on ?? {}, exit)) &&
+      walked.every((branch) => branch.ends),
+  };
 };
 
 const checkFirst = (
@@ -1562,8 +1741,7 @@ const checkStage = (
   }
 };
 
-// What a block's step left: whether every run ends in it, and, when one of its
-// branches runs on into what follows, a block that runs last it passed there.
+// What a block's step left: whether every run ends in it.
 const checkUse = (
   checking: Checking,
   step: UseStep,
@@ -1578,7 +1756,7 @@ const checkUse = (
   if (Option.isNone(found)) {
     say(checking, `${at}.use`, unknownUse(step.use, checking.library));
 
-    return { ends: false, leaving: Option.none<string>() };
+    return { ends: false };
   }
 
   const block = found.value;
@@ -1624,12 +1802,11 @@ const checkUse = (
       `${at}.on.${outcome}.steps`,
       new Set([...names, ...Option.toArray(Option.fromUndefinedOr(branch.as))]),
       used,
-      pastStep(checking.library, step, place),
+      place,
     );
   });
 
-  // A branch that doesn't end carries on into what follows, with what it used,
-  // and still on its way out if it passed a block that runs last.
+  // A branch that doesn't end carries on into what follows, with what it used.
   const runsOn = walked.filter((branch) => !branch.ends);
 
   for (const [name, use] of runsOn.flatMap((b) => [...b.seen])) {
@@ -1641,7 +1818,6 @@ const checkUse = (
       block.exhaustive &&
       Object.keys(block.outcomes).every((key) => key in (step.on ?? {})) &&
       walked.every((branch) => branch.ends),
-    leaving: Option.firstSomeOf(runsOn.map((branch) => branch.leaving)),
   };
 };
 
@@ -1672,6 +1848,36 @@ const checkWayOut = (
   }
 };
 
+// Checks a step that leaves the sequence it is in, whatever comes after it:
+// an end, a return, a next or an exit. Says whether it is one.
+const checkLeaving = (
+  checking: Checking,
+  step: Step,
+  names: ReadonlySet<string>,
+  place: Place,
+  at: string,
+) => {
+  if (isEnd(step) || isReturn(step)) {
+    checkWayOut(checking, step, names, at);
+
+    return true;
+  }
+
+  if (isNext(step)) {
+    checkNext(checking, step, names, place, at);
+
+    return true;
+  }
+
+  if (isExit(step)) {
+    checkExit(checking, step, names, place, at);
+
+    return true;
+  }
+
+  return false;
+};
+
 // Walks the steps as a run goes through them, with the names it has at each
 // and the blocks it has used.
 const checkSteps =
@@ -1680,35 +1886,32 @@ const checkSteps =
     const walk = checkSteps(checking);
     const names = new Set(scope);
     const used = new Map(seen);
-    let place = from;
+    const place = from;
 
     const stopsAt = (index: number) => {
       if (index < steps.length - 1) {
         say(checking, `${path}[${index + 1}]`, "no run can reach this step");
       }
 
-      return { ends: true, seen: used, leaving: Option.none<string>() };
+      return { ends: true, seen: used };
     };
 
     for (const [index, step] of steps.entries()) {
       const at = `${path}[${index}]`;
 
-      if (isEnd(step) || isReturn(step)) {
-        checkWayOut(checking, step, names, at);
-
+      if (checkLeaving(checking, step, names, place, at)) {
         return stopsAt(index);
       }
 
-      if (isNext(step)) {
-        checkNext(checking, step, names, place, at);
-
-        return stopsAt(index);
-      }
-
+      // What a round binds stays in it: past a repeat, only its routes' names were.
       if (isRepeat(step)) {
-        checkRepeat(checking, step, names, place, walk, at);
+        if (checkRepeat(checking, step, names, used, place, walk, at).ends) {
+          return stopsAt(index);
+        }
 
-        return stopsAt(index);
+        names.add(step.id);
+
+        continue;
       }
 
       if (isFirst(step)) {
@@ -1729,18 +1932,14 @@ const checkSteps =
         if (passed.ends) {
           return stopsAt(index);
         }
-
-        place = stillLeaving(place, passed.leaving);
       }
 
       for (const id of idOf(step)) {
         names.add(id);
       }
-
-      place = pastStep(checking.library, step, place);
     }
 
-    return { ends: false, seen: used, leaving: place.leaving };
+    return { ends: false, seen: used };
   };
 
 const checkFailureContext = (
@@ -1797,9 +1996,22 @@ type Way = {
   readonly endsAt: Option.Option<string>;
   // The loop a next goes round, and what had run when it started.
   readonly round: Option.Option<Round>;
+  // Where an exit from that loop goes on.
+  readonly leave: Option.Option<Leave>;
 };
 
 type Round = { readonly steps: ReadonlyArray<Placed>; readonly seen: ReadonlyArray<string> };
+
+// A repeat an exit leaves: where it is, its routes, the steps after it, and
+// how the way stood around it, which an exit goes back to.
+type Leave = {
+  readonly at: string;
+  readonly step: RepeatStep;
+  readonly rest: ReadonlyArray<Placed>;
+  readonly endsAt: Option.Option<string>;
+  readonly round: Option.Option<Round>;
+  readonly leave: Option.Option<Leave>;
+};
 
 const namesOf = (names: ReadonlyArray<string>) => [...new Set(names)].toSorted().join(",");
 
@@ -1809,6 +2021,7 @@ const stateOf = (items: ReadonlyArray<Placed>, way: Way) =>
     items.map((item) => item.at).join(","),
     Option.getOrElse(way.endsAt, () => ""),
     Option.match(way.round, { onNone: () => "", onSome: (round) => namesOf(round.seen) }),
+    Option.match(way.leave, { onNone: () => "", onSome: (leave) => leave.at }),
     namesOf(way.seen),
     namesOf(way.ran),
     [...way.open]
@@ -1867,7 +2080,52 @@ const entering = (
   };
 };
 
-const walkOrder = (ordering: Ordering, items: ReadonlyArray<Placed>, way: Way): void => {
+type OrderWalk = (ordering: Ordering, items: ReadonlyArray<Placed>, way: Way) => void;
+
+// Into a repeat's rounds, remembering where an exit from them goes on.
+const orderRepeat = (
+  walkOrder: OrderWalk,
+  ordering: Ordering,
+  step: RepeatStep,
+  at: string,
+  rest: ReadonlyArray<Placed>,
+  way: Way,
+) => {
+  const steps = placed(step.repeat.steps, `${at}.repeat.steps`);
+
+  walkOrder(ordering, steps, {
+    ...way,
+    endsAt: Option.none(),
+    round: Option.some({ steps, seen: way.seen }),
+    leave: Option.some({
+      at,
+      step,
+      rest,
+      endsAt: way.endsAt,
+      round: way.round,
+      leave: way.leave,
+    }),
+  });
+};
+
+// Out of the loop, to its route for the exit, or on past it.
+const orderExit = (walkOrder: OrderWalk, ordering: Ordering, step: ExitStep, way: Way) => {
+  for (const leave of Option.toArray(way.leave)) {
+    const route = Option.match(Record.get(leave.step.on ?? {}, step.exit), {
+      onNone: (): ReadonlyArray<Placed> => [],
+      onSome: (branch) => placed(branch.steps, `${leave.at}.on.${step.exit}.steps`),
+    });
+
+    walkOrder(ordering, [...route, ...leave.rest], {
+      ...way,
+      endsAt: leave.endsAt,
+      round: leave.round,
+      leave: leave.leave,
+    });
+  }
+};
+
+const walkOrder: OrderWalk = (ordering, items, way) => {
   const state = stateOf(items, way);
 
   if (ordering.walked.has(state)) {
@@ -1904,13 +2162,13 @@ const walkOrder = (ordering: Ordering, items: ReadonlyArray<Placed>, way: Way): 
   }
 
   if (isRepeat(step)) {
-    const steps = placed(step.repeat.steps, `${at}.repeat.steps`);
+    orderRepeat(walkOrder, ordering, step, at, rest, way);
 
-    walkOrder(ordering, steps, {
-      ...way,
-      endsAt: Option.none(),
-      round: Option.some({ steps, seen: way.seen }),
-    });
+    return;
+  }
+
+  if (isExit(step)) {
+    orderExit(walkOrder, ordering, step, way);
 
     return;
   }
@@ -1923,6 +2181,7 @@ const walkOrder = (ordering: Ordering, items: ReadonlyArray<Placed>, way: Way): 
       open: new Map(),
       endsAt: Option.some(`${at}.steps`),
       round: Option.none(),
+      leave: Option.none(),
     });
   }
 
@@ -2025,6 +2284,7 @@ const checkOrder = (checking: Checking, document: FlowDocument) => {
       open: new Map(),
       endsAt: Option.some("steps"),
       round: Option.none(),
+      leave: Option.none(),
     },
   );
 };
@@ -2039,7 +2299,12 @@ const usesIn = (
     const at = `${path}[${index}]`;
 
     if (isRepeat(step)) {
-      return usesIn(step.repeat.steps, `${at}.repeat.steps`);
+      return [
+        ...usesIn(step.repeat.steps, `${at}.repeat.steps`),
+        ...branchesOf(step).flatMap(([exit, branch]) =>
+          usesIn(branch.steps, `${at}.on.${exit}.steps`),
+        ),
+      ];
     }
 
     if (isForEach(step)) {
@@ -2216,6 +2481,9 @@ type Loop = {
   readonly step: RepeatStep;
   readonly path: string;
   readonly outer: ReadonlySet<string>;
+  // What runs after the repeat, once a round leaves it by an exit: the rest of
+  // each sequence around it.
+  readonly after: ReadonlyArray<Frame>;
 };
 
 // What the compiler needs of a block that parks (Block.parks): the phase it
@@ -2301,6 +2569,7 @@ const candidatesInRounds = (
   at: string,
   before: ReadonlyMap<string, Option.Option<string>>,
   loop: Option.Option<Loop>,
+  after: ReadonlyArray<Frame>,
 ): ReadonlyArray<Candidate> => {
   if (!isRepeat(step) || Option.isSome(loop)) {
     return [];
@@ -2311,9 +2580,29 @@ const candidatesInRounds = (
     `${at}.repeat.steps`,
     [],
     before,
-    Option.some({ step, path: at, outer: new Set(before.keys()) }),
+    Option.some({ step, path: at, outer: new Set(before.keys()), after }),
   );
 };
+
+// The candidates in a repeat's routes, which run after it, as a block's
+// branches do, with the names from before it.
+const candidatesInRoutes = (
+  search: Search,
+  step: RepeatStep,
+  at: string,
+  before: ReadonlyMap<string, Option.Option<string>>,
+  loop: Option.Option<Loop>,
+  after: ReadonlyArray<Frame>,
+): ReadonlyArray<Candidate> =>
+  branchesOf(step).flatMap(([exit, branch]) => {
+    const inRoute = new Map(before);
+
+    for (const name of Option.toArray(Option.fromUndefinedOr(branch.as))) {
+      inRoute.set(name, Option.none());
+    }
+
+    return search(branch.steps, `${at}.on.${exit}.steps`, after, inRoute, loop);
+  });
 
 const candidatesIn: Search = (steps, path, outer, bound, loop) => {
   const found: Array<Candidate> = [];
@@ -2321,7 +2610,25 @@ const candidatesIn: Search = (steps, path, outer, bound, loop) => {
   const before = new Map(bound);
 
   for (const [index, step] of steps.entries()) {
-    rounds.push(candidatesInRounds(candidatesIn, step, `${path}[${index}]`, before, loop));
+    rounds.push(
+      candidatesInRounds(candidatesIn, step, `${path}[${index}]`, before, loop, [
+        { steps, path, from: index + 1 },
+        ...outer,
+      ]),
+    );
+
+    if (isRepeat(step)) {
+      for (const candidate of candidatesInRoutes(
+        candidatesIn,
+        step,
+        `${path}[${index}]`,
+        before,
+        loop,
+        [{ steps, path, from: index + 1 }, ...outer],
+      )) {
+        found.push(candidate);
+      }
+    }
 
     if (!isUse(step)) {
       for (const name of idOf(step)) {
@@ -2378,7 +2685,12 @@ const parkStepsIn = (
 
     const deeper = (): ReadonlyArray<{ readonly step: UseStep; readonly path: string }> => {
       if (isRepeat(step)) {
-        return parkStepsIn(step.repeat.steps, `${at}.repeat.steps`);
+        return [
+          ...parkStepsIn(step.repeat.steps, `${at}.repeat.steps`),
+          ...branchesOf(step).flatMap(([exit, branch]) =>
+            parkStepsIn(branch.steps, `${at}.on.${exit}.steps`),
+          ),
+        ];
       }
 
       if (isForEach(step)) {
@@ -2417,6 +2729,10 @@ const referencesIn = (steps: ReadonlyArray<Step>): ReadonlyArray<string> =>
       return Object.values(step.next);
     }
 
+    if (isExit(step)) {
+      return Object.values(step.with ?? {});
+    }
+
     if (isFirst(step)) {
       return step.first;
     }
@@ -2426,7 +2742,7 @@ const referencesIn = (steps: ReadonlyArray<Step>): ReadonlyArray<string> =>
     }
 
     if (isRepeat(step)) {
-      return referencesIn(step.repeat.steps);
+      return referencesIn(inside(step));
     }
 
     if (isReturn(step)) {
@@ -2447,8 +2763,9 @@ const nextsIn = (steps: ReadonlyArray<Step>): ReadonlyArray<NextStep> =>
       return [step];
     }
 
+    // A repeat's own nexts go round it; its routes' run in this round.
     if (isRepeat(step)) {
-      return [];
+      return nextsIn(branchesOf(step).flatMap(([, branch]) => branch.steps));
     }
 
     return nextsIn(inside(step));
@@ -2533,17 +2850,24 @@ const crossings = (candidate: Candidate): ReadonlyArray<Problem> => {
   const later = Option.match(candidate.loop, {
     onNone: (): ReadonlyArray<Problem> => [],
     onSome: (loop) =>
-      [...new Set(referencesIn(loop.step.repeat.steps).map(rootOf))].flatMap(
-        (name): ReadonlyArray<Problem> =>
-          Arr.filter(
-            [
-              {
-                path: loop.path,
-                message: `${loop.step.id}'s rounds read ${name}, from before the repeat, and a run that takes up ${park}'s park starts the rounds after it without it: ${said}`,
-              },
-            ],
-            () => loop.outer.has(name),
-          ),
+      [
+        ...new Set(
+          referencesIn([
+            ...loop.step.repeat.steps,
+            ...branchesOf(loop.step).flatMap(([, branch]) => branch.steps),
+            ...reachedFrames(loop.after).flatMap((frame) => frame.steps.slice(frame.from)),
+          ]).map(rootOf),
+        ),
+      ].flatMap((name): ReadonlyArray<Problem> =>
+        Arr.filter(
+          [
+            {
+              path: loop.path,
+              message: `${loop.step.id}'s rounds, or what runs after it, read ${name}, from before the repeat, and a run that takes up ${park}'s park starts the rounds after it without it: ${said}`,
+            },
+          ],
+          () => loop.outer.has(name),
+        ),
       ),
   });
 
@@ -2868,6 +3192,15 @@ const checkScopeFailures = (
       ...scopes,
       { where: `on the repeat ${step.id}`, said: step.failure ?? {} },
     ]);
+
+    // Its routes run after it, outside its scope.
+    for (const [exit, branch] of branchesOf(step)) {
+      checkScopeSaid(checking, branch.failure ?? {}, branch.steps, `${at}.on.${exit}.failure`);
+      walk(branch.steps, `${at}.on.${exit}.steps`, [
+        ...scopes,
+        { where: `on ${step.id}'s ${exit} exit`, said: branch.failure ?? {} },
+      ]);
+    }
   }
 
   if (isForEach(step)) {
@@ -2953,6 +3286,18 @@ const sayFailures = (
             { where: step.id, said: step.failure ?? {} },
           ]),
         },
+        ...Option.match(Option.fromUndefinedOr(step.on), {
+          onNone: () => ({}),
+          onSome: (on) => ({
+            on: Record.map(on, (branch, exit) => ({
+              ...branch,
+              steps: sayFailures(library, branch.steps, [
+                ...scopes,
+                { where: `${step.id}.${exit}`, said: branch.failure ?? {} },
+              ]),
+            })),
+          }),
+        }),
       };
     }
 
@@ -3032,7 +3377,6 @@ export const check = (
   checkSteps(checking)(document.steps, "steps", new Set(["trigger"]), new Map(), {
     inLoop: false,
     inLane: false,
-    leaving: Option.none(),
   });
   checkFailureContext(checking, document, subject.value.failureContext);
   checkSaid(checking, document.failure ?? {}, "failure");
@@ -3069,7 +3413,6 @@ export const checkMolecule = (
   checkSteps(checking)(steps, "steps", new Set(["input"]), new Map(), {
     inLoop: false,
     inLane: false,
-    leaving: Option.none(),
   });
 
   const walk = (inner: ReadonlyArray<Step>, path: string): void => {
@@ -3164,7 +3507,7 @@ Add if: <step.field>, a boolean output, to run a step only sometimes. Its output
 
 A block whose listing says parks ends the run while it waits, and a later run takes the wait up there, from what the item's record says and GitHub: a step after it may read only the trigger, that block's output and the steps after it, never a step's from before it.
 
-{ id: rounds, repeat: { state: { <name>: <a loop state> }, steps: [...] } } loops: its steps have round and state.<name>, and { next: { <name>: <reference> } } starts the next round with that state changed. Some way must end the loop, and every way round must wait or change something. A block whose listing says runs last runs only on a run's way out: in a repeat it takes no round, and no way past it may go on with next.
+{ id: rounds, repeat: { state: { <name>: <a loop state> }, steps: [...] } } loops: its steps have round and state.<name>, and { next: { <name>: <reference> } } starts the next round with that state changed. Some way must end or leave the loop, and every way round must wait or change something, and pass a block whose listing says limits rounds, with its round wired to round (rounds.within, with: { most: 5 }). { exit: <name>, with: { <field>: <reference> } } leaves the repeat, and the repeat's on: { <name>: { as: <name>, steps: [...] } } routes it, after the loop, with no round; an exit it doesn't route goes on past it.
 
 { id: x, forEach: <list>, as: item, scope: <a lane scope>, atOnce: <number output>, steps: [...] } runs its steps once per item, beside each other; blocks there wire lane.
 
@@ -3327,8 +3670,12 @@ export const describe = (stages: ReadonlyArray<StageDefinition> = []): Schema.Js
     opens: [...block.opens, ...Object.values(block.opensOn).flat()],
     closes: [...block.closes],
     waits: block.waits,
-    // Whether it runs only on a run's way out, so in a repeat it takes no round.
-    last: block.last,
+    // For a round limit, the input a repeat's round is wired to, which bounds
+    // the repeat when every way to its next passes it (ADR 25, decision 12).
+    ...Option.match(block.boundsRounds, {
+      onNone: () => ({}),
+      onSome: (input) => ({ boundsRounds: input }),
+    }),
     // The phases it may record, and the input naming one it records as its
     // document says; and the phases its wakes find parked runs by.
     records: block.records.map((recorded) => ({ ...recorded })),
@@ -3384,11 +3731,13 @@ const planChildren = (node: PlanNode): ReadonlyArray<PlanNode> => {
     case "stage":
       return node.branches.flatMap((branch) => branch.steps);
     case "repeat":
+      return [...node.steps, ...node.branches.flatMap((branch) => branch.steps)];
     case "forEach":
     case "if":
       return node.steps;
     case "end":
     case "next":
+    case "exit":
     case "first":
     case "return":
       return [];
@@ -3424,16 +3773,29 @@ const readsShared = (shared: ReadonlyArray<string>) => (reference: string) =>
 // `round` is the code for the round, `Option.none()` outside any repeat.
 const atNode = (id: string, round: string) => `PlanNodes.at(${printJson(id)}, ${round})`;
 
-// An end records itself at its node, its path, which the plan names it by.
-const emitEnd = (step: EndStep, path: string, round: string, indent: string) => {
+// An end records itself at its node, its path, which the plan names it by. In
+// a repeat's round, which runs as an Effect of its own, an end done returns
+// its summary wrapped, so the code after the repeat ends the run with it.
+const emitEnd = (step: EndStep, path: string, round: string, indent: string, inRepeat: boolean) => {
   const reached = `${indent}yield* PlanNodes.ended(${printJson(path)}, ${round});`;
 
   if (step.end === "needs-human") {
     return [reached, `${indent}return yield* new NeedsHuman({ reason: ${step.reason} });`];
   }
 
-  return [reached, `${indent}return ${step.summary ?? "void 0"};`];
+  const summary = step.summary ?? "void 0";
+
+  if (inRepeat) {
+    return [reached, `${indent}return { $end: "done" as const, summary: ${summary} };`];
+  }
+
+  return [reached, `${indent}return ${summary};`];
 };
+
+// An exit leaves its repeat's rounds with its name and what it gives.
+const emitExit = (step: ExitStep, indent: string) => [
+  `${indent}return { $exit: ${printJson(step.exit)} as const, value: ${emitObject(Object.entries(step.with ?? {}))} };`,
+];
 
 const emitBranch = (
   remembered: Remembered,
@@ -3666,18 +4028,75 @@ const emitFirst = (step: FirstStep, indent: string) => {
   return [`${indent}const ${step.id} = ${joined};`];
 };
 
-const emitRepeat = (step: RepeatStep, indent: string, body: ReadonlyArray<string>) => {
+// Whether a round can end the run done, which it says wrapped.
+const endsDone = (steps: ReadonlyArray<Step>): boolean =>
+  steps.some((step) => {
+    if (isEnd(step)) {
+      return step.end === "done";
+    }
+
+    if (isForEach(step)) {
+      return false;
+    }
+
+    return endsDone(inside(step));
+  });
+
+// A repeat's rounds run as an Effect of their own, which comes out with the
+// exit a round took, or the end it reached. An end ends the run, from the
+// repeat's own Effect if it is in another's round; an exit takes its route,
+// with its value as the route binds it, and goes on past the repeat.
+const emitRepeat = (
+  step: RepeatStep,
+  round: string,
+  indent: string,
+  inRepeat: boolean,
+  body: ReadonlyArray<string>,
+  routes: (exit: string, branch: Branch) => ReadonlyArray<string>,
+  first = "1",
+) => {
   const state = emitObject(
     Object.entries(step.repeat.state).map(
       ([name, init]) => [name, `loopStates[${printJson(init)}](item)`] as const,
     ),
   );
 
+  const id = step.id;
+
+  const ended = Arr.filter(
+    [
+      `${indent}if ("$end" in ${id}) {`,
+      `${indent}  return ${Option.getOrElse(
+        Option.liftPredicate(id, () => inRepeat),
+        () => `${id}.summary`,
+      )};`,
+      `${indent}}`,
+    ],
+    () => endsDone(step.repeat.steps),
+  );
+
+  const exited = Arr.filter(
+    [`${indent}yield* PlanNodes.branched(${printJson(id)}, ${round}, ${id}.$exit);`],
+    () => exitNamesOf(step).length > 0,
+  );
+
   return [
-    `${indent}let state = ${state};`,
-    `${indent}for (let round = 1; ; round++) {`,
+    `${indent}const ${id} = yield* Effect.gen(function* () {`,
+    `${indent}  let state = ${state};`,
+    `${indent}  for (let round = ${first}; ; round++) {`,
     ...body,
-    `${indent}}`,
+    `${indent}  }`,
+    `${indent}});`,
+    ...ended,
+    ...exited,
+    ...branchesOf(step).flatMap(([exit, branch]) => [
+      `${indent}if (${id}.$exit === ${printJson(exit)}) {`,
+      ...Option.toArray(Option.fromUndefinedOr(branch.as)).map(
+        (name) => `${indent}  const ${name} = ${id}.value;`,
+      ),
+      ...routes(exit, branch),
+      `${indent}}`,
+    ]),
   ];
 };
 
@@ -3722,6 +4141,9 @@ type Emitting = {
   readonly settles: boolean;
   // The molecules the steps can use, whose outputs a step narrows.
   readonly library: Library;
+  // Whether these are a repeat's rounds, which run as an Effect of their own
+  // (emitRepeat).
+  readonly inRepeat: boolean;
 };
 
 // How a block step runs where the document has it: at a node a run can take
@@ -3754,11 +4176,15 @@ const emitStep = (
   indent: string,
 ): ReadonlyArray<string> => {
   if (isEnd(step)) {
-    return emitEnd(step, path, round, indent);
+    return emitEnd(step, path, round, indent, emitting.inRepeat);
   }
 
   if (isNext(step)) {
     return emitNext(step, indent);
+  }
+
+  if (isExit(step)) {
+    return emitExit(step, indent);
   }
 
   if (isFirst(step)) {
@@ -3768,8 +4194,18 @@ const emitStep = (
   if (isRepeat(step)) {
     return emitRepeat(
       step,
+      round,
       indent,
-      emitSteps(emitting, step.repeat.steps, `${path}.repeat.steps`, IN_ROUND, `${indent}  `),
+      emitting.inRepeat,
+      emitSteps(
+        { ...emitting, inRepeat: true },
+        step.repeat.steps,
+        `${path}.repeat.steps`,
+        IN_ROUND,
+        `${indent}    `,
+      ),
+      (exit, branch) =>
+        emitSteps(emitting, branch.steps, `${path}.on.${exit}.steps`, round, `${indent}  `),
     );
   }
 
@@ -3784,6 +4220,7 @@ const emitStep = (
           parkable: new Set(),
           settles: emitting.settles,
           library: emitting.library,
+          inRepeat: false,
         },
         step.steps,
         `${path}.steps`,
@@ -3890,26 +4327,60 @@ const emitTakenUp = (emitting: Emitting, node: ResumeNode, round: string, indent
 
 // A node in a repeat: the repeat starts at the round the item parked in,
 // which runs from the node, and the rounds after it run whole.
-const emitResumeLoop = (emitting: Emitting, node: ResumeNode, loop: Loop, indent: string) => {
-  const inner = `${indent}  `;
-  const deeper = `${inner}  `;
+// What runs after the repeat a run took a park up in left it by an exit: its
+// route, emitted with the repeat, then the rest of each sequence around it,
+// and the run's end, unless those end it.
+const emitAfterLoop = (emitting: Emitting, loop: Loop, indent: string) => {
+  const reached = reachedFrames(loop.after);
 
-  const state = emitObject(
-    Object.entries(loop.step.repeat.state).map(
-      ([name, init]) => [name, `loopStates[${printJson(init)}](item)`] as const,
+  return [
+    ...reached.flatMap((frame) =>
+      emitStepsFrom(emitting, frame.steps, frame.path, frame.from, "Option.none()", indent),
     ),
-  );
+    ...Arr.filter(
+      [`${indent}return;`],
+      () => !Option.exists(Option.fromUndefinedOr(reached.at(-1)), (frame) => leaves(frame.steps)),
+    ),
+  ];
+};
+
+const emitResumeLoop = (emitting: Emitting, node: ResumeNode, loop: Loop, indent: string) => {
+  const rounds = `${indent}    `;
+  const deeper = `${rounds}  `;
+  const inRounds = { ...emitting, inRepeat: true };
+  const exits = exitNamesOf(loop.step).length > 0;
 
   return [
     `${indent}const $round = yield* Resume.round(catalogue[${printJson(node.step.use)}], item);`,
-    `${indent}let state = ${state};`,
-    `${indent}for (let round = $round; ; round++) {`,
-    `${inner}if (round === $round) {`,
-    ...emitTakenUp(emitting, node, IN_ROUND, deeper),
-    ...Arr.filter([`${deeper}continue;`], () => !framesLeave(node)),
-    `${inner}}`,
-    ...emitSteps(emitting, loop.step.repeat.steps, `${loop.path}.repeat.steps`, IN_ROUND, inner),
-    `${indent}}`,
+    ...emitRepeat(
+      loop.step,
+      "Option.none()",
+      indent,
+      false,
+      [
+        `${rounds}if (round === $round) {`,
+        ...emitTakenUp(inRounds, node, IN_ROUND, deeper),
+        ...Arr.filter([`${deeper}continue;`], () => !framesLeave(node)),
+        `${rounds}}`,
+        ...emitSteps(
+          inRounds,
+          loop.step.repeat.steps,
+          `${loop.path}.repeat.steps`,
+          IN_ROUND,
+          rounds,
+        ),
+      ],
+      (exit, branch) =>
+        emitSteps(
+          emitting,
+          branch.steps,
+          `${loop.path}.on.${exit}.steps`,
+          "Option.none()",
+          `${indent}  `,
+        ),
+      "$round",
+    ),
+    ...Arr.filter([...emitAfterLoop(emitting, loop, indent)], () => exits),
   ];
 };
 
@@ -4012,8 +4483,17 @@ export type PlanNode =
   | NodeOf<"end", { readonly end: "done" }>
   | NodeOf<"end", { readonly end: "done"; readonly summary: string }>
   | NodeOf<"end", { readonly end: "needs-human"; readonly reason: string }>
-  | NodeOf<"repeat", { readonly state: Wiring; readonly steps: ReadonlyArray<PlanNode> }>
+  | NodeOf<
+      "repeat",
+      {
+        readonly state: Wiring;
+        readonly steps: ReadonlyArray<PlanNode>;
+        // Each exit it routes, as a block's branches are, by the exit's name.
+        readonly branches: ReadonlyArray<PlanBranch>;
+      }
+    >
   | NodeOf<"next", { readonly next: Wiring }>
+  | NodeOf<"exit", { readonly exit: string; readonly with: Wiring }>
   | NodeOf<
       "forEach",
       {
@@ -4166,6 +4646,10 @@ const planStep = (library: Library, planSteps: PlanSteps, step: Step, path: stri
     return { id: path, path, kind: "next", next: step.next };
   }
 
+  if (isExit(step)) {
+    return { id: path, path, kind: "exit", exit: step.exit, with: step.with ?? {} };
+  }
+
   if (isFirst(step)) {
     return { id: step.id, path, kind: "first", first: step.first };
   }
@@ -4177,6 +4661,7 @@ const planStep = (library: Library, planSteps: PlanSteps, step: Step, path: stri
       kind: "repeat",
       state: step.repeat.state,
       steps: planSteps(step.repeat.steps, `${path}.repeat.steps`),
+      branches: branchesOf(step).map(([exit, branch]) => planBranch(planSteps, exit, branch, path)),
     };
   }
 
@@ -4212,6 +4697,10 @@ const blocksIn = (nodes: ReadonlyArray<PlanNode>): ReadonlyArray<string> =>
       case "stage":
         return node.branches.flatMap((branch) => blocksIn(branch.steps));
       case "repeat":
+        return [
+          ...blocksIn(node.steps),
+          ...node.branches.flatMap((branch) => blocksIn(branch.steps)),
+        ];
       case "forEach":
       case "if":
         return blocksIn(node.steps);
@@ -4362,6 +4851,7 @@ const emit = (
     parkable: new Set(resumesOf(document, library).nodes.map((node) => node.step.id)),
     settles: true,
     library,
+    inRepeat: false,
   };
 
   const tellsPullRequest = Option.exists(Record.get(subjectsByName, document.subject), (found) => {
@@ -4780,7 +5270,7 @@ export const emitMoleculeSteps = (
   library: Library = NO_MOLECULES,
 ) =>
   emitSteps(
-    { remembered: {}, parkable: new Set(), settles: false, library },
+    { remembered: {}, parkable: new Set(), settles: false, library, inRepeat: false },
     steps,
     "steps",
     "Option.none()",

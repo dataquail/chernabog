@@ -571,9 +571,10 @@ steps:
 
 // Drafts a plan, checks it and posts it, and parks until a person answers:
 // approved, the spec becomes an epic of sub-issues; changes asked, the next
-// round drafts it again. The checks and their fixes are plan.draft's own, and
-// what runs only on the way out of the run (creating the issues, the epic, the
-// checkout's removal, the questions) carries no round.
+// round drafts it again, up to five rounds. The checks and their fixes are
+// plan.draft's own, and what runs on the way out of the run (creating the
+// issues, the epic, the checkout's removal, the questions) runs after the
+// repeat's exits, so it carries no round.
 export const PLAN_DOCUMENT = `
 flow: plan
 subject: spec
@@ -588,9 +589,14 @@ steps:
     in: { issue: trigger.issue, queued: trigger.queued }
     failure: { StepFailed: fail }
   - id: rounds
+    failure: { RoundsSpent: person }
     repeat:
       state: { changes: plan.changes }
       steps:
+        - id: limit
+          use: rounds.within
+          in: { round: round }
+          with: { most: 5 }
         - id: drafted
           use: plan.draft
           in: { issue: trigger.issue, round: round, changes: state.changes }
@@ -598,16 +604,8 @@ steps:
             needs-clarification:
               as: questions
               steps:
-                - id: cleared
-                  use: plan.doneDrafting
-                  failure: { NeedsHuman: told, StepFailed: fail }
-                  in: { issue: trigger.issue }
-                - id: posted
-                  use: plan.askClarification
-                  failure: { NeedsHuman: told, StepFailed: fail }
-                  in: { issue: trigger.issue, draft: questions }
-                - end: needs-human
-                  reason: posted
+                - exit: questions
+                  with: { draft: questions }
         - id: proposed
           use: plan.propose
           in: { issue: trigger.issue, round: round, draft: drafted.draft }
@@ -619,24 +617,43 @@ steps:
             approved:
               as: approval
               steps:
-                - id: created
-                  use: plan.create
-                  in: { issue: trigger.issue, plan: approval.plan, approved: approval.approved }
-                - id: epic
-                  use: plan.becomeEpic
-                  in: { issue: trigger.issue, plan: approval.plan, created: created.created }
-                - id: cleaned
-                  use: plan.doneDrafting
-                  failure: { NeedsHuman: told, StepFailed: fail }
-                  in: { issue: trigger.issue }
-                - end: done
-                  summary: epic
+                - exit: approved
+                  with: { plan: approval.plan, approved: approval.approved }
             changes:
               steps:
                 - id: asked
                   use: plan.changesAsked
                   in: { issue: trigger.issue, round: round }
                 - next: { changes: asked.changes }
+    on:
+      questions:
+        as: asked
+        steps:
+          - id: cleared
+            use: plan.doneDrafting
+            failure: { NeedsHuman: told, StepFailed: fail }
+            in: { issue: trigger.issue }
+          - id: posted
+            use: plan.askClarification
+            failure: { NeedsHuman: told, StepFailed: fail }
+            in: { issue: trigger.issue, draft: asked.draft }
+          - end: needs-human
+            reason: posted
+      approved:
+        as: approval
+        steps:
+          - id: created
+            use: plan.create
+            in: { issue: trigger.issue, plan: approval.plan, approved: approval.approved }
+          - id: epic
+            use: plan.becomeEpic
+            in: { issue: trigger.issue, plan: approval.plan, created: created.created }
+          - id: cleaned
+            use: plan.doneDrafting
+            failure: { NeedsHuman: told, StepFailed: fail }
+            in: { issue: trigger.issue }
+          - end: done
+            summary: epic
 `;
 
 export const EPIC_DOCUMENT = `
@@ -665,9 +682,14 @@ steps:
   - id: howMany
     use: epic.atOnce
   - id: rounds
+    failure: { RoundsSpent: person }
     repeat:
       state: { tasks: epic.tasks, stack: stack.upkeep }
       steps:
+        - id: limit
+          use: rounds.within
+          in: { round: round }
+          with: { most: 200 }
         - id: progress
           use: epic.progress
           in: { epic: trigger.epic, round: round }

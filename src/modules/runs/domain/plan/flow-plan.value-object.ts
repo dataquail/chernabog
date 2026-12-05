@@ -10,8 +10,9 @@ import * as Schema from "effect/Schema";
 // if) its path in the document, which it also carries
 // (`steps[2].on.approve.steps[0]`), and says what it is: the block or stage
 // a step runs and its wiring, and what a block does, with its outcome
-// branches by outcome; how an end ends; a repeat's state and body; what a
-// next carries to the next round;
+// branches by outcome; how an end ends; a repeat's state and body, and the
+// route of each exit it routes; what a next carries to the next round, and
+// what an exit leaves its repeat by and with;
 // a forEach's items, what it names each, its scope and its lane's steps; an
 // if's condition, over the step it runs; what a first chooses between; and
 // which outcome a molecule's `return` comes back to its caller with.
@@ -48,8 +49,17 @@ export type PlanNode =
   | NodeOf<"stage", { readonly stage: string } & Branched & Failing>
   | NodeOf<"end", { readonly end: "done"; readonly summary?: string }>
   | NodeOf<"end", { readonly end: "needs-human"; readonly reason: string }>
-  | NodeOf<"repeat", { readonly state: Wiring; readonly steps: ReadonlyArray<PlanNode> }>
+  | NodeOf<
+      "repeat",
+      {
+        readonly state: Wiring;
+        readonly steps: ReadonlyArray<PlanNode>;
+        // Absent from a plan compiled before repeats had exits.
+        readonly branches?: ReadonlyArray<PlanBranch>;
+      }
+    >
   | NodeOf<"next", { readonly next: Wiring }>
+  | NodeOf<"exit", { readonly exit: string; readonly with: Wiring }>
   | NodeOf<
       "forEach",
       {
@@ -104,8 +114,14 @@ export const PlanNode: Schema.Codec<PlanNode> = Schema.Union([
     summary: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({ ...node("end"), end: Schema.Literal("needs-human"), reason: Schema.String }),
-  Schema.Struct({ ...node("repeat"), state: Wiring, steps: Nodes }),
+  Schema.Struct({
+    ...node("repeat"),
+    state: Wiring,
+    steps: Nodes,
+    branches: Schema.optionalKey(Schema.Array(PlanBranch)),
+  }),
   Schema.Struct({ ...node("next"), next: Wiring }),
+  Schema.Struct({ ...node("exit"), exit: Schema.String, with: Wiring }),
   Schema.Struct({
     ...node("forEach"),
     forEach: Schema.String,
@@ -163,11 +179,26 @@ const under = (call: string, step: PlanNode): PlanNode => {
         })),
       };
     case "repeat":
+      return {
+        ...step,
+        id,
+        steps: step.steps.map((each) => under(call, each)),
+        ...Option.match(Option.fromUndefinedOr(step.branches), {
+          onNone: () => ({}),
+          onSome: (branches) => ({
+            branches: branches.map((branch) => ({
+              ...branch,
+              steps: branch.steps.map((each) => under(call, each)),
+            })),
+          }),
+        }),
+      };
     case "forEach":
     case "if":
       return { ...step, id, steps: step.steps.map((each) => under(call, each)) };
     case "end":
     case "next":
+    case "exit":
     case "first":
     case "return":
       return { ...step, id };

@@ -182,7 +182,7 @@ const laneNodes = (task: number, round: number) =>
 // The nodes of a round of the epic's repeat up to its forEach, none of which
 // but progress and status runs a step.
 const roundNodes = (round: number) =>
-  ["progress", "status", "noted", "closed", "carried", "settled", "ready"].map(
+  ["limit", "progress", "status", "noted", "closed", "carried", "settled", "ready"].map(
     (node) => `${node} r${round}: ok`,
   );
 
@@ -253,6 +253,7 @@ const FINISHED_NODES = [
   "claimed: ok",
   "ships: ok",
   "howMany: ok",
+  "limit r1: ok",
   "progress r1: ok",
   "status r1: ok",
   "noted r1: ok",
@@ -289,7 +290,7 @@ describe("a document's run records where in its plan each step ran", () => {
           steps: FINISHED_STEPS,
           nodes: FINISHED_NODES,
           branches: ["closed r1: finished"],
-          ends: ["steps[3].repeat.steps[3].on.finished.steps[0] r1"],
+          ends: ["steps[3].repeat.steps[4].on.finished.steps[0] r1"],
         });
 
         for (const run of [parked, finished]) {

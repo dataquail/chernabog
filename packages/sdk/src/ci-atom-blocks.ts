@@ -65,15 +65,17 @@ export const ciAtomBlocks = {
   "ci.withinRounds": defineAtom({
     name: "ci.withinRounds",
     about:
-      "Fails for a person once red CI has had every fix round the settings allow, naming the checks still failing.",
+      "Fails with CiRoundsSpent once red CI has had every fix round the settings allow (ciRounds), naming the checks still failing. With round wired to its repeat's, it bounds the repeat.",
     inputKinds: { round: "the round of the loop", failedChecks: "from ci.await's red" },
     outputKinds: "nothing",
     outcomeKinds: {},
     stepNames: [],
+    // A round limit: with round wired to its repeat's, it bounds the repeat.
+    boundsRounds: "round",
     inputs: { round: "required", failedChecks: "required" },
     run: (input: { readonly round: number; readonly failedChecks: ReadonlyArray<string> }) =>
-      Implement.withinCiRounds(input.round, input.failedChecks),
-    raises: ["NeedsHuman"],
+      Implement.ciRoundsLeft(input.round, input.failedChecks),
+    raises: ["CiRoundsSpent"],
     contributes: { settings: Settings.Ci.fields },
     outcomes: {},
     mustRoute: [],

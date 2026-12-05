@@ -50,6 +50,7 @@ const walk = (steps: ReadonlyArray<NodeOnPlan>): Walked => {
     if (
       step.state === "not-taken" ||
       node.kind === "next" ||
+      node.kind === "exit" ||
       node.kind === "first" ||
       node.kind === "return"
     ) {
@@ -73,7 +74,24 @@ const walk = (steps: ReadonlyArray<NodeOnPlan>): Walked => {
       return { stops: [{ label: forEachLabel(step), state: step.state }], ended: false };
     }
 
-    // An if's steps, or a repeat's current round.
+    // A repeat's current round, then the route of the exit it took.
+    if (node.kind === "repeat") {
+      const round = walk(step.body);
+
+      return Option.match(
+        Arr.findFirst(step.branches, (branch) => branch.taken),
+        {
+          onNone: () => round,
+          onSome: (branch) => {
+            const taken = walk(branch.steps);
+
+            return { stops: [...round.stops, ...taken.stops], ended: taken.ended };
+          },
+        },
+      );
+    }
+
+    // An if's steps.
     return walk(step.body);
   };
 

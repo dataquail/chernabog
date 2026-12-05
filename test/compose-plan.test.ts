@@ -146,7 +146,7 @@ describe("a flow document's plan", () => {
       reason: "asked",
     });
 
-    const lane = "steps[3].repeat.steps[9].steps[2].on.needs-clarification.steps[2]";
+    const lane = "steps[3].repeat.steps[10].steps[2].on.needs-clarification.steps[2]";
 
     expect(nodeAt(planFor(EPIC_DOCUMENT), lane)).toEqual({
       id: lane,
@@ -178,37 +178,38 @@ describe("a flow document's plan", () => {
     });
 
     expect(childrenOf(rounds).map((node) => [node.id, node.kind])).toEqual([
+      ["limit", "use"],
       ["progress", "use"],
       ["status", "use"],
       ["noted", "use"],
       ["closed", "use"],
       ["carried", "use"],
-      ["steps[3].repeat.steps[5].if", "if"],
+      ["steps[3].repeat.steps[6].if", "if"],
       ["latest", "first"],
       ["settled", "use"],
       ["ready", "use"],
       ["started", "forEach"],
       ["recorded", "use"],
-      ["steps[3].repeat.steps[11]", "next"],
+      ["steps[3].repeat.steps[12]", "next"],
     ]);
 
-    expect(nodeAt(plan, "steps[3].repeat.steps[11]")).toEqual({
-      id: "steps[3].repeat.steps[11]",
-      path: "steps[3].repeat.steps[11]",
+    expect(nodeAt(plan, "steps[3].repeat.steps[12]")).toEqual({
+      id: "steps[3].repeat.steps[12]",
+      path: "steps[3].repeat.steps[12]",
       kind: "next",
       next: { tasks: "recorded.tasks", stack: "latest.stack" },
     });
 
-    expect(nodeAt(plan, "steps[3].repeat.steps[6]")).toEqual({
+    expect(nodeAt(plan, "steps[3].repeat.steps[7]")).toEqual({
       id: "latest",
-      path: "steps[3].repeat.steps[6]",
+      path: "steps[3].repeat.steps[7]",
       kind: "first",
       first: ["landed", "carried"],
     });
   });
 
   test("gives a forEach its items, what it names each, its scope and its lane's steps", () => {
-    const started = nodeAt(planFor(EPIC_DOCUMENT), "steps[3].repeat.steps[9]");
+    const started = nodeAt(planFor(EPIC_DOCUMENT), "steps[3].repeat.steps[10]");
 
     expect(started).toMatchObject({
       id: "started",
@@ -220,28 +221,28 @@ describe("a flow document's plan", () => {
     });
 
     expect(childrenOf(started).map((node) => [node.id, node.path])).toEqual([
-      ["claim", "steps[3].repeat.steps[9].steps[0]"],
-      ["worktree", "steps[3].repeat.steps[9].steps[1]"],
-      ["agent", "steps[3].repeat.steps[9].steps[2]"],
-      ["gate", "steps[3].repeat.steps[9].steps[3]"],
-      ["published", "steps[3].repeat.steps[9].steps[4]"],
-      ["ci", "steps[3].repeat.steps[9].steps[5]"],
-      ["done", "steps[3].repeat.steps[9].steps[6]"],
+      ["claim", "steps[3].repeat.steps[10].steps[0]"],
+      ["worktree", "steps[3].repeat.steps[10].steps[1]"],
+      ["agent", "steps[3].repeat.steps[10].steps[2]"],
+      ["gate", "steps[3].repeat.steps[10].steps[3]"],
+      ["published", "steps[3].repeat.steps[10].steps[4]"],
+      ["ci", "steps[3].repeat.steps[10].steps[5]"],
+      ["done", "steps[3].repeat.steps[10].steps[6]"],
     ]);
   });
 
   test("puts a conditional step under an if, which names what it runs on", () => {
     const plan = planFor(EPIC_DOCUMENT);
 
-    expect(nodeAt(plan, "steps[3].repeat.steps[5].if")).toEqual({
-      id: "steps[3].repeat.steps[5].if",
-      path: "steps[3].repeat.steps[5].if",
+    expect(nodeAt(plan, "steps[3].repeat.steps[6].if")).toEqual({
+      id: "steps[3].repeat.steps[6].if",
+      path: "steps[3].repeat.steps[6].if",
       kind: "if",
       condition: "ships.value",
       steps: [
         {
           id: "landed",
-          path: "steps[3].repeat.steps[5]",
+          path: "steps[3].repeat.steps[6]",
           kind: "use",
           block: "stack.land",
           about: aboutOf("stack.land"),
@@ -253,8 +254,8 @@ describe("a flow document's plan", () => {
               as: "moved",
               steps: [
                 {
-                  id: "steps[3].repeat.steps[5].on.moved.steps[0]",
-                  path: "steps[3].repeat.steps[5].on.moved.steps[0]",
+                  id: "steps[3].repeat.steps[6].on.moved.steps[0]",
+                  path: "steps[3].repeat.steps[6].on.moved.steps[0]",
                   kind: "next",
                   next: { tasks: "noted.tasks", stack: "moved" },
                 },

@@ -598,11 +598,9 @@ const describeBlock = (block: FlowCatalogue["blocks"][number]) => [
       `  parks: on ${phase}, where a run that takes it up starts; the steps after it read its output, not what came before it`,
   ),
   ...(block.wakeEvents ?? []).map((waking) => `  its wakes wake on: ${describeEvent(waking)}`),
-  ...Option.toArray(
-    Option.liftPredicate(
-      "  runs last: only on a run's way out, so in a repeat it takes no round, and no way past it goes on to another round",
-      () => block.last === true,
-    ),
+  ...Option.toArray(Option.fromUndefinedOr(block.boundsRounds)).map(
+    (input) =>
+      `  limits rounds: with ${input} wired to a repeat's round, on every way to next, it bounds the repeat`,
   ),
 ];
 

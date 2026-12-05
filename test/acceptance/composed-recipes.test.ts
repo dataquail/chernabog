@@ -231,7 +231,7 @@ describe("chernabog recipes blocks", () => {
     expect(output).toContain("chernabog start <issue>; failureContext keeps pr");
     expect(output).toContain("pull-request: trigger gives pr\n");
     expect(output).toContain(
-      "  runs last: only on a run's way out, so in a repeat it takes no round, and no way past it goes on to another round",
+      "  limits rounds: with round wired to a repeat's round, on every way to next, it bounds the repeat",
     );
   });
 

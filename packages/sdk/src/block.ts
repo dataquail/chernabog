@@ -370,10 +370,10 @@ type BlockSpec<Input, Output, E, R, Outcomes> = {
   readonly mustRoute: ReadonlyArray<keyof Outcomes & string>;
   // Whether the block waits, so a loop through it doesn't spin.
   readonly waits?: boolean;
-  // Whether it runs only on a run's way out: in a repeat, no way past it goes
-  // on to another round, which a document is checked for, so it runs once and
-  // its steps needn't carry the round.
-  readonly last?: boolean;
+  // The input its round is wired to, for a block that bounds a repeat's
+  // rounds (ADR 25, decision 12): it fails once that round passes a limit, so
+  // a repeat with it on every way to `next` is bounded.
+  readonly boundsRounds?: keyof Input & string;
   // The outcomes that changed something, so a loop taking one doesn't spin.
   readonly progressOn?: ReadonlyArray<keyof Outcomes & string>;
   // The outcome it comes to when it changed nothing: any other way past it,
@@ -548,7 +548,8 @@ export type Contract = {
   readonly mustRoute: ReadonlyArray<string>;
   readonly exhaustive: boolean;
   readonly waits: boolean;
-  readonly last: boolean;
+  // The input a round limit's round is wired to; none for any other block.
+  readonly boundsRounds: Option.Option<string>;
   readonly progressOn: ReadonlyArray<string>;
   readonly progressUnless: Option.Option<string>;
   readonly stepNames: ReadonlyArray<string>;
@@ -583,7 +584,7 @@ const described = <Input, Output, E extends Tagged, R, Outcomes>(
   mustRoute: spec.mustRoute,
   exhaustive: spec.exhaustive === true,
   waits: spec.waits === true,
-  last: spec.last === true,
+  boundsRounds: Option.fromUndefinedOr(spec.boundsRounds),
   progressOn: spec.progressOn ?? [],
   progressUnless: Option.fromUndefinedOr(spec.progressUnless),
   stepNames: spec.stepNames ?? [spec.name],

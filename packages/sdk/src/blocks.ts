@@ -92,6 +92,7 @@ import {
 } from "./resolve-conflicts-blocks.ts";
 import * as Resume from "./resume.ts";
 import * as Review from "./review.ts";
+import { roundsBlocks } from "./rounds.ts";
 import * as Routing from "./routing.ts";
 import * as Settings from "./settings.ts";
 import * as StatusLabels from "./status-labels.ts";
@@ -247,7 +248,8 @@ const elsewhere = gather("block", "epic-blocks.ts", epicBlocks)
   .and("post-merge-blocks.ts", postMergeBlocks)
   .and("human-initiated-blocks.ts", humanInitiatedBlocks)
   .and("plan-blocks.ts", planBlocks)
-  .and("ci-atom-blocks.ts", ciAtomBlocks);
+  .and("ci-atom-blocks.ts", ciAtomBlocks)
+  .and("rounds.ts", roundsBlocks);
 
 // Everything a document can use, by the name it uses it by.
 export const catalogue = elsewhere.and("blocks.ts", {
@@ -773,9 +775,6 @@ export const catalogue = elsewhere.and("blocks.ts", {
     },
     outputKinds: "a summary of the hand-off, for `end`'s summary",
     outcomeKinds: {},
-    // The hand-off is a run's way out, so an organism's CI loop can hand
-    // off from inside its rounds, as a repeat has no break (ADR 25).
-    last: true,
     closes: ["hand-off"],
     stepNames: [HAND_OFF_STEPS],
     inputs: { issue: "required", pr: "required", outcome: "required", lane: "optional" },
