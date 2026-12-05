@@ -310,7 +310,11 @@ steps:
         `${PUBLISH}: is another molecule's name too`,
       );
       expect(problemsOf(sources, [named("change/publish")])).toContain(
-        "@chernabog/recipes/change/publish@0: must be a molecule name: a letter or digit, then letters, digits, ., _ and -",
+        "@chernabog/recipes/change/publish@0: must be a molecule name: a lowercase letter or digit, then lowercase letters, digits, ., _ and -",
+      );
+      // Its module's file would be another's on a file system that ignores case.
+      expect(problemsOf(sources, [named("Change.publish")])).toContain(
+        "@chernabog/recipes/Change.publish@0: must be a molecule name: a lowercase letter",
       );
       // A flow names a molecule by its package, so an atom's name, or one
       // that reads as another once it is code, is no clash.

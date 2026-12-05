@@ -174,7 +174,9 @@ const misnamed = (molecules: ReadonlyArray<Keyed>): ReadonlyArray<Problem> =>
 
     return [
       ...Arr.filter(
-        ["must be a molecule name: a letter or digit, then letters, digits, ., _ and -"],
+        [
+          "must be a molecule name: a lowercase letter or digit, then lowercase letters, digits, ., _ and -",
+        ],
         () => !isMoleculeName(molecule.document.molecule),
       ),
       ...Arr.filter(["is another molecule's name too"], () => earlier.includes(molecule.key)),
