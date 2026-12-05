@@ -28,7 +28,6 @@ import {
   emitMoleculeSteps,
   type FlowDocument,
   generate,
-  inCatalogue,
   isForEach,
   isRepeat,
   isReturn,
