@@ -413,9 +413,25 @@ const unreached = (passed: boolean): NodeState => {
   return "not-reached";
 };
 
-// `returned` is what the molecule the nodes are in came back with, by its
-// call's outcome branches; nothing outside a molecule.
-const walker = (read: Read, returned: ReadonlyArray<string>): Walk => {
+// Whether the molecule the nodes are in may have come back with an outcome:
+// the one its call's branches took, or, when it took none, any it doesn't
+// route. Any at all outside a molecule.
+type Returned = (outcome: string) => boolean;
+
+const ANY_RETURN: Returned = () => true;
+
+const returnedBy =
+  (taken: ReadonlyArray<string>, routed: ReadonlyArray<string>): Returned =>
+  (outcome) =>
+    Option.match(
+      Option.liftPredicate(taken, (each) => each.length > 0),
+      {
+        onNone: () => !routed.includes(outcome),
+        onSome: (each) => each.includes(outcome),
+      },
+    );
+
+const walker = (read: Read, returned: Returned): Walk => {
   const walk: Walk = (node, place, passed) => {
     const key = keyAt(node.id, place);
 
@@ -460,7 +476,19 @@ const walker = (read: Read, returned: ReadonlyArray<string>): Walk => {
 
           const body = Option.match(FlowPlans.stepsCalled(read.molecules, node), {
             onNone: () => [],
-            onSome: (steps) => sequence(walker(read, taken), steps, place, cameBack),
+            onSome: (steps) =>
+              sequence(
+                walker(
+                  read,
+                  returnedBy(
+                    taken,
+                    node.branches.map((branch) => branch.outcome),
+                  ),
+                ),
+                steps,
+                place,
+                cameBack,
+              ),
           });
 
           return {
@@ -487,10 +515,9 @@ const walker = (read: Read, returned: ReadonlyArray<string>): Walk => {
       });
     }
 
-    // A return the run went past, with its call's outcome: a call whose
-    // outcomes it routes none of says nothing of which, so any it went past.
+    // A return the run went past, for an outcome its call may have come to.
     if (node.kind === "return") {
-      if (passed && (returned.length === 0 || returned.includes(node.return))) {
+      if (passed && returned(node.return)) {
         return { ...base, state: "ok" };
       }
 
@@ -775,7 +802,7 @@ const draw = (
     left: Option.map(left, NodeRefs.keyOf),
   };
 
-  const drawn = sequence(walker(read, []), plan.steps, OUTSIDE, false);
+  const drawn = sequence(walker(read, ANY_RETURN), plan.steps, OUTSIDE, false);
 
   // The plan began when the run first entered a node of it, or ran a step at one.
   const began = earliest([

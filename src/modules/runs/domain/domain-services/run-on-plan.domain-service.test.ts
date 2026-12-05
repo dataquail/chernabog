@@ -726,6 +726,33 @@ describe("a step that uses a molecule", () => {
     );
   });
 
+  test("a call that took none of the branches it routes came back by another outcome", () => {
+    // Routing only opened, a call that took no branch came back asked.
+    const run = RunOnPlan.draw(
+      {
+        steps: [
+          use("claim"),
+          call("attempt", "implement.attempt", [{ outcome: "opened", steps: [use("handOff")] }]),
+        ],
+        molecules: MOLECULES,
+      },
+      history({
+        nodes: [
+          visit({ id: "claim", from: 1, to: 2, outcome: "ok" }),
+          visit({ id: "attempt", from: 3, to: 9, outcome: "ok" }),
+          visit({ id: "attempt/prepare", from: 3, to: 4, outcome: "ok" }),
+          visit({ id: "attempt/agent", from: 4, to: 5, outcome: "ok" }),
+          visit({ id: "attempt/published", from: 5, to: 8, outcome: "ok" }),
+          visit({ id: "attempt/published/gate", from: 5, to: 6, outcome: "ok" }),
+          visit({ id: "attempt/published/push", from: 6, to: 8, outcome: "ok" }),
+        ],
+      }),
+      { status: "running" },
+    );
+
+    expect(statesOf(nodeOf(run.steps, "attempt").body)).toContain("attempt/steps[3] not-taken");
+  });
+
   test("a call the run is in runs, and its next step inside waits for it", () => {
     const run = drawn(
       history({

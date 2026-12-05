@@ -141,14 +141,14 @@ steps:
 const overCiRound = (sources: Layers, failure: string) => ({
   molecules: [...sources.molecules, CI_ROUND],
   organism: sources.organism.replace(
-    `                - id: checks
-                  use: ci.await
-                  in: { pr: work.pr.number, round: round }
+    `        - id: checks
+          use: ci.await
+          in: { pr: attempt.pr.number, round: round }
 `,
-    `                - id: checks
-                  use: ci.round
-                  in: { pr: work.pr.number, round: round }
-${failure}`,
+    `        - id: checks
+          use: ci.round
+          in: { pr: attempt.pr.number, round: round }
+${failure.replace(/^ {10}/gm, "  ")}`,
   ),
 });
 
@@ -641,19 +641,163 @@ steps:
     Effect.gen(function* () {
       const sources = yield* layers;
 
+      // CI clear, the run ends without handing the pull request off.
       const noHandOff = sources.organism.replace(
-        `      opened:
-        as: work
-        steps:`,
-        `      opened:
-        as: work
-        steps:
-          - end: done
-            summary: work.outcome.summary
-        ignored:`,
+        `                - id: handedOff
+                  use: issue.handOff
+                  in: { issue: trigger.issue, pr: attempt.pr, outcome: attempt.outcome }
+                - end: done
+                  summary: handedOff`,
+        `                - end: done
+                  summary: attempt.outcome.summary`,
       );
 
       expect(problemsOf(sources, [], noHandOff)).toContain("with hand-off not done");
+    }),
+  );
+
+  effect("the steps after a molecule read the one outcome it left unrouted, narrowed to it", () =>
+    Effect.gen(function* () {
+      const { flow } = Result.getOrThrow(compiled(yield* layers));
+      const guard = flow.indexOf('if (attempt.$outcome !== "opened")');
+
+      expect(guard).toBeGreaterThan(-1);
+      // Nothing reads attempt.pr before the guard has narrowed attempt to it.
+      expect(flow.indexOf("attempt.pr")).toBeGreaterThan(guard);
+    }),
+  );
+
+  effect("what every outcome carries is failure context before the branches", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      // Both its outcomes bind the pull request.
+      const checked = `
+molecule: pr.checked
+about: Reads the pull request's CI once.
+input: { pr: PullRequestNumber, round: the round }
+outcomes:
+  clear: the pull request
+  red: the pull request
+steps:
+  - id: checks
+    use: ci.await
+    in: { pr: input.pr, round: input.round }
+    on:
+      clear:
+        steps:
+          - return: clear
+            with: { pr: input.pr }
+  - return: red
+    with: { pr: input.pr }
+`;
+
+      // Clear hands off, where an error has the pull request to tell; red
+      // goes on to the CI loop, reading checked as red.
+      const organism = sources.organism
+        .replace(
+          "  pr: [adopted.number, attempt.pr.number]",
+          "  pr: [adopted.number, attempt.pr.number, checked.pr]",
+        )
+        .replace(
+          "  - id: ci\n",
+          `  - id: checked
+    use: pr.checked
+    in: { pr: attempt.pr.number, round: attempt.pr.number }
+    failure: { CiTimedOut: person }
+    on:
+      clear:
+        steps:
+          - id: handedEarly
+            use: issue.handOff
+            in: { issue: trigger.issue, pr: attempt.pr, outcome: attempt.outcome }
+          - end: done
+            summary: handedEarly
+  - id: ci\n`,
+        );
+
+      const { flow } = Result.getOrThrow(
+        compiled({ molecules: [...sources.molecules, checked], organism }),
+      );
+
+      const call = flow.indexOf("const checked = ");
+      const context = flow.indexOf("failureContext.pr = Option.some(checked.pr);", call);
+      const branch = flow.indexOf('PlanNodes.branched("checked"', call);
+
+      expect(call).toBeGreaterThan(-1);
+      expect(context).toBeGreaterThan(call);
+      expect(context).toBeLessThan(branch);
+    }),
+  );
+
+  effect("a molecule reads the outcome its call left unrouted when the rest return", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      const flat = `
+molecule: attempt.flat
+about: Implements the issue and hands its pull request off.
+input: { issue: IssueNumber, queued: queued, branch: BranchName, base: Option<BaseBranch> }
+outcomes:
+  asked: what the agent asked
+  handed: the hand-off
+steps:
+  - id: attempt
+    use: implement.attempt
+    in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
+    on:
+      questions:
+        as: asked
+        steps:
+          - return: asked
+            with: { outcome: asked.outcome }
+  - id: handedOff
+    use: issue.handOff
+    in: { issue: input.issue, pr: attempt.pr, outcome: attempt.outcome }
+  - return: handed
+`;
+
+      const modules = Result.getOrThrow(
+        Molecules.compileMolecules([...sources.molecules, flat].map(moleculeOf)),
+      );
+
+      const module = modules.find((each) => each.name === "attempt.flat");
+
+      expect(module?.source).toContain('if (attempt.$outcome !== "opened")');
+      expect(module?.contract.closesOn).toEqual({ asked: [], handed: ["hand-off"] });
+    }),
+  );
+
+  effect("an outcome the molecule's author says to route is routed, though the rest leave", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      // Only implement.attempt has the agent's questions as an outcome.
+      const chosen = sources.molecules.map((source) =>
+        source.replace("outcomes:\n  questions:", "mustRoute: [opened]\noutcomes:\n  questions:"),
+      );
+
+      expect(problemsOf({ ...sources, molecules: chosen }, [])).toContain(
+        "implement.attempt can come to opened, and this doesn't say what then",
+      );
+    }),
+  );
+
+  effect("an outcome left unrouted is refused while a branch it routes may fall through", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      // The questions branch no longer ends the run, so attempt may come
+      // past it with questions asked and no pull request.
+      const fallsThrough = sources.organism.replace(
+        /( {10}- id: told\n {12}use: issue\.askClarification\n(?: {12}.*\n)*?)( {10}- end: [^\n]*\n(?: {12}.*\n)*)/,
+        "$1",
+      );
+
+      expect(fallsThrough).not.toBe(sources.organism);
+      expect(problemsOf(sources, [], fallsThrough)).toContain(
+        "implement.attempt can come to opened, and this doesn't say what then",
+      );
     }),
   );
 
@@ -723,10 +867,13 @@ steps:
     Effect.gen(function* () {
       const sources = yield* layers;
 
-      const unsaid = sources.organism.replace("            failure: { CiTimedOut: person }\n", "");
+      const unsaid = sources.organism.replace(
+        "  - id: ci\n    failure: { CiTimedOut: person }\n",
+        "  - id: ci\n",
+      );
 
       expect(problemsOf(sources, [], unsaid)).toContain(
-        "steps[1].on.opened.steps[0].repeat.steps[0]: ci.await can raise CiTimedOut, and nothing says what that means: give failure.CiTimedOut as person, told, skip or fail on this step, on the repeat ci, on attempt's opened branch or at the top of the flow",
+        "steps[2].repeat.steps[0]: ci.await can raise CiTimedOut, and nothing says what that means: give failure.CiTimedOut as person, told, skip or fail on this step, on the repeat ci or at the top of the flow",
       );
     }),
   );
