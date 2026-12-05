@@ -3,9 +3,10 @@
 // rounds, what red means, when to give up. These only read, check or act,
 // and say what happened; the organism's `repeat` decides.
 
-import { reportAs } from "@chernabog/core";
+import { activity, type FlowError, reportAs, StepFailed } from "@chernabog/core";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import {
   type BaseBranch,
@@ -16,6 +17,7 @@ import {
   type WorktreePath,
 } from "./block.ts";
 import * as Ci from "./ci.ts";
+import * as Events from "./events.ts";
 import * as Implement from "./implement.ts";
 import type { Settled } from "./resume.ts";
 import * as Settings from "./settings.ts";
@@ -28,13 +30,29 @@ const readingOf = (reading: {
 }) => ({
   state: Option.match(
     Option.liftPredicate(reading.state, (state) => state === "red"),
-    { onNone: () => "clear", onSome: () => "red" },
+    { onNone: (): "clear" | "red" => "clear", onSome: (): "clear" | "red" => "red" },
   ),
   failedChecks: reading.failedChecks ?? [],
 });
 
 // The step names they share with ci.waitAndFix, which a path can't take twice.
 const CI_STEPS = "ci";
+
+// A reading of CI as ci.read journals it.
+const Reading = Schema.Struct({
+  state: Schema.Literals(["pending", "red", "clear"]),
+  failedChecks: Schema.Array(Schema.String),
+});
+
+// A reading fails only as the step that read it: what else a journaled step
+// may fail with, it can't.
+const onlyStepFailed = (step: string) => (error: FlowError) => {
+  if (error instanceof StepFailed) {
+    return error;
+  }
+
+  return new StepFailed({ step, message: error.message });
+};
 
 export const ciAtomBlocks = {
   // It polls CI inside the run, holding its process until CI settles or
@@ -67,29 +85,37 @@ export const ciAtomBlocks = {
 
   // One reading, now, which never waits: an organism that parks while CI
   // pends (ADR 25, decision 11) reads it again in the run that takes the
-  // park up.
+  // park up. Journaled in its round, as a wait's first reading is
+  // (ci-<round>-1).
   "ci.read": defineAtom({
     name: "ci.read",
     about:
-      "Reads the pull request's CI once, now, and says whether it is pending, red, with the checks that failed, or clear: green, or conflicting with its base, where CI won't run.",
-    inputKinds: { pr: "PullRequestNumber" },
+      "Reads the pull request's CI once, now, in a round of its own (ci-<round>-1), and says whether it is pending, red, with the checks that failed, or clear: green, or conflicting with its base, where CI won't run.",
+    inputKinds: { pr: "PullRequestNumber", round: "the round of the loop it reads in" },
     outputKinds: {
       state: "pending, red or clear",
       failedChecks: "the checks that failed",
     },
     outcomeKinds: { pending: "nothing", red: "the checks that failed", clear: "nothing" },
-    stepNames: [],
-    inputs: { pr: "required" },
-    run: (input: { readonly pr: PullRequestNumber }) =>
-      Effect.gen(function* () {
-        const reading = yield* Ci.pullRequestState(input.pr);
+    stepNames: [CI_STEPS],
+    inputs: { pr: "required", round: "required" },
+    run: (input: { readonly pr: PullRequestNumber; readonly round: number }) => {
+      const step = `ci-${input.round}-1`;
 
-        if (reading.state === "pending" && !(yield* Ci.conflicting(input.pr))) {
-          return { state: "pending", failedChecks: [] };
-        }
+      return activity(
+        step,
+        Effect.gen(function* () {
+          const reading = yield* Ci.pullRequestState(input.pr);
 
-        return readingOf(reading);
-      }).pipe(reportAs("ci-read")),
+          if (reading.state === "pending" && !(yield* Ci.conflicting(input.pr))) {
+            return { state: "pending" as const, failedChecks: [] };
+          }
+
+          return readingOf(reading);
+        }),
+        Reading,
+      ).pipe(Effect.mapError(onlyStepFailed(step)));
+    },
     raises: ["StepFailed"],
     contributes: { settings: Settings.Ci.fields },
     outcomes: {
@@ -130,7 +156,9 @@ export const ciAtomBlocks = {
         reportAs("ci-settled"),
       ),
     raises: ["StepFailed"],
-    contributes: { settings: Settings.Ci.fields },
+    // A CI run that finished on the pull request's branch may settle it, so it
+    // wakes the flow whose park asks it.
+    contributes: { settings: Settings.Ci.fields, wakeEvents: [Events.ciCompleted] },
     outcomes: {},
     mustRoute: [],
   }),
@@ -139,7 +167,10 @@ export const ciAtomBlocks = {
     name: "ci.withinRounds",
     about:
       "Fails with CiRoundsSpent once red CI has had every fix round the settings allow (ciRounds), naming the checks still failing. With round wired to its repeat's, it bounds the repeat.",
-    inputKinds: { round: "the round of the loop", failedChecks: "from ci.await's red" },
+    inputKinds: {
+      round: "the round of the loop",
+      failedChecks: "from ci.read's or ci.await's red",
+    },
     outputKinds: "nothing",
     outcomeKinds: {},
     stepNames: [],
@@ -161,7 +192,7 @@ export const ciAtomBlocks = {
     inputKinds: {
       pr: "PullRequestNumber",
       round: "the round of the loop",
-      failedChecks: "from ci.await's red",
+      failedChecks: "from ci.read's or ci.await's red",
       worktree: "WorktreePath",
       branch: "BranchName",
       base: "Option<BaseBranch>",
@@ -169,6 +200,9 @@ export const ciAtomBlocks = {
     outputKinds: "nothing",
     outcomeKinds: {},
     stepNames: ["fix-ci"],
+    // It waits on the agent's fix and pushes it, which CI then reads again,
+    // so a loop through it doesn't spin.
+    waits: true,
     inputs: {
       pr: "required",
       round: "required",

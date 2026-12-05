@@ -63,6 +63,7 @@ import {
   stageElsewhere,
   stageSkipping,
   throughStage,
+  withoutWaits,
 } from "./compose-scenarios.ts";
 import { effect } from "./effect-test.ts";
 import { makeFake } from "./sdk-fakes.ts";
@@ -142,7 +143,9 @@ const targets = {
   plan: {
     name: "plan",
     recipe: plan,
-    source: generated(documentOf(PLAN_DOCUMENT)),
+    // Its wait for a person's answer in the run reads again about a second
+    // apart, as the document's own comparison's does.
+    source: generated(documentOf(PLAN_DOCUMENT.replace("within: 14 days", "within: 0.0001 days"))),
     work: PLAN_WORK_ITEM,
     scenarios: PLAN_SCENARIOS,
   },
@@ -191,7 +194,11 @@ const sabotaged = (
 
         const fromFlow = yield* observe(flow, target.name, setup, target.work, wake, settings);
 
-        expect(fromFlow).not.toEqual(fromRecipe);
+        // As the document's own comparison: without what a wait in its run
+        // journals where the recipe parks.
+        expect(withoutWaits(fromFlow, fromFlow.waitedInRun)).not.toEqual(
+          withoutWaits(fromRecipe, fromFlow.waitedInRun),
+        );
       }),
     60_000,
   );
@@ -860,7 +867,7 @@ describe("the draft test sees a draft flow that", () => {
   sabotagedDraft("opens it ready for review", (flow) => flow.replace(', "draft": true', ""));
 
   sabotagedDraft("asks the pool to review its draft", (flow) =>
-    flow.replaceAll('"pr": opened, "outcome"', '"pr": { ...opened, draft: false }, "outcome"'),
+    flow.replaceAll('"pr": ci.pr, "summary"', '"pr": { ...ci.pr, draft: false }, "summary"'),
   );
 });
 

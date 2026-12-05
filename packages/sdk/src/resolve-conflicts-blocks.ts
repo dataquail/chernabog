@@ -41,7 +41,6 @@ import * as Phases from "./phases.ts";
 import { PHASES } from "./phases.ts";
 import { renderPrompt } from "./prompt.ts";
 import * as PullRequest from "./pull-request.ts";
-import * as Resume from "./resume.ts";
 import * as Review from "./review.ts";
 import * as Settings from "./settings.ts";
 import * as Stack from "./stack.ts";
@@ -240,24 +239,10 @@ const committedNoMerge = <A, E, R>(effect: Effect.Effect<A, E | NothingCommitted
     ),
   );
 
-// Waits for CI on the merge pushed to the pull request, from `firstRound`
-// for a run that took the wait up; it parks where a run can take it up
-// (Resume.parking).
-const waitForMerge = (
-  pullRequest: number,
-  worktree: string,
-  target: Implement.CiBranch,
-  firstRound: Option.Option<number>,
-) =>
-  committedNoMerge(
-    Conflict.waitForCi(
-      pullRequest,
-      worktree,
-      target,
-      (restore) => Resume.parking({ restore }),
-      firstRound,
-    ),
-  );
+// Waits for CI on the merge pushed to the pull request inside the run: a
+// document's wait never parks.
+const waitForMerge = (pullRequest: number, worktree: string, target: Implement.CiBranch) =>
+  committedNoMerge(Conflict.waitForCi(pullRequest, worktree, target, () => Effect.succeedNone));
 
 export const resolveConflictsBlocks = {
   "conflict.resolve": defineAtom({
@@ -410,7 +395,7 @@ export const resolveConflictsBlocks = {
   "conflict.waitForCi": defineAtom({
     name: "conflict.waitForCi",
     about:
-      "Waits for CI on the pushed merge, resuming the session that resolved the conflict to fix red, up to ciRounds. Its steps carry #resolve. It reads the pull request's record first (review-phase#resolve). A first reading still pending records awaiting-conflict-ci on the pull request, with the record it parks over and when the wait began, and the run ends at the park; it is offered again once CI is green or red, or ciTimeout from when the wait began has passed, and the run that takes it up starts here, in a worktree on the branch, and waits on from the round the record names, fixing red in a session of its own. However the wait ends, the record it parked over is recorded again (review-restored#resolve), so the review phase is back. A pull request with no record goes to a person; where a run can't take the wait up, it polls. Its output, that the merge was pushed, is what the steps after it read.",
+      "Waits for CI on the pushed merge, resuming the session that resolved the conflict to fix red, up to ciRounds. Its steps carry #resolve. It reads the pull request's record first (review-phase#resolve). It waits inside the run and never parks; CI that stays pending past ciTimeout raises CiTimedOut. However the wait ends, the record it read is recorded again (review-restored#resolve), so the review phase is back. A pull request with no record goes to a person. Its output, that the merge was pushed, is what the steps after it read.",
     inputKinds: {
       pr: "PullRequestNumber",
       worktree: "WorktreePath: from author.worktree",
@@ -438,49 +423,15 @@ export const resolveConflictsBlocks = {
       readonly session: Implement.AuthorSession;
       readonly pushed: Pushed;
     }) =>
-      waitForMerge(
-        input.pr,
-        input.worktree,
-        { ...input.session, branch: input.branch, base: input.base },
-        Option.none(),
-      ).pipe(Effect.as({ pushed: input.pushed })),
+      waitForMerge(input.pr, input.worktree, {
+        ...input.session,
+        branch: input.branch,
+        base: input.base,
+      }).pipe(Effect.as({ pushed: input.pushed })),
     raises: ["CiTimedOut", "NeedsHuman", "PushRejected", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
-    records: [{ item: "pull-request", phase: PHASES.pullRequest.awaitingConflictCi }],
-    // As the resolve-conflicts recipe takes it up (Conflict.parkedOnCi).
-    parks: {
-      site: PHASES.pullRequest.awaitingConflictCi,
-      offers: () => Conflict.parkedOnCi,
-      takeUp: (item: WorkItem) =>
-        Effect.gen(function* () {
-          const conflict = yield* Schema.decodeUnknownEffect(ConflictItem)(item.data).pipe(
-            Effect.mapError((issue) => new StepFailed({ step: "item", message: issue.message })),
-          );
-
-          const worktree = yield* Review.prepareAuthorWorktree(conflict.headRef);
-
-          yield* waitForMerge(
-            conflict.pullRequest,
-            worktree,
-            {
-              sessionId: Option.none(),
-              adapter: Option.none(),
-              branch: conflict.headRef,
-              base: conflict.baseRef,
-            },
-            Conflict.resumingCi(item),
-          );
-
-          return { pushed: new Pushed({}) };
-        }),
-      polls: true,
-    },
-    contributes: {
-      settings: Settings.Ci.fields,
-      wakeEvents: [Events.ciCompleted],
-      wakeReads: [{ item: "pull-request", phases: [PHASES.pullRequest.awaitingConflictCi] }],
-    },
+    contributes: { settings: Settings.Ci.fields },
   }),
 
   "conflict.askApproverAgain": defineAtom({

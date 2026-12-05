@@ -367,10 +367,14 @@ describe("what a park says", () => {
     );
   });
 
-  test("a phase a block's park records, whose source would offer the item as its own", () => {
-    expect(problemsOf(edited("park: checks-pending", "park: awaiting-ci"))).toContain(
-      `${PARK_NODE}.park: awaiting-ci is where implement: CI on the pull request its run opened (ci.waitAndFix) parks, whose source would offer the item as its own: name a phase of the park's own`,
+  // Another flow's park site: its source would offer the item as its own.
+  // The flow's own site is its park's to take: implement's organism parks on
+  // awaiting-ci.
+  test("a phase another flow's park site records, whose source would offer the item as its own", () => {
+    expect(problemsOf(edited("park: checks-pending", "park: proposed"))).toContain(
+      `${PARK_NODE}.park: proposed is where plan: a person's answer to the plan (Plan.awaitAnswer) parks, whose source would offer the item as its own: name a phase of the park's own`,
     );
+    expect(problemsOf(edited("park: checks-pending", "park: awaiting-ci"))).toEqual([]);
   });
 
   test("a resume node after the step that leads to the park", () => {

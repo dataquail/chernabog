@@ -274,6 +274,15 @@ all three are in the same files.
     - **Drawn**, the park is a terminal node with a dashed edge, labelled
       with its phase, to the resume node, and an `expired` edge to its
       steps.
+    - **As shipped (#852, #855).** `within` is a literal duration, such as
+      `2 hours`; no setting is read for it yet. An `end`'s reason must be
+      a reference, not text, so an `expired` path hands the item to a
+      person with a step and ends on that step:
+      `pr.handToPerson` with its reason, then `end: needs-human`,
+      `reason: late`. The implement organism parks on `awaiting-ci` and
+      `awaiting-adopted-ci` this way. `plan.awaitAnswer` and `pr.land`'s
+      merge hold wait inside the run, polling, until #824 and #825 park
+      them in their organisms.
 
     `Block.parks` (`site`, `offers`, `takeUp`, `round`, `pullRequest`,
     `polls`) goes, and so does `Implement.resumedOutcome`: the run that

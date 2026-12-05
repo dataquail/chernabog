@@ -1612,39 +1612,6 @@ export const heldOnCi = (
     return Option.filter(pending, () => !past);
   });
 
-// How a flow document's wait for CI on the pull request goes on, at the park
-// site whose phase is `waits`: at a node a run can take it up at, it records
-// the wait on the run's item, in its round of `waits`, with the facts `data`
-// (Resume.parking), and parks; anywhere else, it polls. A run that took the
-// wait up waits on from `firstRound`, the round its record names.
-export const documentCiWait = (
-  waits: Phases.Rounded,
-  data: { readonly [key: string]: Json },
-  options: RepeatOptions = {},
-  firstRound: Option.Option<number> = Option.none(),
-) =>
-  Effect.gen(function* () {
-    const parking = yield* Resume.parking(data);
-
-    const from = Option.match(firstRound, {
-      onNone: () => ({}),
-      onSome: (round) => ({ firstRound: round }),
-    });
-
-    return Option.match(parking, {
-      onNone: (): CiWait => ({ ...options, ...from }),
-      onSome: (found): CiWait => ({
-        ...options,
-        ...from,
-        park: (round) => ({
-          item: found.item,
-          phase: Phases.inRound(waits, round),
-          data: found.data,
-        }),
-      }),
-    });
-  });
-
 export type CiBranch = AuthorSession & BaseOptions & { readonly branch: string };
 
 // The three pieces of a wait for CI, exported as atoms a flow's
@@ -1877,6 +1844,10 @@ export const handOff = (
       const repo = yield* Repo;
       const run = yield* Run;
 
+      // The run works on the pull request it hands off, whether it opened or
+      // adopted it, or took the issue up after a park.
+      yield* Subjects.name(Claims.pullRequest(pullRequest.number));
+
       // The fix flow resumes this session to answer a review, which the
       // issue's record keeps. For an adopted pull request it is one a CI fix
       // started, or none yet.
@@ -1925,7 +1896,7 @@ export const handOff = (
   ).pipe(Effect.tap(() => askForReview(pullRequest.number, options)));
 
 // What hand-off tells the issue of an adopted pull request, which no agent implemented.
-export const adoptedOutcome = (adopted: Adopted): ImplementOutcome => ({
+export const adoptedOutcome = (adopted: { readonly url: string }): ImplementOutcome => ({
   status: "done",
   summary: `${adopted.url} already closed this issue, so Chernabog took it on rather than implementing it again.`,
   title: "",
@@ -2203,9 +2174,8 @@ const awaitingCiItem = (
 // finished CI run (Events.ciCompleted) or the sweep plans them. One closed,
 // one a person has (its record is with-person, not awaitingCi), or one whose
 // pull request is no longer open is left alone. Each is routed by its
-// assignees. awaitingCiOn gives those parked on the waits named, as a
-// document's block that parks on one offers them (Block.parks); awaitingCi,
-// those on either.
+// assignees. awaitingCiOn gives those parked on the waits named;
+// awaitingCi, those on either.
 export const awaitingCiOn = (...on: ReadonlyArray<ResumingCi["phase"]>) =>
   Effect.gen(function* () {
     const items: Array<WorkItem> = [];

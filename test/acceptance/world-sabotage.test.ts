@@ -1,6 +1,6 @@
 // The world is input, never record (ADR 21, epic #557), through the real CLI
 // against the fake GitHub, in CI jobs as alice. implement, the recipe and the
-// flow its document compiles to, opens a pull request and ends the job on its
+// flow an organism that parks on CI compiles to, opens a pull request and ends the job on its
 // pending CI; once CI is green a later job hands it off. Between the two, a
 // person deletes, or edits, every status label and every comment chernabog
 // wrote; or does so while the first job is in the middle of its phase, as
@@ -18,7 +18,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { documentOf, generated, IMPLEMENT_DOCUMENT } from "../compose-harness.ts";
+import { documentOf, generated } from "../compose-harness.ts";
+import { PARKING_DOCUMENT } from "../organism-park-harness.ts";
 import { BOT } from "./fake-github.ts";
 import { openSandbox, runnerUserEnv, type Sandbox } from "./sandbox.ts";
 
@@ -91,13 +92,38 @@ afterAll(async () => {
   }
 });
 
+// An organism that parks on its pending CI (ADR 25, decision 11), where a
+// block would wait for CI inside the job, and hands the pull request off for
+// review once CI is green, as the recipe does.
+const HANDING_OFF = PARKING_DOCUMENT.replace(
+  `      clear:
+        steps:
+          - id: ready
+            use: pr.readyForPerson
+            in: { pr: opened.number }
+            with: { message: "CI is green: merge it." }
+          - end: done
+            summary: ready`,
+  `      clear:
+        steps:
+          - id: read
+            use: pr.read
+            in: { pr: opened.number }
+          - id: ready
+            use: issue.handOff
+            in: { issue: trigger.issue, pr: read, summary: read.body }
+            failure: { PullRequestClosed: person }
+          - end: done
+            summary: ready`,
+);
+
 const FORMS = [
   ["the recipe", {}],
   [
     "the document",
     {
-      "documents/implement.yaml": IMPLEMENT_DOCUMENT,
-      "flows/implement.ts": generated(documentOf(IMPLEMENT_DOCUMENT)),
+      "documents/implement.yaml": HANDING_OFF,
+      "flows/implement.ts": generated(documentOf(HANDING_OFF)),
     },
   ],
 ] as const;

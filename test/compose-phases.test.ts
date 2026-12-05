@@ -21,6 +21,7 @@ import {
   RESOLVE_CONFLICTS_DOCUMENT,
   REVIEW_DOCUMENT,
 } from "./compose-harness.ts";
+import { PARKING_DOCUMENT } from "./organism-park-harness.ts";
 
 const implement = documentOf(IMPLEMENT_DOCUMENT);
 const review = documentOf(REVIEW_DOCUMENT);
@@ -95,7 +96,8 @@ describe("the catalogue's phases", () => {
       { item: "pull-request", phase: "approved", on: "approve" },
     ]);
 
-    expect(blockNamed("pr.land")?.records).toEqual([{ item: "pull-request", phase: "merge-held" }]);
+    // It holds a merge on a red base in its run, recording nothing.
+    expect(blockNamed("pr.land")?.records).toEqual([]);
 
     expect(blockNamed("issue.handOff")?.records).toEqual([
       { item: "pull-request", phase: "review-asked" },
@@ -107,9 +109,8 @@ describe("the catalogue's phases", () => {
       { item: "pull-request", phase: "watched" },
     ]);
 
-    expect(blockNamed("merged.awaitCi")?.records).toEqual([
-      { item: "pull-request", phase: "awaiting-merge-ci" },
-    ]);
+    // It waits for push CI in its run.
+    expect(blockNamed("merged.awaitCi")?.records).toEqual([]);
 
     expect(blockNamed("worktree.prepare")?.records).toEqual([]);
   });
@@ -157,7 +158,7 @@ describe("the catalogue's phases", () => {
     });
 
     expect(sourceNamed("pr.mergedRecently")?.reads).toEqual([
-      { item: "pull-request", phases: ["watched", "awaiting-merge-ci"] },
+      { item: "pull-request", phases: ["watched"] },
     ]);
 
     expect(sourceNamed("issues.queued")?.reads).toEqual([]);
@@ -186,31 +187,29 @@ describe("Compose.progressOf", () => {
     const progress = Compose.progressOf(postMerge);
 
     expect(progress.reads).toEqual([
-      {
-        flow: "post-merge",
-        item: "pull-request",
-        phase: "awaiting-merge-ci",
-        by: "pr.mergedRecently",
-      },
       { flow: "post-merge", item: "pull-request", phase: "watched", by: "pr.mergedRecently" },
     ]);
 
     expect(progress.records).toEqual([
-      {
-        flow: "post-merge",
-        item: "pull-request",
-        phase: "awaiting-merge-ci",
-        by: "merged.awaitCi",
-      },
       { flow: "post-merge", item: "pull-request", phase: "watched", by: "merged.markWatched" },
     ]);
 
     expect(Compose.progressOf(review).records).toContainEqual({
       flow: "review",
       item: "pull-request",
-      phase: "merge-held",
-      by: "pr.land",
+      phase: "approved",
+      by: "review.round",
     });
+  });
+
+  // ADR 25, decision 11: a park records its phase, and the run that takes it
+  // up reads it.
+  test("takes an organism's park as recording and reading its phase on the subject's item", () => {
+    const parking = Compose.progressOf(documentOf(PARKING_DOCUMENT));
+    const park = { flow: "implement", item: "issue" as const, phase: "checks-pending", by: "park" };
+
+    expect(parking.records).toContainEqual(park);
+    expect(parking.reads).toContainEqual(park);
   });
 
   test("takes a team's own progress.advance on the item its subject is", () => {
@@ -220,12 +219,6 @@ describe("Compose.progressOf", () => {
 `);
 
     expect(Compose.progressOf(advanced).records).toEqual([
-      {
-        flow: "post-merge",
-        item: "pull-request",
-        phase: "awaiting-merge-ci",
-        by: "merged.awaitCi",
-      },
       { flow: "post-merge", item: "pull-request", phase: "watched", by: "progress.advance" },
     ]);
   });

@@ -34,7 +34,6 @@ import {
   laneScopes,
   loopStates,
   parkingSubjects,
-  parkSites,
   sourceDescriptions,
   sources,
   startOf,
@@ -2683,250 +2682,6 @@ const checkTrigger = (checking: Checking, document: FlowDocument) => {
 const claimsOf = (library: Library, name: string): Option.Option<Claims> =>
   Option.flatMap(blockNamed(library, name), (block) => block.claims);
 
-// The steps a run that takes a park up runs, a level at a time, innermost
-// first: from the node itself, then the rest of each sequence it is in.
-type Frame = { readonly steps: ReadonlyArray<Step>; readonly path: string; readonly from: number };
-
-// The repeat a node in a round is in: the repeat, where it is, and the names
-// bound before it. Its frames are the round's.
-type Loop = {
-  readonly step: RepeatStep;
-  readonly path: string;
-  readonly outer: ReadonlySet<string>;
-  // What runs after the repeat, once a round leaves it by an exit: the rest of
-  // each sequence around it.
-  readonly after: ReadonlyArray<Frame>;
-};
-
-// What the compiler needs of a block that parks (Block.parks): the phase it
-// parks on, whether it knows the round of a repeat it parked in, whether it
-// knows the pull request a failure taking it up tells a person of, and
-// whether it waits inside the run where a run can't take it up.
-type ParkSite = {
-  readonly site: string;
-  readonly rounds: boolean;
-  readonly pullRequest: boolean;
-  readonly polls: boolean;
-};
-
-const parkOf = (step: UseStep): Option.Option<ParkSite> =>
-  Option.map(
-    Option.flatMap(Record.get(parkSites, step.use), (found) => found),
-    (park) => ({
-      site: park.site,
-      rounds: park.rounds,
-      pullRequest: park.pullRequest,
-      polls: park.polls,
-    }),
-  );
-
-// A node a run can take a park up at: a step whose block parks, on the
-// document's own path or its outcomes' branches, or in a repeat's round
-// (`loop`), never in a repeat within a repeat or in a forEach's lanes. The
-// run starts there, where the block takes its wait up (Block.parks.takeUp),
-// and goes on through `frames`.
-type ResumeNode = {
-  readonly step: UseStep;
-  readonly path: string;
-  readonly park: ParkSite;
-  readonly frames: ReadonlyArray<Frame>;
-  readonly loop: Option.Option<Loop>;
-  // What the block that claimed the item before it claims, if one did: the
-  // run that takes the park up takes that claim again
-  // (Resume.claimAgainKeeping).
-  readonly claims: Option.Option<Claims>;
-};
-
-// The frames a run that takes a park up reaches: up to the first whose steps
-// end the run or the round, as a branch that ends never goes on to the steps
-// after it.
-const reachedFrames = (frames: ReadonlyArray<Frame>): ReadonlyArray<Frame> => {
-  const ending = frames.findIndex((frame) => leaves(frame.steps));
-
-  if (ending === -1) {
-    return frames;
-  }
-
-  return frames.slice(0, ending + 1);
-};
-
-// A step a run that parks there can be taken up at: one whose block parks,
-// and that always runs.
-const parksAt = (step: UseStep) => always(step) && Option.isSome(parkOf(step));
-
-// A node as the search finds it: the names bound before it, with the block of
-// the step that bound each, where a block did.
-type Candidate = {
-  readonly step: UseStep;
-  readonly path: string;
-  readonly frames: ReadonlyArray<Frame>;
-  readonly bound: ReadonlyMap<string, Option.Option<string>>;
-  readonly loop: Option.Option<Loop>;
-};
-
-type Search = (
-  steps: ReadonlyArray<Step>,
-  path: string,
-  outer: ReadonlyArray<Frame>,
-  bound: ReadonlyMap<string, Option.Option<string>>,
-  loop: Option.Option<Loop>,
-) => ReadonlyArray<Candidate>;
-
-// The candidates in a repeat's rounds, each with the repeat it is in: a
-// round starts its own frames, as nothing after a repeat runs; only an end
-// leaves one. None for any other step, or a repeat within a repeat, whose
-// rounds' state is its own.
-const candidatesInRounds = (
-  search: Search,
-  step: Step,
-  at: string,
-  before: ReadonlyMap<string, Option.Option<string>>,
-  loop: Option.Option<Loop>,
-  after: ReadonlyArray<Frame>,
-): ReadonlyArray<Candidate> => {
-  if (!isRepeat(step) || Option.isSome(loop)) {
-    return [];
-  }
-
-  return search(
-    step.repeat.steps,
-    `${at}.repeat.steps`,
-    [],
-    before,
-    Option.some({ step, path: at, outer: new Set(before.keys()), after }),
-  );
-};
-
-// The candidates in a repeat's routes, which run after it, as a block's
-// branches do, with the names from before it.
-const candidatesInRoutes = (
-  search: Search,
-  step: RepeatStep,
-  at: string,
-  before: ReadonlyMap<string, Option.Option<string>>,
-  loop: Option.Option<Loop>,
-  after: ReadonlyArray<Frame>,
-): ReadonlyArray<Candidate> =>
-  branchesOf(step).flatMap(([exit, branch]) => {
-    const inRoute = new Map(before);
-
-    for (const name of Option.toArray(Option.fromUndefinedOr(branch.as))) {
-      inRoute.set(name, Option.none());
-    }
-
-    return search(branch.steps, `${at}.on.${exit}.steps`, after, inRoute, loop);
-  });
-
-const candidatesIn: Search = (steps, path, outer, bound, loop) => {
-  const found: Array<Candidate> = [];
-  const rounds: Array<ReadonlyArray<Candidate>> = [];
-  const before = new Map(bound);
-
-  for (const [index, step] of steps.entries()) {
-    rounds.push(
-      candidatesInRounds(candidatesIn, step, `${path}[${index}]`, before, loop, [
-        { steps, path, from: index + 1 },
-        ...outer,
-      ]),
-    );
-
-    if (isRepeat(step)) {
-      for (const candidate of candidatesInRoutes(
-        candidatesIn,
-        step,
-        `${path}[${index}]`,
-        before,
-        loop,
-        [{ steps, path, from: index + 1 }, ...outer],
-      )) {
-        found.push(candidate);
-      }
-    }
-
-    if (!isUse(step)) {
-      for (const name of idOf(step)) {
-        before.set(name, Option.none());
-      }
-
-      continue;
-    }
-
-    if (parksAt(step)) {
-      found.push({
-        step,
-        path: `${path}[${index}]`,
-        frames: reachedFrames([{ steps, path, from: index }, ...outer]),
-        bound: new Map(before),
-        loop,
-      });
-    }
-
-    before.set(step.id, Option.some(step.use));
-
-    for (const [outcome, branch] of branchesOf(step)) {
-      const inBranch = new Map(before);
-
-      for (const name of Option.toArray(Option.fromUndefinedOr(branch.as))) {
-        inBranch.set(name, Option.some(step.use));
-      }
-
-      const deeper = candidatesIn(
-        branch.steps,
-        `${path}[${index}].on.${outcome}.steps`,
-        [{ steps, path, from: index + 1 }, ...outer],
-        inBranch,
-        loop,
-      );
-
-      for (const candidate of deeper) {
-        found.push(candidate);
-      }
-    }
-  }
-
-  return [...found, ...rounds.flat()];
-};
-
-// Every step whose block parks, deep in its branches, rounds and lanes, with
-// where it is.
-const parkStepsIn = (
-  steps: ReadonlyArray<Step>,
-  path: string,
-): ReadonlyArray<{ readonly step: UseStep; readonly path: string }> =>
-  steps.flatMap((step, index) => {
-    const at = `${path}[${index}]`;
-
-    const deeper = (): ReadonlyArray<{ readonly step: UseStep; readonly path: string }> => {
-      if (isRepeat(step)) {
-        return [
-          ...parkStepsIn(step.repeat.steps, `${at}.repeat.steps`),
-          ...branchesOf(step).flatMap(([exit, branch]) =>
-            parkStepsIn(branch.steps, `${at}.on.${exit}.steps`),
-          ),
-        ];
-      }
-
-      if (isForEach(step)) {
-        return parkStepsIn(step.steps, `${at}.steps`);
-      }
-
-      if (isUse(step) || isStage(step)) {
-        return branchesOf(step).flatMap(([outcome, branch]) =>
-          parkStepsIn(branch.steps, `${at}.on.${outcome}.steps`),
-        );
-      }
-
-      return [];
-    };
-
-    return [
-      ...Arr.filter([step], isUse)
-        .filter((use) => Option.isSome(parkOf(use)))
-        .map((use) => ({ step: use, path: at })),
-      ...deeper(),
-    ];
-  });
-
 // Every reference the steps make, deep in their branches, rounds and lanes.
 const referencesIn = (steps: ReadonlyArray<Step>): ReadonlyArray<string> =>
   steps.flatMap((step): ReadonlyArray<string> => {
@@ -2976,267 +2731,6 @@ const referencesIn = (steps: ReadonlyArray<Step>): ReadonlyArray<string> =>
       ...referencesIn(inside(step)),
     ];
   });
-
-// The nexts the steps may take, deep in their branches, not a repeat's own.
-const nextsIn = (steps: ReadonlyArray<Step>): ReadonlyArray<NextStep> =>
-  steps.flatMap((step): ReadonlyArray<NextStep> => {
-    if (isNext(step)) {
-      return [step];
-    }
-
-    // A repeat's own nexts go round it; its routes' run in this round.
-    if (isRepeat(step)) {
-      return nextsIn(branchesOf(step).flatMap(([, branch]) => branch.steps));
-    }
-
-    return nextsIn(inside(step));
-  });
-
-// Whether a round taken up at a node goes on as the run that parked would
-// have: a run that takes a park up starts the repeat's state afresh, so
-// nothing from the node on may read it, each next must set all of it, and
-// the round must never run off its end into the next one with the state it
-// had. Its block must know the round it parked in, too.
-const roundResumes = (
-  library: Library,
-  loop: Loop,
-  park: ParkSite,
-  frames: ReadonlyArray<Frame>,
-) => {
-  const rest = frames.flatMap((frame) => frame.steps.slice(frame.from));
-  const fields = Object.keys(loop.step.repeat.state);
-
-  return (
-    park.rounds &&
-    !referencesIn(rest).some((reference) => rootOf(reference) === "state") &&
-    nextsIn(rest).every((next) => fields.every((field) => field in next.next)) &&
-    Option.exists(Option.fromUndefinedOr(frames.at(-1)), (frame) =>
-      alwaysLeaves(library, frame.steps.slice(frame.from)),
-    )
-  );
-};
-
-// Where a run that takes a park up goes on in a frame: past the node in its
-// own, the first, and from where it left off in each around it.
-const onFrom = (frame: Frame, at: number) => {
-  if (at === 0) {
-    return frame.from + 1;
-  }
-
-  return frame.from;
-};
-
-// The steps after the park a run that takes it up runs, each with where it
-// is: the node's own branches, then the rest of each frame.
-const afterThePark = (candidate: Candidate) => [
-  ...branchesOf(candidate.step).flatMap(([outcome, branch]) =>
-    branch.steps.map((step, index) => ({
-      step,
-      path: `${candidate.path}.on.${outcome}.steps[${index}]`,
-    })),
-  ),
-  ...candidate.frames.flatMap((frame, at) => {
-    const from = onFrom(frame, at);
-
-    return frame.steps
-      .slice(from)
-      .map((step, index) => ({ step, path: `${frame.path}[${from + index}]` }));
-  }),
-];
-
-const nameOf = (step: Step, path: string) => Option.getOrElse(Arr.head(idOf(step)), () => path);
-
-// A park is a phase boundary (ADR 0021, decision 4): what each step after it
-// reads that a step before it gave, which a run that takes the park up hasn't
-// got. In a repeat, the rounds after the one taken up run whole, so what
-// they read from before the repeat counts too.
-const crossings = (candidate: Candidate): ReadonlyArray<Problem> => {
-  const park = candidate.step.id;
-  const said = `a step after a park may read only the trigger, what ${park} records (its output) and the steps after it`;
-
-  const after = afterThePark(candidate).flatMap(({ path, step }) =>
-    [...new Set(referencesIn([step]).map(rootOf))].flatMap((name): ReadonlyArray<Problem> =>
-      Arr.filter(
-        [
-          {
-            path,
-            message: `${nameOf(step, path)} reads ${name}, from before ${park} parks: ${said}`,
-          },
-        ],
-        () => candidate.bound.has(name),
-      ),
-    ),
-  );
-
-  const later = Option.match(candidate.loop, {
-    onNone: (): ReadonlyArray<Problem> => [],
-    onSome: (loop) =>
-      [
-        ...new Set(
-          referencesIn([
-            ...loop.step.repeat.steps,
-            ...branchesOf(loop.step).flatMap(([, branch]) => branch.steps),
-            ...reachedFrames(loop.after).flatMap((frame) => frame.steps.slice(frame.from)),
-          ]).map(rootOf),
-        ),
-      ].flatMap((name): ReadonlyArray<Problem> =>
-        Arr.filter(
-          [
-            {
-              path: loop.path,
-              message: `${loop.step.id}'s rounds, or what runs after it, read ${name}, from before the repeat, and a run that takes up ${park}'s park starts the rounds after it without it: ${said}`,
-            },
-          ],
-          () => loop.outer.has(name),
-        ),
-      ),
-  });
-
-  return [...after, ...later];
-};
-
-const isJsonObject = Schema.is(Schema.Record(Schema.String, Schema.Json));
-
-// References with `id` as their root spelled `$park`, so two nodes' ways on
-// compare alike.
-const renamed = (json: Schema.Json, id: string): Schema.Json => {
-  if (Predicate.isString(json)) {
-    if (rootOf(json) === id) {
-      return `$park${json.slice(id.length)}`;
-    }
-
-    return json;
-  }
-
-  if (Array.isArray(json)) {
-    return json.map((each: Schema.Json) => renamed(each, id));
-  }
-
-  if (isJsonObject(json)) {
-    return Object.fromEntries(
-      Object.entries(json).map(([key, value]) => [key, renamed(value, id)]),
-    );
-  }
-
-  return json;
-};
-
-// What a run that takes up a node's park does: its block, what the document
-// gives it under `with`, its failures, and the steps after it.
-const wayOn = (node: ResumeNode) =>
-  printJson(
-    renamed(
-      Schema.decodeSync(Schema.Json)({
-        use: node.step.use,
-        with: node.step.with ?? {},
-        failure: node.step.failure ?? {},
-        on: node.step.on ?? {},
-        loop: Option.isSome(node.loop),
-        frames: node.frames.map((frame, at) => frame.steps.slice(onFrom(frame, at))),
-      }),
-      node.step.id,
-    ),
-  );
-
-// The nodes a document's runs can take a park up at, by the phase each parks
-// on, and what is wrong with where its parks are. A park is a phase
-// boundary: nothing after it may read what came before it but the trigger.
-// Two nodes that park on one phase must go on alike, since the phase alone
-// says where a run starts, and a block that can't wait inside the run must
-// be where a run can take it up. A flow a person starts has no trigger to
-// offer its item again, so its waits poll.
-type Resumes = {
-  readonly nodes: ReadonlyArray<ResumeNode>;
-  readonly problems: ReadonlyArray<Problem>;
-};
-
-const candidatesOf = (document: FlowDocument): ReadonlyArray<Candidate> => {
-  if (document.start === true) {
-    return [];
-  }
-
-  return candidatesIn(document.steps, "steps", [], new Map(), Option.none());
-};
-
-const resumesOf = (document: FlowDocument, library: Library) => {
-  const problems: Array<Problem> = [];
-  const parked = new Set<string>();
-  const found = candidatesOf(document);
-  const nodes: Array<ResumeNode> = [];
-
-  for (const candidate of found) {
-    const park = Option.getOrThrow(parkOf(candidate.step));
-
-    if (
-      Option.exists(candidate.loop, (loop) => !roundResumes(library, loop, park, candidate.frames))
-    ) {
-      continue;
-    }
-
-    parked.add(candidate.path);
-
-    for (const problem of crossings(candidate)) {
-      problems.push(problem);
-    }
-
-    nodes.push({
-      step: candidate.step,
-      path: candidate.path,
-      park,
-      frames: candidate.frames,
-      loop: candidate.loop,
-      claims: Option.firstSomeOf(
-        [...candidate.bound.values()].map((block) =>
-          Option.flatMap(block, (name) => claimsOf(library, name)),
-        ),
-      ),
-    });
-  }
-
-  for (const { path, step } of parkStepsIn(document.steps, "steps")) {
-    if (!parked.has(path) && Option.exists(parkOf(step), (park) => !park.polls)) {
-      problems.push({
-        path,
-        message: `${step.use} parks, and can't wait inside the run, so it must be where a run can take it up: on the document's path or a branch of it, or in a repeat's round that never reads its state after it, in a flow a trigger starts, and with no if`,
-      });
-    }
-  }
-
-  const first = new Map<string, ResumeNode>();
-
-  for (const node of nodes) {
-    const earlier = Option.fromUndefinedOr(first.get(node.park.site));
-
-    if (Option.isNone(earlier)) {
-      first.set(node.park.site, node);
-      continue;
-    }
-
-    if (wayOn(earlier.value) !== wayOn(node)) {
-      problems.push({
-        path: node.path,
-        message: `${node.step.id} parks on ${node.park.site}, as ${earlier.value.step.id} does, but goes on differently: a run that takes the phase up couldn't tell which to start at`,
-      });
-    }
-  }
-
-  return { nodes, problems } satisfies Resumes;
-};
-
-// The nodes a run that takes a park up starts at, one for each phase.
-const resumeNodesOf = (document: FlowDocument, library: Library): ReadonlyArray<ResumeNode> => {
-  const seen = new Set<string>();
-
-  return resumesOf(document, library).nodes.filter((node) => {
-    if (seen.has(node.park.site)) {
-      return false;
-    }
-
-    seen.add(node.park.site);
-
-    return true;
-  });
-};
 
 // What an organism says each error means (ADR 25, decision 2): an atom, a
 // molecule and a stage settle none of their errors, so for each one a step can
@@ -3724,8 +3218,8 @@ const PARK_PHASE_MOST = 56;
 
 // A park's phase is the item's like any a block records (checkRecordedPhase):
 // the subject's item's kind's, no slip away from one of the SDK's, and no
-// block's park's (Phases.PARKS), whose source would offer the item as its
-// own. Its expired phase too.
+// other flow's park's (Phases.PARKS), whose source would offer the item as
+// its own. Its expired phase too.
 const checkParkPhase = (
   checking: Checking,
   document: FlowDocument,
@@ -3746,7 +3240,11 @@ const checkParkPhase = (
         say(checking, `${path}.park`, wrong);
       }
 
-      for (const site of PARKS.filter((each) => each.item === item && each.phase === phase)) {
+      const others = PARKS.filter(
+        (each) => each.item === item && each.phase === phase && !each.flows.includes(document.flow),
+      );
+
+      for (const site of others) {
         say(
           checking,
           `${path}.park`,
@@ -3980,12 +3478,6 @@ export const check = (
   checkOrder(checking, document);
   checkParks(checking, document);
 
-  // Parks compared by what their steps' scopes say too, as a run settles them.
-  for (const problem of resumesOf(withFailuresSaid(document, checking.library), checking.library)
-    .problems) {
-    checking.problems.push(problem);
-  }
-
   return checking.problems;
 };
 
@@ -4020,9 +3512,8 @@ export const checkMolecule = (
       }
 
       // A park ends the run, which is the organism's to decide: a block that
-      // parks, or waits for the flow's trigger to wake it.
+      // waits for the flow's trigger to wake it is the organism's too.
       const parks = (use: UseStep) =>
-        Option.isSome(parkOf(use)) ||
         Option.exists(blockNamed(library, use.use), (block) => "wakes" in block.contributes);
 
       if (isUse(step) && parks(step)) {
@@ -4283,15 +3774,6 @@ export const describe = (stages: ReadonlyArray<StageDefinition> = []): Schema.Js
     // The phases it may record, and the input naming one it records as its
     // document says; and the phases its wakes find parked runs by.
     records: block.records.map((recorded) => ({ ...recorded })),
-    // The phase it parks on, for a block that parks (Phases.PARKS): a run
-    // that takes the item up starts at it.
-    ...Option.match(
-      Option.flatMap(Record.get(parkSites, block.name), (found) => found),
-      {
-        onNone: () => ({}),
-        onSome: (park) => ({ parks: park.site }),
-      },
-    ),
     ...Option.match(block.recordsInput, {
       onNone: () => ({}),
       onSome: (input) => ({ recordsInput: input }),
@@ -4598,20 +4080,6 @@ const emitBranch = (
   ];
 };
 
-// The call that runs a block step, as `running` says.
-const calledAs = (running: Running, block: string, input: string, fixed: string) => {
-  if (running === "takeUp") {
-    return `Resume.takeUp(${block}, item, ${fixed})`;
-  }
-
-  return `${block}.run(${input})`;
-};
-
-// How a block step runs: as itself; as itself at a node a run can take its
-// park up at (Resume.parkable); or, for the run that takes that park up, as
-// its block takes the wait up from the record (Resume.takeUp).
-type Running = "run" | "parkable" | "takeUp";
-
 // A step's call. An atom's or a molecule's in an organism is settled there,
 // by what the organism says of each error it raises (ADR 25, decision 2).
 type Calling = {
@@ -4628,18 +4096,11 @@ const emitCall = (
   calling: Calling,
   round: string,
   indent: string,
-  running: Running,
   passed: Option.Option<string> = Option.none(),
   remaining: Option.Option<string> = Option.none(),
 ) => {
-  const block = `catalogue[${printJson(step.use)}]`;
-
-  const pipes = [
-    ...Arr.filter(["Resume.parkable"], () => running !== "run"),
-    atNode(step.id, round),
-  ].join(", ");
-
-  const called = calledAs(running, block, calling.input, calling.fixed);
+  const pipes = atNode(step.id, round);
+  const called = `catalogue[${printJson(step.use)}].run(${calling.input})`;
 
   // An organism settles the step; a molecule records the block an error came
   // out of, which its organism's settling names.
@@ -4672,7 +4133,6 @@ const emitUse = (
   round: string,
   indent: string,
   bodyOf: (outcome: string, branch: Branch) => ReadonlyArray<string>,
-  running: Running = "run",
 ) => {
   const passed = passedAt(emitting.passing, path, step.id);
   const passable = Option.isSome(passed);
@@ -4737,7 +4197,6 @@ const emitUse = (
       { input, fixed, settling, inMolecule: !emitting.settles },
       round,
       indent,
-      running,
       passed,
       remaining,
     ),
@@ -4996,10 +4455,9 @@ const emitForEach = (
 ];
 
 // What emitting a document's steps carries along: what a failure going to a
-// person remembers, and the nodes a run can take a park up at, by id.
+// person remembers.
 type Emitting = {
   readonly remembered: Remembered;
-  readonly parkable: ReadonlySet<string>;
   // Whether these are an organism's steps, which settle what their atoms and
   // molecules raise; a molecule's pass it through.
   readonly settles: boolean;
@@ -5012,16 +4470,6 @@ type Emitting = {
   readonly passing: Passing;
   // The flow they are steps of, which a park records it parked in.
   readonly flow: string;
-};
-
-// How a block step runs where the document has it: at a node a run can take
-// its park up at, or as itself.
-const runningAt = (emitting: Emitting, step: UseStep): Running => {
-  if (emitting.parkable.has(step.id)) {
-    return "parkable";
-  }
-
-  return "run";
 };
 
 type EmitSteps = (
@@ -5108,7 +4556,6 @@ const emitStepItself = (
       emitSteps(
         {
           remembered: step.failureContext ?? {},
-          parkable: new Set(),
           settles: emitting.settles,
           library: emitting.library,
           inRepeat: false,
@@ -5137,15 +4584,8 @@ const emitStepItself = (
     return emitReturn(step, indent);
   }
 
-  return emitUse(
-    emitting,
-    step,
-    path,
-    round,
-    indent,
-    (outcome, branch) =>
-      emitSteps(emitting, branch.steps, `${path}.on.${outcome}.steps`, round, `${indent}  `),
-    runningAt(emitting, step),
+  return emitUse(emitting, step, path, round, indent, (outcome, branch) =>
+    emitSteps(emitting, branch.steps, `${path}.on.${outcome}.steps`, round, `${indent}  `),
   );
 };
 
@@ -5212,143 +4652,9 @@ const emitSource = (source: FlowDocument["trigger"][number]) => {
   return `sources[${printJson(source.use)}].find(${input})`;
 };
 
-// The run's resume: the phase its item parked on, when it came from a
-// parked record.
-const RESUMED = "$resumed";
-
-// Whether the frames' last step ends the run or the round, so nothing after
-// them is reached.
-const framesLeave = (node: ResumeNode) =>
-  Option.exists(Option.fromUndefinedOr(node.frames.at(-1)), (frame) => leaves(frame.steps));
-
-// The node, where the run that takes it up starts, and the steps after it.
-const emitTakenUp = (emitting: Emitting, node: ResumeNode, round: string, indent: string) => {
-  const [here, ...rest] = node.frames;
-
-  return [
-    `${indent}// ${node.path}`,
-    ...emitUse(
-      emitting,
-      node.step,
-      node.path,
-      round,
-      indent,
-      (_outcome, branch) =>
-        emitSteps(
-          emitting,
-          branch.steps,
-          `${node.path}.on.${_outcome}.steps`,
-          round,
-          `${indent}  `,
-        ),
-      "takeUp",
-    ),
-    ...Option.toArray(Option.fromUndefinedOr(here)).flatMap((frame) =>
-      emitStepsFrom(emitting, frame.steps, frame.path, frame.from + 1, round, indent),
-    ),
-    ...rest.flatMap((frame) =>
-      emitStepsFrom(emitting, frame.steps, frame.path, frame.from, round, indent),
-    ),
-  ];
-};
-
-// A node in a repeat: the repeat starts at the round the item parked in,
-// which runs from the node, and the rounds after it run whole.
-// What runs after the repeat a run took a park up in left it by an exit: its
-// route, emitted with the repeat, then the rest of each sequence around it,
-// and the run's end, unless those end it.
-const emitAfterLoop = (emitting: Emitting, loop: Loop, indent: string) => {
-  const reached = reachedFrames(loop.after);
-
-  return [
-    ...reached.flatMap((frame) =>
-      emitStepsFrom(emitting, frame.steps, frame.path, frame.from, "Option.none()", indent),
-    ),
-    ...Arr.filter(
-      [`${indent}return;`],
-      () => !Option.exists(Option.fromUndefinedOr(reached.at(-1)), (frame) => leaves(frame.steps)),
-    ),
-  ];
-};
-
-const emitResumeLoop = (emitting: Emitting, node: ResumeNode, loop: Loop, indent: string) => {
-  const rounds = `${indent}    `;
-  const deeper = `${rounds}  `;
-  const inRounds = { ...emitting, inRepeat: true };
-  const exits = exitNamesOf(loop.step).length > 0;
-
-  return [
-    `${indent}const $round = yield* Resume.round(catalogue[${printJson(node.step.use)}], item);`,
-    ...emitRepeat(
-      loop.step,
-      "Option.none()",
-      indent,
-      false,
-      { passed: Option.none(), routes: new Map(), round: Option.none() },
-      [
-        `${rounds}if (round === $round) {`,
-        ...emitTakenUp(inRounds, node, IN_ROUND, deeper),
-        ...Arr.filter([`${deeper}continue;`], () => !framesLeave(node)),
-        `${rounds}}`,
-        ...emitSteps(
-          inRounds,
-          loop.step.repeat.steps,
-          `${loop.path}.repeat.steps`,
-          IN_ROUND,
-          rounds,
-        ),
-      ],
-      (exit, branch) =>
-        emitSteps(
-          emitting,
-          branch.steps,
-          `${loop.path}.on.${exit}.steps`,
-          "Option.none()",
-          `${indent}  `,
-        ),
-      "$round",
-    ),
-    ...Arr.filter([...emitAfterLoop(emitting, loop, indent)], () => exits),
-  ];
-};
-
 // How a run that takes a park up claims the item again, as its claiming
 // block's contract says: keeping the markers on what that claim kept them on.
 const claimAgainOf = (claims: Claims) => `Resume.claimAgainKeeping(${printJson(claims.keepOn)})`;
-
-// Where a run whose item came from a record parked on the node's phase
-// starts: it claims the item again, if the steps before held a claim, and
-// remembers the pull request a failure tells a person of, then takes the
-// wait up at the node and goes on from there to the end.
-const emitResume = (
-  emitting: Emitting,
-  node: ResumeNode,
-  tellsPullRequest: boolean,
-  indent: string,
-) => {
-  const inner = `${indent}  `;
-  const block = `catalogue[${printJson(node.step.use)}]`;
-
-  const body = Option.match(node.loop, {
-    onNone: () => [
-      ...emitTakenUp(emitting, node, "Option.none()", inner),
-      ...Arr.filter([`${inner}return;`], () => !framesLeave(node)),
-    ],
-    onSome: (loop) => emitResumeLoop(emitting, node, loop, inner),
-  });
-
-  return [
-    `${indent}// A run that takes up an item parked on ${node.park.site} starts at ${node.step.id}.`,
-    `${indent}if (Option.contains(${RESUMED}, ${printJson(node.park.site)})) {`,
-    ...Option.toArray(Option.map(node.claims, (claim) => `${inner}yield* ${claimAgainOf(claim)};`)),
-    ...Arr.filter(
-      [`${inner}failureContext.pr = Resume.pullRequestOf(${block}, item);`],
-      () => tellsPullRequest && node.park.pullRequest,
-    ),
-    ...body,
-    `${indent}}`,
-  ];
-};
 
 // The organism's parks, anywhere in its steps.
 const parksIn = (steps: ReadonlyArray<Step>): ReadonlyArray<ParkStep> =>
@@ -5878,11 +5184,9 @@ const emit = (
 
   // Generated beside the flow, in flows/molecules/.
   const lines = catalogueLines(library, used, (molecule) => `./molecules/${molecule.module}`);
-  const nodes = resumeNodesOf(document, library);
 
   const emitting: Emitting = {
     remembered: document.failureContext ?? {},
-    parkable: new Set(resumesOf(document, library).nodes.map((node) => node.step.id)),
     settles: true,
     library,
     inRepeat: false,
@@ -5890,18 +5194,8 @@ const emit = (
     flow: document.flow,
   };
 
-  const tellsPullRequest = Option.exists(Record.get(subjectsByName, document.subject), (found) => {
-    const fields: ReadonlyArray<string> = found.failureContext;
-
-    return fields.includes("pr");
-  });
-
-  const resumes = Option.liftPredicate(nodes, (found) => found.length > 0);
-
-  const usesResume = Option.isSome(resumes) || parksIn(document.steps).length > 0;
-
   const resumeImport = Option.getOrElse(
-    Option.liftPredicate(", Resume", () => usesResume),
+    Option.liftPredicate(", Resume", () => parksIn(document.steps).length > 0),
     () => "",
   );
 
@@ -5951,19 +5245,13 @@ const emit = (
     "  // steps",
     `  blocks: ${printJson(blocks)},`,
     "  plan,",
-    ...Option.toArray(resumes).map(
-      (found) =>
-        `  resumes: { flow: ${printJson(document.flow)}, blocks: ${printJson([...new Set(found.map((node) => node.step.use))])} },`,
-    ),
     "  workflow: (item) =>",
     "    Effect.gen(function* () {",
     `      const trigger = yield* ${subject}.read(item);`,
-    ...Option.toArray(resumes).map(() => `      const ${RESUMED} = Resume.resumedAt(item);`),
     "",
     `      return yield* ${subject}.scope(trigger, { claims: ${blocks.some((block) => Option.isSome(claimsOf(library, block)))} }, (failureContext) =>`,
     "        Effect.gen(function* () {",
     ...emitTakingUp(document, library, "          "),
-    ...nodes.flatMap((node) => emitResume(emitting, node, tellsPullRequest, "          ")),
     ...emitSteps(emitting, document.steps, "steps", "Option.none()", "          "),
     "        }),",
     "      );",
@@ -6067,14 +5355,24 @@ export const progressOf = (
     Option.toArray(blockNamed(library, step.use)).map((block) => ({ step, block })),
   );
 
+  // Each park records its phase on the subject's item, which the run that
+  // takes it up reads (ADR 25, decision 11).
+  const parked = Option.match(Record.get(subjectItems, document.subject), {
+    onNone: (): ReadonlyArray<PhaseUse> => [],
+    onSome: (item) =>
+      parksIn(document.steps).map((park) => ({ flow, item, phase: park.park, by: "park" })),
+  });
+
   return {
     reads: distinctUses([
       ...found.flatMap(({ name, source }) => readingsOf(flow, name, source.reads)),
       ...used.flatMap(({ block }) =>
         readingsOf(flow, block.name, block.contributes.wakeReads ?? []),
       ),
+      ...parked,
     ]),
     records: distinctUses([
+      ...parked,
       ...used.flatMap(({ block, step }) => [
         ...block.records.map((recorded) => ({
           flow,
@@ -6291,9 +5589,11 @@ export const eventsOf = (document: FlowDocument, library: Library = NO_MOLECULES
     Option.toArray(Record.get(sourcesByName, entry.use)),
   );
 
-  const used = useStepsIn(document.steps).flatMap((step) =>
-    Option.toArray(blockNamed(library, step.use)),
-  );
+  // A park's until says when its item is offered again, so its events wake it.
+  const used = [
+    ...useStepsIn(document.steps).map((step) => step.use),
+    ...parksIn(document.steps).map((park) => park.until.use),
+  ].flatMap((name) => Option.toArray(blockNamed(library, name)));
 
   return {
     events: Arr.dedupeWith(
@@ -6316,7 +5616,6 @@ export const emitMoleculeSteps = (
   emitSteps(
     {
       remembered: {},
-      parkable: new Set(),
       settles: false,
       library,
       inRepeat: false,

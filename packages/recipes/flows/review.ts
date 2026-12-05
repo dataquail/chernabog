@@ -17,6 +17,7 @@ import {
   defineFlow,
   Events,
   GitHub,
+  Phases,
   PullRequest,
   Repo,
   reportAs,
@@ -48,7 +49,12 @@ const trigger = Effect.gen(function* () {
   ];
 }).pipe(
   // Every record it reads is checked first, as its document's are (ADR 21, decision 5).
-  Blocks.checked("review.requested", "review.waitingElsewhere", "pr.land"),
+  Blocks.checked(
+    "review.requested",
+    "review.waitingElsewhere",
+    "pr.land",
+    ...Phases.parkReadings("review"),
+  ),
   reportAs("trigger"),
 );
 

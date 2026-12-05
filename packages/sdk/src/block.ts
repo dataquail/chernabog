@@ -12,13 +12,10 @@ import {
   NeedsHuman,
   NothingCommitted,
   type Repo,
-  type ReportedError,
   Skip,
   StepFailed,
   StepRunner,
   type TriggeredFlow,
-  type TriggerServices,
-  type WorkItem,
 } from "@chernabog/core";
 import * as Brand from "effect/Brand";
 import * as Effect from "effect/Effect";
@@ -298,37 +295,6 @@ const outputKindsOf = Schema.decodeUnknownSync(Schema.Union([Schema.String, Kind
 
 const opensOf = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Array(Schema.String)));
 
-// How a block that parks is taken up by a run of a document that parked in it
-// (ADR 0021, decision 4). A park is a phase boundary: the run that takes the
-// item up reads only the record and the world, so the block's output, which is
-// all the steps after it may read, is what it records (its facts), worked out
-// again from there.
-// - site: the phase it parks on (Phases.PARKS), which says where the run
-//   that takes the item up starts.
-// - offers: the items parked there that a run of `flow` may take up, built
-//   from each record's thread and data, routed as its source routes them,
-//   and held, with why, while what it waits on hasn't settled.
-// - takeUp: the block's output for a run that takes such an item up, from
-//   the record and the world, waiting on as it would have. `fixed` is what the
-//   document gives it under `with`.
-// - round: the round of the document's repeat the item parked in, for a block
-//   that parks in one.
-// - pullRequest: the pull request a failure taking the wait up tells a
-//   person of, on a subject whose failures can say one.
-// - polls: whether, where a run can't take it up, as in a forEach's lanes,
-//   it waits inside the run instead. One that doesn't may only be where a run
-//   can.
-export type Parks<Input, Output, E, R> = {
-  readonly site: string;
-  readonly offers: (
-    flow: string,
-  ) => Effect.Effect<ReadonlyArray<WorkItem>, FlowError | ReportedError, TriggerServices>;
-  readonly takeUp: (item: WorkItem, fixed: Partial<Input>) => Effect.Effect<Output, E, R>;
-  readonly round?: (item: WorkItem) => Option.Option<number>;
-  readonly pullRequest?: (item: WorkItem) => Option.Option<PullRequestNumber>;
-  readonly polls: boolean;
-};
-
 // What a block gives, as a listing says it: a word for a value, or a word for
 // each field. It must name every field the block's output has, and no others.
 type OutputKinds<Output> = [Output] extends [string | number | boolean | void]
@@ -404,8 +370,6 @@ type BlockSpec<Input, Output, E, R, Outcomes> = {
   // The fixed input naming a phase it records on the run's item, for a block
   // that records the phase its document names: progress.advance.
   readonly recordsInput?: keyof Input & string;
-  // For a block that parks: how a document's run takes its wait up (resume.ts).
-  readonly parks?: Parks<Input, Output, E, R>;
   readonly contributes: Contribution;
 };
 
@@ -610,18 +574,6 @@ const described = <Input, Output, E extends Tagged, R, Outcomes>(
   contributes: spec.contributes,
 });
 
-// How a document's run takes a parked wait up: as the block says, its errors
-// passed through, typed, for the organism to settle.
-const parksOf = <Input, Output, E, R>(parks: Option.Option<Parks<Input, Output, E, R>>) =>
-  Option.map(parks, (each) => ({
-    site: each.site,
-    offers: each.offers,
-    takeUp: (item: WorkItem, fixed: Partial<Input>) => each.takeUp(item, fixed),
-    round: Option.fromUndefinedOr(each.round),
-    pullRequest: Option.fromUndefinedOr(each.pullRequest),
-    polls: each.polls,
-  }));
-
 // A flow compiled by an SDK from before atoms passes each step's failures
 // beside its input, for the block to settle; an atom settles none, so such a
 // flow would leave them unsaid.
@@ -647,7 +599,6 @@ export const defineAtom = <
   },
 ) => ({
   ...described(spec),
-  parks: parksOf(Option.fromUndefinedOr(spec.parks)),
   run: (input: Input, ...older: ReadonlyArray<object>) =>
     Effect.suspend(() => {
       if (settledByOlderFlow(older)) {

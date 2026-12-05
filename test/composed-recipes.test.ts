@@ -27,7 +27,6 @@ effect("the recipes these suites import are their documents' flows", () =>
       Epic,
       HumanInitiated,
       Implement,
-      Plan,
       PostMerge,
       Review,
       ReReview,
@@ -35,5 +34,8 @@ effect("the recipes these suites import are their documents' flows", () =>
     ]) {
       expect(Predicate.hasProperty(recipe, "composedFromDocument")).toBe(Option.isSome(composed));
     }
+
+    // plan's suite runs the recipe until #825 (composed-recipes.preload.ts).
+    expect(Predicate.hasProperty(Plan, "composedFromDocument")).toBe(false);
   }),
 );

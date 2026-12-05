@@ -1,9 +1,9 @@
 // Every park site records a phase of its own (ADR 21, decision 4, as #557
 // amended it): a park is a phase boundary, so the phase alone says where the
 // run that takes the item up starts. The catalogue of park sites
-// (Phases.PARKS) names each, and these tests hold the recipes' waits and the
-// documents' blocks to it: no two sites, across recipes and documents, share
-// a phase.
+// (Phases.PARKS) names each, and these tests hold the recipes' waits to it,
+// and the documents' blocks, which park no more, clear of it: no two sites
+// share a phase.
 
 import { Compose, Implement, Phases, Plan, Review } from "@chernabog/sdk";
 import { describe, expect, test } from "bun:test";
@@ -78,11 +78,14 @@ describe("the park sites' catalogue", () => {
   const RECORDS_WITHOUT_PARKING: ReadonlyArray<{ readonly block: string; readonly phase: string }> =
     [{ block: "plan.propose", phase: Phases.PHASES.issue.proposed }];
 
-  // The block a site names, as "(block.name)" at the end of its description;
-  // a site that names none expects its own description, which no block is.
+  // The block a site names, as "(block.name)" at the end of its description.
   const siteBlock = (site: Phases.ParkSite) => /\(([\w.]+)\)$/.exec(site.site)?.[1] ?? site.site;
 
-  test("across the documents' blocks, each park site's phase is its own block's", () => {
+  // A block parks no more where an organism can park instead (ADR 25,
+  // decision 11), and a block that recorded another site's phase would be a
+  // second site. Those that still wait on a person or between an epic's
+  // rounds are the sites the catalogue names.
+  test("a block records only its own park site's phase, or one it writes without parking", () => {
     const described = Schema.decodeUnknownSync(
       Schema.Struct({
         blocks: Schema.Array(
@@ -91,42 +94,27 @@ describe("the park sites' catalogue", () => {
             records: Schema.optionalKey(
               Schema.Array(Schema.Struct({ item: Schema.String, phase: Schema.String })),
             ),
-            parks: Schema.optionalKey(Schema.String),
           }),
         ),
       }),
     )(Compose.describe());
 
-    for (const site of Phases.PARKS) {
-      const recording = described.blocks
-        .filter((block) => (block.records ?? []).some((recorded) => recorded.phase === site.phase))
-        .map((block) => block.name)
-        .filter(
-          (name) =>
-            !RECORDS_WITHOUT_PARKING.some(
-              (writer) => writer.block === name && writer.phase === site.phase,
-            ),
-        );
+    const recording = described.blocks.flatMap((block) =>
+      (block.records ?? [])
+        .filter((recorded) => parkPhases.includes(recorded.phase))
+        .map((recorded) => ({ block: block.name, phase: recorded.phase })),
+    );
 
-      expect([site.phase, recording]).toEqual([site.phase, [siteBlock(site)]]);
+    const ownSites = Phases.PARKS.map((site) => ({ block: siteBlock(site), phase: site.phase }));
+
+    for (const recorded of recording) {
+      expect([...ownSites, ...RECORDS_WITHOUT_PARKING]).toContainEqual(recorded);
     }
 
-    // A block that parks on a phase records it too, and parks on a park
-    // site's phase; no two blocks park on the same one.
-    for (const phase of parkPhases) {
-      const parking = described.blocks.filter((block) => block.parks === phase);
-
-      expect([phase, parking.length <= 1]).toEqual([phase, true]);
-
-      for (const block of parking) {
-        expect((block.records ?? []).map((recorded) => recorded.phase)).toContain(phase);
-      }
-    }
-
-    for (const block of described.blocks) {
-      for (const phase of Option.toArray(Option.fromUndefinedOr(block.parks))) {
-        expect(parkPhases).toContain(phase);
-      }
-    }
+    expect(recording.map((recorded) => recorded.block).toSorted()).toEqual([
+      "epic.park",
+      "plan.propose",
+      "pr.awaitReady",
+    ]);
   });
 });

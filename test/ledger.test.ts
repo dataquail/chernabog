@@ -234,25 +234,6 @@ describe.each(FLOWS)("sabotage of address-review's record, in %s", (_, flow) => 
     }),
   );
 
-  effect("a forged park on a phase the flow reads is held alone, though nothing reports it", () =>
-    Effect.gen(function* () {
-      const fake = makeFake("approve", { ciJob: true });
-      fake.recordPhase(PR_ITEM, Phases.inRound(Phases.PHASES.pullRequest.awaitingFixCi, 2), {
-        by: "mallory",
-      });
-
-      const items = yield* found(fake, flow());
-
-      expect(startable(items)).toEqual([]);
-      expect(items.map((one) => [one.key.startsWith(`${PR_ITEM}-anomaly-`), one.data])).toEqual([
-        [true, { anomaly: PR_ITEM }],
-      ]);
-      expect<unknown>(heldOf(items)).toEqual([
-        expect.stringContaining("(none -> awaiting-fix-ci-2, by mallory) is an anomaly"),
-      ]);
-    }),
-  );
-
   effect("the same anomaly says the same on every tick, and the tick goes on", () =>
     Effect.gen(function* () {
       const fake = changesAsked();
@@ -264,6 +245,29 @@ describe.each(FLOWS)("sabotage of address-review's record, in %s", (_, flow) => 
 
       expect(second).toEqual(first);
       expect(fake.comments.length).toBe(comments);
+    }),
+  );
+});
+
+// The recipe's wait on its fix's CI parks on awaiting-fix-ci, which its
+// trigger reads; the document's waits in its run, and reads no such phase.
+describe("sabotage of address-review's park, in the recipe", () => {
+  effect("a forged park on a phase the flow reads is held alone, though nothing reports it", () =>
+    Effect.gen(function* () {
+      const fake = makeFake("approve", { ciJob: true });
+      fake.recordPhase(PR_ITEM, Phases.inRound(Phases.PHASES.pullRequest.awaitingFixCi, 2), {
+        by: "mallory",
+      });
+
+      const items = yield* found(fake, recipe);
+
+      expect(startable(items)).toEqual([]);
+      expect(items.map((one) => [one.key.startsWith(`${PR_ITEM}-anomaly-`), one.data])).toEqual([
+        [true, { anomaly: PR_ITEM }],
+      ]);
+      expect<unknown>(heldOf(items)).toEqual([
+        expect.stringContaining("(none -> awaiting-fix-ci-2, by mallory) is an anomaly"),
+      ]);
     }),
   );
 });

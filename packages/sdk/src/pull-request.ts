@@ -163,9 +163,11 @@ export type MergeOptions = {
 } & Hold;
 
 // How a merge holds: what its record keeps beside the work item and the
-// flow that hold it, such as the pull request a flow document's hold is on.
+// flow that hold it; or, for a flow document's pr.land, inside the run
+// (holdInRun), recording nothing.
 export type Hold = {
   readonly data?: { readonly [key: string]: Json };
+  readonly inRun?: boolean;
 };
 
 // How merge's refusal for a red base begins (baseRed), which mergeHolding
@@ -609,6 +611,67 @@ const holding = (
     ...Option.match(limit, { onNone: () => ({}), onSome: (timeout) => ({ timeout }) }),
   }));
 
+const CI_POLL = Duration.minutes(1);
+
+// What a hold's step names add for a later attempt (mergeHolding's), so its
+// steps are named apart from the first's.
+const holdNamed = (attempt: number, round: number) =>
+  Option.match(
+    Option.liftPredicate(attempt, (count) => count > 1),
+    {
+      onNone: () => `${round}`,
+      onSome: (count) => `${count}.${round}`,
+    },
+  );
+
+// Holds inside the run while the pull request's base is red, as a flow
+// document's pr.land does: a block never parks (ADR 25, decision 11). It
+// reads the base as the recipe's hold does, says so on the pull request once,
+// and reads it again, durably, a minute apart or an eighth of a shorter
+// limit, for at most mergeHoldTimeout, or ciTimeout where that is unset,
+// counted by when each reading was journaled from the first (or from when an
+// earlier run's hold began), so it never holds for ever; past it, it fails
+// with MergeRefused, for a person. Interim: #824 makes review's and
+// re-review's organisms park on the hold.
+const holdInRun = (pullRequest: number, attempt: number) =>
+  Effect.gen(function* () {
+    let since = yield* heldSince(pullRequest);
+
+    for (let round = 1; ; round++) {
+      const named = holdNamed(attempt, round);
+      const check = yield* checkBase(pullRequest, named);
+
+      if (Option.isNone(check.held)) {
+        return;
+      }
+
+      const first = Option.getOrElse(since, () => check.at);
+      since = Option.some(first);
+
+      const { timeout } = yield* Settings.ci;
+      const limit = Option.getOrElse(yield* holdLimit(pullRequest), () => timeout);
+
+      if (check.at - first >= Duration.toMillis(limit)) {
+        return yield* new MergeRefused({
+          pullRequest,
+          reason: `CI on ${check.held.value} stayed red for ${Duration.format(limit)}`,
+        });
+      }
+
+      if (round === 1) {
+        yield* comment(
+          pullRequest,
+          `Holding the merge: CI is failing on \`${check.held.value}\`. It merges once CI there is green again.`,
+        );
+      }
+
+      yield* sleep(
+        `merge-hold-wait-pr-${pullRequest}-${named}`,
+        Duration.min(CI_POLL, Duration.divideUnsafe(limit, 8)),
+      );
+    }
+  });
+
 // Before a merge: while CI on the pull request's base branch is red (baseRed),
 // holds the merge rather than refusing it. The run says so on the pull
 // request, records the hold and parks (Phases.park), which ends the run; the
@@ -620,18 +683,15 @@ const holding = (
 // for a follow-up's fix, it returns at once.
 export const holdWhileBaseRed = (pullRequest: number, attempt = 1, hold: Hold = {}) =>
   Effect.gen(function* () {
+    if (hold.inRun === true) {
+      return yield* holdInRun(pullRequest, attempt);
+    }
+
     // A hold an earlier run of this work item began counts from then.
     let since = yield* heldSince(pullRequest);
 
     for (let round = 1; ; round++) {
-      // A later attempt (mergeHolding's) names its steps apart from the first's.
-      const named = Option.match(
-        Option.liftPredicate(attempt, (count) => count > 1),
-        {
-          onNone: () => `${round}`,
-          onSome: (count) => `${count}.${round}`,
-        },
-      );
+      const named = holdNamed(attempt, round);
 
       const check = yield* checkBase(pullRequest, named);
 
@@ -673,8 +733,6 @@ export const holdWhileBaseRed = (pullRequest: number, attempt = 1, hold: Hold = 
       }
     }
   });
-
-const CI_POLL = Duration.minutes(1);
 
 // Whether the pull request's checks are still pending: a polled reading,
 // journaled, so a replay doesn't ask again.

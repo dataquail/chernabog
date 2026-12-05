@@ -10,15 +10,8 @@
 // a document runs it after its repeat's exit (ADR 25, decision 12), so its
 // step names are the recipe's.
 
-import {
-  Claims,
-  GitHub,
-  NeedsHuman,
-  reportAs,
-  Run,
-  StepFailed,
-  type WorkItem,
-} from "@chernabog/core";
+import { Claims, GitHub, NeedsHuman, reportAs, Run, sleep, type WorkItem } from "@chernabog/core";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -35,7 +28,6 @@ import * as Events from "./events.ts";
 import * as Implement from "./implement.ts";
 import { PHASES } from "./phases.ts";
 import * as Plan from "./plan.ts";
-import * as Resume from "./resume.ts";
 import * as Routing from "./routing.ts";
 import * as Settings from "./settings.ts";
 import * as StatusLabels from "./status-labels.ts";
@@ -119,22 +111,35 @@ export const planSources = {
   ),
 };
 
-// A document's wait on a person's answer to the plan of `round`, which the
-// spec's proposed record holds: the round, and how long a person has. It
-// parks (Plan.awaitAnswer), and the run ends there; a run that takes it up
-// (Plan.documentAnswers) acts on the answer given since, or, with none yet,
-// waits again on the record it took up, which still says when the plan was
-// posted.
+// How often a wait inside the run reads the answer again: every few
+// minutes, or an eighth of a shorter `within`.
+const ANSWER_POLL = Duration.minutes(5);
+
+// A document's wait on a person's answer to the plan of `round`, inside the
+// run: a block never parks (ADR 25, decision 11), so it reads the answer
+// again, durably, until a person gives one, or `within` has passed since the
+// spec's proposed record says the plan was posted, which reads as a timeout.
+// Its readings are bounded too, so a record moved under it can't hold the run
+// for ever. Interim: #825 makes the plan organism park on the answer.
 const documentAnswer = (spec: number, round: number, within: Days) =>
   Effect.gen(function* () {
-    const parking = yield* Resume.parking({ within });
+    const limit = Duration.fromInputUnsafe(within);
+    const every = Duration.min(ANSWER_POLL, Duration.divideUnsafe(limit, 8));
+    const polls = Math.ceil(Duration.toMillis(limit) / Duration.toMillis(every)) + 1;
 
-    return yield* Plan.awaitAnswer(
-      spec,
-      round,
-      within,
-      Option.match(parking, { onNone: () => ({ within }), onSome: (found) => found.data }),
-    );
+    for (let poll = 1; poll <= polls; poll++) {
+      if (poll > 1) {
+        yield* sleep(`plan-${round}-answer-wait-${poll}`, every);
+      }
+
+      const answer = yield* Plan.answerPolled(spec, round, within, poll);
+
+      if (Option.isSome(answer)) {
+        return answer.value;
+      }
+    }
+
+    return "timeout";
   });
 
 // What a person answered, and the plan they answered: the one plan.propose
@@ -237,7 +242,7 @@ export const planBlocks = {
     suits: ON_SPEC,
     fixed: ["within"],
     about:
-      "Parks the run until a person answers the posted plan: approved when the spec carries auto:plan-approved, or changes when a member of the repo comments on it. Nobody answering within `within` goes to a person. It records the spec's proposed phase, with the round, so a run that ends at the park is taken up again once a person answers or the time is up, in the round it parked in.",
+      "Waits inside the run until a person answers the posted plan: approved when the spec carries auto:plan-approved, or changes when a member of the repo comments on it. It reads the answer again, durably, every 5 minutes or an eighth of a shorter `within`, and never parks. Nobody answering within `within` of when the plan was posted raises NeedsHuman, for a person.",
     inputKinds: {
       round: "the round",
       plan: "the plan as posted, from plan.propose",
@@ -275,54 +280,11 @@ export const planBlocks = {
     mustRoute: ["approved", "changes"],
     exhaustive: true,
     waits: true,
-    records: [{ item: "issue", phase: PHASES.issue.proposed }],
-    // A run that takes the wait up acts on the answer given since, in the
-    // round the record names, reading an approved plan from the spec's record.
-    parks: {
-      site: PHASES.issue.proposed,
-      offers: () => Plan.documentAnswers,
-      takeUp: (item: WorkItem, fixed: { readonly within?: Days }) =>
-        Effect.gen(function* () {
-          const spec = yield* Implement.issueOf(item);
-          const within: Days = fixed.within ?? "14 days";
-          const round = Plan.answerRoundOf(item);
-
-          if (Option.isNone(round)) {
-            return yield* new StepFailed({
-              step: "resume-proposed",
-              message: "the work item takes up no answer to a plan",
-            });
-          }
-
-          const answer = yield* answerOrPerson(
-            Effect.gen(function* () {
-              const now = yield* Plan.answerNow(spec, round.value, within);
-
-              if (Option.isSome(now)) {
-                return now.value;
-              }
-
-              return yield* Plan.awaitAnswer(spec, round.value, within);
-            }),
-            within,
-          );
-
-          if (answer !== "approved") {
-            return answered(answer, Option.none());
-          }
-
-          return answered(answer, Option.some(yield* Plan.posted(spec, round.value)));
-        }),
-      round: Plan.answerRoundOf,
-      polls: false,
-    },
     contributes: {
-      // Wakes nothing, and starts nothing: parks.offers takes the plan up.
-      // Kept, deprecated (#694), so a document's plan.awaitAnswer still
-      // validates.
+      // Wakes nothing, and starts nothing: a document's wait on the answer
+      // is inside the run. Kept, deprecated (#694), so a document's
+      // plan.awaitAnswer still validates.
       wakes: Plan.answers.pipe(reportAs("trigger")),
-      wakeEvents: [Events.commentCreated],
-      wakeReads: [{ item: "issue", phases: [PHASES.issue.proposed] }],
     },
   }),
 
