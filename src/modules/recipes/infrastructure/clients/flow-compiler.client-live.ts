@@ -166,9 +166,6 @@ export const positionOf = (text: string, path: string) => {
   });
 };
 
-// The major of a version, which a flow names a package's molecules by.
-const majorOf = (version: string) => Number(version.split(".")[0] ?? "0");
-
 // A package's molecule is the one its package.json lists it as.
 const namedAs = (pkg: string, listed: string, file: MoleculeFile) =>
   Option.match(
