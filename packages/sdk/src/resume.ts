@@ -89,18 +89,17 @@ const noPark = (block: { readonly name: string }) =>
 
 // The block's output for a run that takes up the item it parked (Block.parks),
 // from the record and the world, given what the document gives it under
-// `with`, and what its failures mean.
-export const takeUp = <F, O, A, E, R>(
+// `with`.
+export const takeUp = <F, A, E, R>(
   block: Parking<{
-    readonly takeUp: (item: WorkItem, fixed: F, overrides?: O) => Effect.Effect<A, E, R>;
+    readonly takeUp: (item: WorkItem, fixed: F) => Effect.Effect<A, E, R>;
   }>,
   item: WorkItem,
   fixed: F,
-  overrides?: O,
 ): Effect.Effect<A, E | StepFailed, R> =>
   Option.match(block.parks, {
     onNone: () => Effect.fail(noPark(block)),
-    onSome: (parks) => parks.takeUp(item, fixed, overrides),
+    onSome: (parks) => parks.takeUp(item, fixed),
   });
 
 // The round of the repeat a taken-up item parked in, by its block's say: a

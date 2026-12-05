@@ -22,6 +22,7 @@ import {
 import * as Brand from "effect/Brand";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 
@@ -114,8 +115,41 @@ type Tags<E> = E extends Tagged ? E["_tag"] : never;
 export type Failures<E> = { readonly [Tag in Tags<E>]: Disposition };
 
 // The errors an atom can fail with, each by its tag. It settles none of them:
-// what each means is the organism's.
-export type Raises<E> = ReadonlyArray<Tags<E>>;
+// what each means is the organism's. `Listed` must name every one of E's tags,
+// so a listing never leaves out an error a document would then not say.
+export type Raises<E, Listed extends ReadonlyArray<string> = ReadonlyArray<Tags<E>>> = Listed &
+  ([Exclude<Tags<E>, Listed[number]>] extends [never]
+    ? unknown
+    : { readonly unlisted: Exclude<Tags<E>, Listed[number]> });
+
+// The inner blocks each error came out of, innermost last, as a molecule's
+// calls record them: settling it at the organism names where it failed
+// (`implement.attempt/change.publish/branch.push`), not just the molecule.
+const raisedFrom = new WeakMap<object, string>();
+
+const pathOf = <E>(error: E) =>
+  Option.flatMap(Option.liftPredicate(error, Predicate.isObject), (each) =>
+    Option.fromUndefinedOr(raisedFrom.get(each)),
+  );
+
+// A molecule's call of a block: each error it raises records the block,
+// under the blocks it passed through on the way out.
+export const raisedIn = <A, E, R>(block: string, effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.tapError((error) =>
+      Effect.sync(() => {
+        if (Predicate.isObject(error)) {
+          raisedFrom.set(
+            error,
+            Option.match(pathOf(error), {
+              onNone: () => block,
+              onSome: (inner) => `${block}/${inner}`,
+            }),
+          );
+        }
+      }),
+    ),
+  );
 
 // A block's failure on its way to a person. The scope around the blocks tells
 // them, since what it can tell them depends on what the run got to.
@@ -124,9 +158,22 @@ export class ToPerson extends Schema.TaggedError<ToPerson, { readonly brand: "To
   { reason: Schema.String },
 ) {}
 
+// A person already told why the run stopped: an atom that labelled and
+// commented before it failed raises this, never NeedsHuman, so an organism
+// can say told of it and person of a NeedsHuman nobody has been told of.
+export class PersonTold extends Schema.TaggedError<PersonTold, { readonly brand: "PersonTold" }>()(
+  "PersonTold",
+  { reason: Schema.String },
+) {}
+
+// What an atom raises for a NeedsHuman that comes after it told a person:
+// `Effect.catchTag("NeedsHuman", toldPerson)`.
+export const toldPerson = (told: NeedsHuman) =>
+  Effect.fail(new PersonTold({ reason: told.reason }));
+
 const reasonOf = (error: Tagged) => {
   // Each says why in its reason; its message, as an Error's, is empty.
-  if (error instanceof NeedsHuman || error instanceof Skip) {
+  if (error instanceof NeedsHuman || error instanceof Skip || error instanceof PersonTold) {
     return error.reason;
   }
 
@@ -158,7 +205,12 @@ const failed = (block: string, error: Tagged) => {
     return error;
   }
 
-  return new StepFailed({ step: block, message: reasonOf(error) });
+  const step = Option.match(pathOf(error), {
+    onNone: () => block,
+    onSome: (inner) => `${block}/${inner}`,
+  });
+
+  return new StepFailed({ step, message: reasonOf(error) });
 };
 
 const settled = (block: string, error: Tagged, disposition: Disposition): FlowError | ToPerson => {
@@ -512,7 +564,7 @@ const described = <Input, Output, E extends Tagged, R, Outcomes>(
   name: spec.name,
   // The errors it can fail with, by tag, which its document's organism says
   // the meaning of (ADR 25, decision 2).
-  raises: [...spec.raises].toSorted(),
+  raises: [...new Set(spec.raises)].toSorted(),
   about: spec.about,
   inputKinds: kindsOf(spec.inputKinds),
   outputKinds: outputKindsOf(spec.outputKinds),
@@ -553,6 +605,15 @@ const parksOf = <Input, Output, E, R>(parks: Option.Option<Parks<Input, Output, 
     polls: each.polls,
   }));
 
+// A flow compiled by an SDK from before atoms passes each step's failures
+// beside its input, for the block to settle; an atom settles none, so such a
+// flow would leave them unsaid.
+const settledByOlderFlow = (older: ReadonlyArray<object>) =>
+  older.some((overrides) => Object.keys(overrides).length > 0);
+
+const COMPILED_BEFORE_ATOMS =
+  "this flow was compiled by an older SDK, whose blocks settled their own failures; run chernabog recipes compile";
+
 // An atom (ADR 25): it fails with the typed errors it lists under `raises`
 // and settles none of them, so the organism that uses it, directly or through
 // a molecule, says what each means.
@@ -562,12 +623,22 @@ export const defineAtom = <
   E extends Tagged,
   R,
   const Outcomes extends OutcomeReaders<Output>,
+  const Listed extends ReadonlyArray<Tags<NoInfer<E>>>,
 >(
-  spec: BlockSpec<Input, Output, E, R, Outcomes> & { readonly raises: Raises<NoInfer<E>> },
+  spec: BlockSpec<Input, Output, E, R, Outcomes> & {
+    readonly raises: Raises<NoInfer<E>, Listed>;
+  },
 ) => ({
   ...described(spec),
   parks: parksOf(Option.fromUndefinedOr(spec.parks)),
-  run: (input: Input) => spec.run(input),
+  run: (input: Input, ...older: ReadonlyArray<object>) =>
+    Effect.suspend(() => {
+      if (settledByOlderFlow(older)) {
+        return Effect.die(new Error(COMPILED_BEFORE_ATOMS));
+      }
+
+      return spec.run(input);
+    }),
 });
 
 // What a document says each failure of a stage means: a stage has no table of

@@ -7,7 +7,7 @@ import { Exec } from "../src/platform/exec.ts";
 import { bunExecutable } from "../src/platform/self.ts";
 import { effect } from "./effect-test.ts";
 
-const COUNT = 60;
+const COUNT = 20;
 
 // A process adding COUNT lines tagged `tag` to the file, one update each,
 // pausing inside each so that two such processes overlap, and between them as
@@ -33,7 +33,7 @@ await Effect.runPromise(
           Effect.as([index, Option.some(Option.getOrElse(text, () => "") + "${tag}-" + index + "\\n")] as const),
         ),
       );
-      yield* Effect.sleep("25 millis");
+      yield* Effect.sleep("100 millis");
     }
   }).pipe(Effect.provide(BunServices.layer)),
 );

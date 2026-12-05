@@ -18,7 +18,13 @@ concurrency: 1
 trigger:
   - use: review.requested
   - use: review.waitingElsewhere
-failure: { NeedsHuman: told, NotFound: skip, PullRequestClosed: skip, Skip: skip, StepFailed: fail }
+failure:
+  NeedsHuman: told
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  Skip: skip
+  StepFailed: fail
 steps:
   - id: spec
     use: pr.specGuard
@@ -114,28 +120,36 @@ steps:
 A block fails with typed errors, and settles none of them: what an error means for the flow is the flow's to say, under `failure`, as one of four:
 
 - `person` tells a person why, as the subject does (a comment, `auto:needs-human`), and stops.
-- `told` stops without telling them again, for an error whose block already told a person, such as a claim that found the issue taken by hand.
+- `told` stops without telling anyone, because a person already knows or the flow means to stop quietly.
 - `skip` ends the run skipped: there was nothing to do.
-- `fail` ends the run failed.
+- `fail` ends the run failed. A failure inside a molecule names the block it came from, such as `implement.attempt/change.publish/branch.push`.
 
-`chernabog recipes blocks` lists what each block `raises`. Say what each error means on the step, or on a scope of steps around it: a branch under `on`, a `repeat`, a `forEach`, or the whole flow at its top. The innermost that names an error wins, so the top says what most steps mean and a step or a scope says where it means otherwise:
+`chernabog recipes blocks` lists what each block `raises`. `NeedsHuman` means nobody has been told yet. `PersonTold` means the block told a person itself before it stopped, as `issue.claim` does when it won't take an issue on, `pr.specGuard` when a behavior spec needs a person's approval, and `pr.land` when GitHub refuses the merge. So a flow usually says `NeedsHuman: person` and `PersonTold: told`.
+
+Say what each error means on the step, or on a scope of steps around it: a branch under `on`, a `repeat`, a `forEach`, or the whole flow at its top. The innermost that names an error wins, so the top says what most steps mean and a step or a scope says where it means otherwise. A scope's `failure` sits beside what it scopes, as a step's does:
 
 ```yaml
-failure: { NeedsHuman: person, NotFound: skip, Skip: skip, StepFailed: person }
+failure:
+  NeedsHuman: person
+  NotFound: skip
+  PersonTold: told
+  Skip: skip
+  StepFailed: person
 steps:
   - id: claim
     use: issue.claim
     in: { issue: trigger.issue, queued: trigger.queued }
-    # A claim that can't go on has already told the issue.
-    failure: { NeedsHuman: told }
+  # ...
   - id: ci
+    # CI that never settles goes to a person; nowhere else waits on CI.
+    failure: { CiTimedOut: person }
     repeat:
-      # CI that never settles goes to a person; nowhere else waits on CI.
-      failure: { CiTimedOut: person }
-      ...
+      state: {}
+      steps:
+        # ...
 ```
 
-There is no default. An error a step can raise that nothing around it says is refused, naming the step, the error and every scope it looked in; so is a `failure` entry for an error its step can't raise. A molecule says nothing of failures: what its blocks raise passes through it, and the step that uses it says what each means, like any block's.
+There is no default. An error a step can raise that nothing around it says is refused, naming the step, the error and every scope it looked in. So is an entry for an error nothing in its scope can raise, which catches a misspelling and an entry left behind when its step went. A molecule says nothing of failures: what its blocks raise passes through it, and the step that uses it says what each means, like any block's.
 
 ## Where the work comes from
 
@@ -326,7 +340,14 @@ subject: issue
 start: true
 failureContext:
   pr: [opened.number]
-failure: { CiTimedOut: person, NeedsHuman: person, NotFound: skip, PullRequestClosed: person, PushRejected: person, Skip: skip, StepFailed: person }
+failure:
+  CiTimedOut: person
+  NeedsHuman: person
+  NotFound: skip
+  PullRequestClosed: person
+  PushRejected: person
+  Skip: skip
+  StepFailed: person
 steps:
   - id: claim
     use: hybrid.claim
@@ -439,6 +460,8 @@ A molecule comes from one of two places, and its name says which:
 
 So a package's molecule and the repo's never share a name, nor two packages'. Two files a flow would use by one name, two of the repo's own, are refused, naming both.
 
+`chernabog recipes compile` compiles the molecules a document reaches, nested ones too, then the document. It writes each molecule's module to `.chernabog/flows/molecules/<name>.ts`, which the flow file imports. A problem in a molecule is reported at its line in the molecule's file, a type problem included. A flow is out of date when one of its molecules' modules is. Compiling one document that changes a module several flows share compiles the other documents that import it too, and says why. A module a flow file with no document imports counts as used. A compile of every document, all without problems, removes the modules no flow uses any more, but only files it generated.
+
 ### Majors
 
 A molecule's package releases fixes with semver, and a flow names the major it was written against. One flow may use several majors of one molecule, so a team moves its call sites to a new major one at a time. On different branches they coexist; on one path they would take the same step names, which is refused, as any two uses of a block on one path are. A `0` major is everything before `1.0.0`.
@@ -446,8 +469,6 @@ A molecule's package releases fixes with semver, and a flow names the major it w
 The flow's plan records each molecule it reaches, at each major: the version it resolved to, a hash of its contract (its inputs and their types, its outcomes, what each leaves to do, the subjects it suits, what it raises and its step names) and a hash of its body (its steps, and the body hashes of the molecules it uses). The plan's hash covers the flow and those body hashes, so a fix to a molecule is a new plan of exactly the flows that use it, which `chernabog trust` shows before the daemon runs it, and a release that changes no body is the same plan.
 
 A contract may grow within a major, never break. A new outcome a caller needn't route, an error it no longer raises, or a new description grows it. A new input, an input of another type, an outcome gone or one a caller must now route, a new error, new step names, or something new it leaves to do breaks it, and a change like that is released as a new major.
-
-`chernabog recipes compile` compiles the molecules a document reaches, nested ones too, then the document. It writes each molecule's module to `.chernabog/flows/molecules/`, named from the name a flow uses it by (`acme-ci+change.publish@2.ts`, or `deploy.smoke.ts` for the repo's own), which the flow file imports. A problem in a molecule is reported at its line in the molecule's file, a type problem included. A flow is out of date when one of its molecules' modules is. A compile of every document, all without problems, removes the modules no flow uses any more, but only files it generated.
 
 A molecule never ends a run, parks, says what an error means or loops: its caller does. A run records a step inside a molecule under its call, `attempt/published/gate`. The dashboard draws a step that uses a molecule as one box, in the state the molecule came back in, with a toggle that opens it into a frame of the molecule's steps; a run's page opens it while the run is in it or failed in it, so the step it's at shows.
 

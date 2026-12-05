@@ -102,6 +102,15 @@ const named = (step: Step, id: string) => Compose.isUse(step) && step.id === id;
 
 const withSteps = (doc: Doc, steps: ReadonlyArray<Step>): Doc => ({ ...doc, steps });
 
+// The document with its flow-wide failure: saying nothing of the errors
+// named, which steps taken out of it were all that raised.
+const unsaying = (doc: Doc, tags: ReadonlyArray<string>): Doc => ({
+  ...doc,
+  failure: Object.fromEntries(
+    Object.entries(doc.failure ?? {}).filter(([tag]) => !tags.includes(tag)),
+  ),
+});
+
 // The document with the step changed.
 const changing = (doc: Doc, id: string, change: (step: UseStep) => UseStep): Doc =>
   withSteps(
@@ -1444,7 +1453,7 @@ describe("tsc on a document's flow file", () => {
     ).toEqual([
       {
         path: "steps[0].failure.CiTimedOut",
-        message: "issue.claim can't raise CiTimedOut: it raises NeedsHuman, Skip, StepFailed",
+        message: "issue.claim can't raise CiTimedOut: it raises PersonTold, Skip, StepFailed",
       },
     ]);
   });
@@ -1462,7 +1471,7 @@ describe("tsc on a document's flow file", () => {
   rejected(
     "a merge with no approval",
     {
-      ...review,
+      ...unsaying(review, ["NeedsHuman"]),
       steps: [
         {
           id: "land",
@@ -1640,7 +1649,17 @@ describe("a document with a loop and lanes", () => {
         (step) => named(step, "progress") || named(step, "closed"),
       );
 
-      expect(messages(withRound(reading))).toEqual([RUNS_OFF]);
+      // Only the round's other steps raised these.
+      const unsaid = [
+        "CiTimedOut",
+        "NotFound",
+        "NothingCommitted",
+        "PersonTold",
+        "PullRequestClosed",
+        "PushRejected",
+      ];
+
+      expect(messages(unsaying(withRound(reading), unsaid))).toEqual([RUNS_OFF]);
     });
 
     test("a wait that may not run", () => {
@@ -1810,7 +1829,9 @@ describe("a document with a loop and lanes", () => {
   });
 
   test("refuses next outside a loop", () => {
-    expect(messages({ ...withSteps(implement, [{ next: {} }]), failureContext: {} })).toEqual([
+    const { failure: _, ...unscoped } = implement;
+
+    expect(messages({ ...withSteps(unscoped, [{ next: {} }]), failureContext: {} })).toEqual([
       "next means something only inside a repeat",
     ]);
   });
@@ -2327,7 +2348,15 @@ describe("the order a document's blocks run in", () => {
     expect(Compose.check(lane((steps) => steps.filter((step) => !named(step, "gate"))))).toEqual(
       [],
     );
-    expect(Compose.check(lane((steps) => steps.filter((step) => !named(step, "ci"))))).toEqual([]);
+    expect(
+      Compose.check(
+        unsaying(
+          lane((steps) => steps.filter((step) => !named(step, "ci"))),
+          // Only its CI step could time out.
+          ["CiTimedOut"],
+        ),
+      ),
+    ).toEqual([]);
   });
 
   test("names only blocks that exist", () => {
@@ -2626,26 +2655,9 @@ describe("generate", () => {
 });
 
 describe("settling what an atom raises", () => {
-  // An atom that fails with the error, and settles it as the table says.
+  // A step that fails with the error, settled as the table says.
   const settling = <E extends { readonly _tag: string }>(error: E, table: Blocks.Failures<E>) =>
-    Blocks.settle(
-      "test.atom",
-      Blocks.defineAtom({
-        name: "test.atom",
-        about: "",
-        inputKinds: {},
-        outputKinds: "",
-        outcomeKinds: {},
-        inputs: {},
-        run: (_: Record<never, never>) => Effect.fail(error),
-        // What it raises is a listing's, which settling doesn't read.
-        raises: [],
-        outcomes: {},
-        mustRoute: [],
-        contributes: {},
-      }).run({}),
-      table,
-    ).pipe(Effect.flip);
+    Blocks.settle("test.atom", Effect.fail(error), table).pipe(Effect.flip);
 
   const reasonOf = (failure: FlowError | Blocks.ToPerson) =>
     Option.getOrElse(
@@ -2681,6 +2693,43 @@ describe("settling what an atom raises", () => {
     Effect.gen(function* () {
       const error = new NeedsHuman({ reason: "already said" });
       expect(yield* settling(error, { NeedsHuman: "told" })).toBe(error);
+    }),
+  );
+
+  effect("told of PersonTold stops with its reason, as a person's", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* settling(new Blocks.PersonTold({ reason: "labelled and said why" }), {
+          PersonTold: "told",
+        }),
+      ).toEqual(new NeedsHuman({ reason: "labelled and said why" }));
+    }),
+  );
+
+  effect("refuses the failures a flow compiled before atoms passes its step", () =>
+    Effect.gen(function* () {
+      const atom = Blocks.defineAtom({
+        name: "test.older",
+        about: "",
+        inputKinds: { issue: "" },
+        outputKinds: "",
+        outcomeKinds: {},
+        inputs: { issue: "required" },
+        run: (input: { readonly issue: number }) => Effect.succeed(input.issue),
+        raises: [],
+        outcomes: {},
+        mustRoute: [],
+        contributes: {},
+      });
+
+      // As such a flow calls it: the step's failures beside its input.
+      expect(yield* atom.run({ issue: 3 })).toBe(3);
+      expect(yield* atom.run({ issue: 3 }, {})).toBe(3);
+
+      const exit = yield* Effect.exit(atom.run({ issue: 3 }, { NeedsHuman: "told" }));
+
+      expect(String(exit)).toContain("this flow was compiled by an older SDK");
+      expect(String(exit)).toContain("chernabog recipes compile");
     }),
   );
 
@@ -2736,6 +2785,20 @@ describe("settling what an atom raises", () => {
       raises: ["CiTimedOut", "NeedsHuman", "Skip", "StepFailed"],
     });
 
+    const unlisted = Blocks.defineAtom({
+      ...pushing,
+      name: "unlisted",
+      // @ts-expect-error -- the test: PushRejected is left out.
+      raises: ["NeedsHuman", "NothingCommitted", "Skip", "StepFailed"],
+    });
+
+    const empty = Blocks.defineAtom({
+      ...pushing,
+      name: "empty",
+      // @ts-expect-error -- the test: it raises five errors, and lists none.
+      raises: [],
+    });
+
     const complete = Blocks.settle("push", push.run({ issue: 3 }), {
       NeedsHuman: "person",
       NothingCommitted: "person",
@@ -2762,7 +2825,12 @@ describe("settling what an atom raises", () => {
       CiTimedOut: "person",
     });
 
-    expect([push.name, stale.name]).toEqual(["push", "stale"]);
+    expect([push.name, stale.name, unlisted.name, empty.name]).toEqual([
+      "push",
+      "stale",
+      "unlisted",
+      "empty",
+    ]);
     expect([complete, missing, extra]).toHaveLength(3);
   });
 });

@@ -21,11 +21,19 @@ trigger:
     with: { labels: [eligible, ship] }
 failureContext:
   pr: [adopted.number, opened.number]
-failure: { CiTimedOut: person, NeedsHuman: person, NotFound: skip, NothingCommitted: person, PullRequestClosed: person, PushRejected: person, Skip: skip, StepFailed: person }
+failure:
+  CiTimedOut: person
+  NeedsHuman: person
+  NotFound: skip
+  NothingCommitted: person
+  PersonTold: told
+  PullRequestClosed: person
+  PushRejected: person
+  Skip: skip
+  StepFailed: person
 steps:
   - id: claim
     use: issue.claim
-    failure: { NeedsHuman: told }
     in: { issue: trigger.issue, queued: trigger.queued }
     with: { adopt: true }
     on:
@@ -111,7 +119,13 @@ concurrency: 1
 trigger:
   - use: review.requested
   - use: review.waitingElsewhere
-failure: { NeedsHuman: told, NotFound: skip, PullRequestClosed: skip, Skip: skip, StepFailed: fail }
+failure:
+  NeedsHuman: told
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  Skip: skip
+  StepFailed: fail
 steps:
   - id: spec
     use: pr.specGuard
@@ -149,7 +163,13 @@ concurrency: 1
 trigger:
   - use: review.requested
   - use: review.waitingElsewhere
-failure: { NeedsHuman: told, NotFound: skip, PullRequestClosed: skip, Skip: skip, StepFailed: fail }
+failure:
+  NeedsHuman: told
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  Skip: skip
+  StepFailed: fail
 steps:
   - id: spec
     use: pr.specGuard
@@ -191,7 +211,13 @@ subject: pull-request
 concurrency: 1
 trigger:
   - use: review.requestedAgain
-failure: { NeedsHuman: told, NotFound: skip, PullRequestClosed: skip, Skip: skip, StepFailed: fail }
+failure:
+  NeedsHuman: told
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  Skip: skip
+  StepFailed: fail
 steps:
   - id: spec
     use: pr.specGuard
@@ -265,11 +291,19 @@ gate: usage
 concurrency: 1
 trigger:
   - use: review.changesRequested
-failure: { CiTimedOut: person, NeedsHuman: person, NotFound: skip, PullRequestClosed: skip, PushRejected: person, Skip: skip, StepFailed: person }
+failure:
+  CiTimedOut: person
+  NeedsHuman: person
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  PushRejected: person
+  Skip: skip
+  StepFailed: person
 steps:
   - id: spec
     use: pr.specGuard
-    failure: { NeedsHuman: told, StepFailed: fail }
+    failure: { StepFailed: fail }
     in: { pr: trigger.pr }
   - id: asked
     use: review.changesAsked
@@ -354,7 +388,13 @@ gate: usage
 concurrency: 1
 trigger:
   - use: pr.conflicting
-failure: { CiTimedOut: person, NeedsHuman: person, PullRequestClosed: skip, PushRejected: person, Skip: skip, StepFailed: person }
+failure:
+  CiTimedOut: person
+  NeedsHuman: person
+  PullRequestClosed: skip
+  PushRejected: person
+  Skip: skip
+  StepFailed: person
 steps:
   - id: worktree
     use: author.worktree
@@ -476,7 +516,14 @@ subject: issue
 start: true
 failureContext:
   pr: [opened.number]
-failure: { CiTimedOut: person, NeedsHuman: person, NotFound: skip, PullRequestClosed: person, PushRejected: person, Skip: skip, StepFailed: person }
+failure:
+  CiTimedOut: person
+  NeedsHuman: person
+  NotFound: skip
+  PullRequestClosed: person
+  PushRejected: person
+  Skip: skip
+  StepFailed: person
 steps:
   - id: claim
     use: hybrid.claim
@@ -534,12 +581,12 @@ gate: usage
 concurrency: 1
 trigger:
   - use: plan.queued
-failure: { NeedsHuman: person, NotFound: skip, Skip: skip, StepFailed: person }
+failure: { NeedsHuman: person, NotFound: skip, PersonTold: told, Skip: skip, StepFailed: person }
 steps:
   - id: claim
     use: issue.claim
     in: { issue: trigger.issue, queued: trigger.queued }
-    failure: { NeedsHuman: told, StepFailed: fail }
+    failure: { StepFailed: fail }
   - id: rounds
     repeat:
       state: { changes: plan.changes }
@@ -599,7 +646,16 @@ gate: usage
 concurrency: 1
 trigger:
   - use: epic.queued
-failure: { CiTimedOut: person, NeedsHuman: told, NotFound: skip, NothingCommitted: person, PullRequestClosed: person, PushRejected: person, Skip: skip, StepFailed: fail }
+failure:
+  CiTimedOut: person
+  NeedsHuman: told
+  NotFound: skip
+  NothingCommitted: person
+  PersonTold: told
+  PullRequestClosed: person
+  PushRejected: person
+  Skip: skip
+  StepFailed: fail
 steps:
   - id: claimed
     use: epic.claim
@@ -790,7 +846,13 @@ concurrency: 1
 trigger:
   - use: review.requested
   - use: review.waitingElsewhere
-failure: { NeedsHuman: told, NotFound: skip, PullRequestClosed: skip, Skip: skip, StepFailed: fail }
+failure:
+  NeedsHuman: told
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  Skip: skip
+  StepFailed: fail
 steps:
   - id: which
     stage: which-pr

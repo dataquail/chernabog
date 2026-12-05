@@ -1896,9 +1896,24 @@ const walkOrder = (ordering: Ordering, items: ReadonlyArray<Placed>, way: Way): 
     });
   }
 
-  const everyOutcome = Object.keys(block.outcomes).every((key) => key in (step.on ?? {}));
+  // Each outcome it doesn't route goes on to the steps after it, having done
+  // what a molecule's way out by it did; a block that may come to none of
+  // its outcomes goes on as it entered.
+  const unrouted = Object.keys(block.outcomes).filter((key) => !(key in (step.on ?? {})));
 
-  if (!(block.exhaustive && everyOutcome)) {
+  for (const outcome of unrouted) {
+    const closed = Option.getOrElse(
+      Record.get(block.closesOn, outcome),
+      (): ReadonlyArray<string> => [],
+    );
+
+    walkOrder(ordering, rest, {
+      ...entered,
+      open: new Map([...entered.open].filter(([what]) => !closed.includes(what))),
+    });
+  }
+
+  if (!block.exhaustive) {
     walkOrder(ordering, rest, entered);
   }
 
@@ -2726,6 +2741,65 @@ type FailuresWalk = (
   scopes: ReadonlyArray<FailureScope>,
 ) => void;
 
+// The errors any step in the steps can raise, deep in their scopes too.
+const raisedWithin = (library: Library, steps: ReadonlyArray<Step>): ReadonlyArray<string> => [
+  ...new Set(
+    steps.flatMap((step): ReadonlyArray<string> => {
+      if (isUse(step) || isStage(step)) {
+        return [
+          ...raisedBy(library, step),
+          ...Object.values(step.on ?? {}).flatMap((branch) => raisedWithin(library, branch.steps)),
+        ];
+      }
+
+      return raisedWithin(library, inside(step));
+    }),
+  ),
+];
+
+// Every error a document could name: what any block, molecule or stage raises.
+const errorNames = (library: Library) => [
+  ...new Set([
+    ...STAGE_FAILURES,
+    ...[...Object.keys(catalogue), ...Object.keys(library)].flatMap((name) =>
+      Option.match(blockNamed(library, name), {
+        onNone: (): ReadonlyArray<string> => [],
+        onSome: (block) => block.raises,
+      }),
+    ),
+  ]),
+];
+
+// A scope's table names only errors a step in it can raise: one it can't is
+// stale, or misspelled.
+const checkScopeSaid = (
+  checking: Checking,
+  said: FailureSaid,
+  steps: ReadonlyArray<Step>,
+  at: string,
+) => {
+  checkSaid(checking, said, at);
+
+  const raised = raisedWithin(checking.library, steps);
+  const errors = errorNames(checking.library);
+
+  for (const tag of Object.keys(said).filter((each) => !raised.includes(each))) {
+    say(
+      checking,
+      `${at}.${tag}`,
+      Option.match(
+        Option.liftPredicate(tag, (each) => errors.includes(each)),
+        {
+          onNone: () =>
+            `no error is named ${tag}; ${pointing(tag, errors, "chernabog recipes blocks lists what each block raises")}`,
+          onSome: () =>
+            `nothing here can raise ${tag}: its steps raise ${listed(raised, "nothing")}`,
+        },
+      ),
+    );
+  }
+};
+
 const checkScopeFailures = (
   checking: Checking,
   walk: FailuresWalk,
@@ -2734,7 +2808,7 @@ const checkScopeFailures = (
   at: string,
 ) => {
   if (isRepeat(step)) {
-    checkSaid(checking, step.failure ?? {}, `${at}.failure`);
+    checkScopeSaid(checking, step.failure ?? {}, step.repeat.steps, `${at}.failure`);
     walk(step.repeat.steps, `${at}.repeat.steps`, [
       ...scopes,
       { where: `on the repeat ${step.id}`, said: step.failure ?? {} },
@@ -2742,7 +2816,7 @@ const checkScopeFailures = (
   }
 
   if (isForEach(step)) {
-    checkSaid(checking, step.failure ?? {}, `${at}.failure`);
+    checkScopeSaid(checking, step.failure ?? {}, step.steps, `${at}.failure`);
     walk(step.steps, `${at}.steps`, [
       ...scopes,
       { where: `on the forEach ${step.id}`, said: step.failure ?? {} },
@@ -2760,7 +2834,12 @@ const checkFailures =
         checkStepFailures(checking, step, scopes, at);
 
         for (const [outcome, branch] of Object.entries(step.on ?? {})) {
-          checkSaid(checking, branch.failure ?? {}, `${at}.on.${outcome}.failure`);
+          checkScopeSaid(
+            checking,
+            branch.failure ?? {},
+            branch.steps,
+            `${at}.on.${outcome}.failure`,
+          );
           checkFailures(checking)(branch.steps, `${at}.on.${outcome}.steps`, [
             ...scopes,
             { where: `on ${step.id}'s ${outcome} branch`, said: branch.failure ?? {} },
@@ -2902,10 +2981,13 @@ export const check = (
   });
   checkFailureContext(checking, document, subject.value.failureContext);
   checkSaid(checking, document.failure ?? {}, "failure");
+  checkScopeSaid(checking, document.failure ?? {}, document.steps, "failure");
   checkFailures(checking)(document.steps, "steps", [flowScope(document)]);
   checkOrder(checking, document);
 
-  for (const problem of resumesOf(document, checking.library).problems) {
+  // Parks compared by what their steps' scopes say too, as a run settles them.
+  for (const problem of resumesOf(withFailuresSaid(document, checking.library), checking.library)
+    .problems) {
     checking.problems.push(problem);
   }
 
@@ -3017,7 +3099,7 @@ A reference under in, summary or reason is a step's id, for its whole output, or
 
 A block suits only the subjects its listing says, after suits; a document may use only those that suit its subject, and chernabog recipes blocks --subject <subject> lists only them and the sources for it.
 
-A flow says what each error a step raises means, by its listing's raises: person tells a person and stops, told stops because a person already knows, skip ends with nothing to do, fail ends failed. Say it as failure: { <error>: <one of those> } on the step, or on a scope of steps around it: a branch under on, a repeat, a forEach, or the whole flow at its top. The innermost that names an error wins, and an error nothing says is refused.
+A flow says what each error a step raises means, by its listing's raises: person tells a person and stops, told stops without telling anyone (say it of PersonTold, which a block raises once it told a person itself; NeedsHuman means nobody has been told), skip ends with nothing to do, fail ends failed. Say it as failure: { <error>: <one of those> } on the step, or on a scope of steps around it: a branch under on, a repeat, a forEach, or the whole flow at its top. The innermost that names an error wins, and an error nothing says is refused.
 
 A compiled flow runs once the flow file is on the default branch and a persona's flows in machine config list it.
 
@@ -3298,6 +3380,9 @@ type Calling = {
   readonly input: string;
   readonly fixed: string;
   readonly settling: Option.Option<FailureSaid>;
+  // Whether it is a molecule's call, which records the block an error came
+  // out of for its organism's settling to name.
+  readonly inMolecule: boolean;
 };
 
 const emitCall = (
@@ -3316,8 +3401,17 @@ const emitCall = (
 
   const called = calledAs(running, block, calling.input, calling.fixed);
 
+  // An organism settles the step; a molecule records the block an error came
+  // out of, which its organism's settling names.
   const settled = Option.match(calling.settling, {
-    onNone: () => called,
+    onNone: () =>
+      Option.getOrElse(
+        Option.liftPredicate(
+          `Blocks.raisedIn(${printJson(step.use)}, ${called})`,
+          () => calling.inMolecule,
+        ),
+        () => called,
+      ),
     onSome: (said) => `settle(${printJson(step.use)}, ${called}, ${printJson(said)})`,
   });
 
@@ -3360,7 +3454,13 @@ const emitUse = (
   const { remembered } = emitting;
 
   return [
-    ...emitCall(step, { input, fixed, settling }, round, indent, running),
+    ...emitCall(
+      step,
+      { input, fixed, settling, inMolecule: !emitting.settles },
+      round,
+      indent,
+      running,
+    ),
     ...emitRemembered(remembered, step.id, indent),
     ...branchesOf(step).flatMap(([outcome, branch]) =>
       emitBranch(remembered, step, outcome, branch, round, indent, bodyOf(outcome, branch)),
@@ -3750,8 +3850,9 @@ type Branched = {
 };
 
 // What each error the step can raise means for the flow, as its organism
-// says it there.
-type Failing = { readonly failure: Wiring };
+// says it there. A plan from before organisms said failures, as the
+// dashboard may still hold, has none.
+type Failing = { readonly failure?: Wiring };
 
 const failureAt = (step: CallStep): Wiring => step.failure ?? {};
 

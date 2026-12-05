@@ -45,7 +45,13 @@ steps:
         steps:
           - end: done
             summary: review.changesAsked
-failure: { NeedsHuman: told, NotFound: skip, PullRequestClosed: skip, Skip: skip, StepFailed: fail }
+failure:
+  NeedsHuman: told
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  Skip: skip
+  StepFailed: fail
 `;
 
 // An Effect stage of a repo's own, in .chernabog/stages/.
@@ -968,6 +974,16 @@ describe("FlowCompilerClientLive's phases across the flows", () => {
 
         yield* compiler.writeModule(root, "a.ts", "// Generated from the molecule a; ...\n");
         yield* fs.writeFileString(`${root}/.chernabog/flows/molecules/mine.ts`, "// a person's\n");
+        yield* fs.makeDirectory(`${root}/.chernabog/flows/molecules/folder.ts`);
+
+        yield* fs.writeFileString(
+          `${root}/.chernabog/flows/review.ts`,
+          "import { a } from \"./molecules/a.ts\";\nimport { b } from './molecules/b.ts';\n",
+        );
+
+        expect(yield* compiler.flowImports(root)).toEqual([
+          { flow: "review", modules: ["a.ts", "b.ts"] },
+        ]);
 
         expect(yield* compiler.writtenModule(root, "a.ts")).toEqual(
           Option.some("// Generated from the molecule a; ...\n"),
@@ -978,6 +994,71 @@ describe("FlowCompilerClientLive's phases across the flows", () => {
 
         expect(yield* compiler.writtenModule(root, "a.ts")).toEqual(Option.none());
         expect(yield* compiler.generatedModules(root)).toEqual([]);
+      }).pipe(Effect.provide(Layer.fresh(FlowCompilerClientLive))),
+    TIMEOUT,
+  );
+
+  atHome(
+    "says a molecule a package lists but doesn't have, at its package.json",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* organismCheckout({ typescript: false, recipes: false });
+        const pkg = `${root}/.chernabog/node_modules/@acme/molecules`;
+
+        yield* fs.makeDirectory(pkg, { recursive: true });
+
+        yield* fs.writeFileString(
+          `${pkg}/package.json`,
+          printJson({
+            name: "@acme/molecules",
+            version: "1.0.0",
+            chernabog: {
+              molecules: { "acme.gone": { description: "gone", file: "molecules/gone.yaml" } },
+            },
+          }),
+        );
+
+        yield* fs.writeFileString(
+          `${root}/.chernabog/package.json`,
+          printJson({ name: "demo", dependencies: { "@acme/molecules": "1.0.0" } }),
+        );
+
+        const compiled = yield* compiledIn(root);
+
+        expect(compiled.problems.map(({ file, path: at }) => [file, at])).toEqual([
+          [
+            ".chernabog/node_modules/@acme/molecules/package.json",
+            "chernabog.molecules.acme.gone.file",
+          ],
+        ]);
+      }).pipe(Effect.provide(Layer.fresh(FlowCompilerClientLive))),
+    TIMEOUT,
+  );
+
+  atHome(
+    "compiles a document alone with an SDK whose Molecules it can't use",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* checkout({ review: REVIEW_DOCUMENT }, { typescript: false });
+        const sdk = `${root}/.chernabog/node_modules/@chernabog/sdk`;
+        const real = yield* fs.realPath(sdk);
+
+        // The SDK, but for a Molecules of another shape.
+        yield* fs.remove(sdk);
+        yield* fs.makeDirectory(sdk, { recursive: true });
+        yield* fs.writeFileString(`${sdk}/package.json`, printJson({ name: "@chernabog/sdk" }));
+
+        yield* fs.writeFileString(
+          `${sdk}/index.ts`,
+          `export * from ${printJson(`${real}/index.ts`)};\nexport const Molecules = { compileFlow: "not a function" };\n`,
+        );
+
+        const compiled = yield* (yield* FlowCompilerClient).compile(root, "review");
+
+        expect(compiled.problems).toEqual([]);
+        expect(Option.isSome(compiled.source)).toBe(true);
       }).pipe(Effect.provide(Layer.fresh(FlowCompilerClientLive))),
     TIMEOUT,
   );

@@ -465,6 +465,131 @@ steps:
     }),
   );
 
+  // A molecule that implements the issue and hands its pull request off, but
+  // only when it opened as a draft.
+  const MAYBE_HANDED = `
+molecule: attempt.maybe
+about: Implements the issue, handing a draft pull request off.
+input: { issue: IssueNumber, queued: queued, branch: BranchName, base: Option<BaseBranch> }
+outcomes:
+  asked: what the agent asked
+  opened: the change
+steps:
+  - id: attempt
+    use: implement.attempt
+    in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
+    on:
+      questions:
+        as: asked
+        steps:
+          - return: asked
+            with: { outcome: asked.outcome }
+      opened:
+        as: work
+        steps:
+          - id: handedOff
+            use: issue.handOff
+            if: work.pr.draft
+            in: { issue: input.issue, pr: work.pr, outcome: work.outcome }
+  - return: opened
+`;
+
+  effect("a step that may not run does nothing on the way out past it", () =>
+    Effect.gen(function* () {
+      const modules = Result.getOrThrow(
+        Molecules.compileMolecules([...(yield* layers).molecules, MAYBE_HANDED].map(moleculeOf)),
+      );
+
+      const contract = modules.find((each) => each.name === "attempt.maybe")?.contract;
+
+      expect(contract?.closes).toEqual([]);
+      expect(contract?.closesOn).toEqual({ asked: [], opened: [] });
+    }),
+  );
+
+  effect("an outcome a step leaves unrouted does what its way out does", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      const handed = `
+molecule: attempt.handed
+about: Implements the issue and hands its pull request off.
+input: { issue: IssueNumber, queued: queued, branch: BranchName, base: Option<BaseBranch> }
+outcomes:
+  asked: what the agent asked
+  handed: the hand-off
+steps:
+  - id: attempt
+    use: implement.attempt
+    in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
+    on:
+      questions:
+        as: asked
+        steps:
+          - return: asked
+            with: { outcome: asked.outcome }
+      opened:
+        as: work
+        steps:
+          - id: handedOff
+            use: issue.handOff
+            in: { issue: input.issue, pr: work.pr, outcome: work.outcome }
+  - return: handed
+`;
+
+      // Its handed way out falls through to the return, having handed off.
+      const outer = `
+molecule: attempt.outer
+about: Implements the issue through attempt.handed.
+input: { issue: IssueNumber, queued: queued, branch: BranchName, base: Option<BaseBranch> }
+outcomes:
+  asked: what the agent asked
+  handed: the hand-off
+steps:
+  - id: inner
+    use: attempt.handed
+    in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
+    on:
+      asked:
+        as: asked
+        steps:
+          - return: asked
+            with: { outcome: asked.outcome }
+  - return: handed
+`;
+
+      const modules = Result.getOrThrow(
+        Molecules.compileMolecules([...sources.molecules, handed, outer].map(moleculeOf)),
+      );
+
+      expect(modules.find((each) => each.name === "attempt.outer")?.contract.closesOn).toEqual({
+        asked: [],
+        handed: ["hand-off"],
+      });
+    }),
+  );
+
+  effect("says a molecule document that names no molecule at its own file", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      const nameless = Molecules.compileFlow({
+        document: jsonOf(sources.organism),
+        molecules: [
+          ...sources.molecules.map((text, index) => ({
+            origin: `m${index}.yaml`,
+            contents: jsonOf(text),
+          })),
+          { origin: "typo.yaml", contents: jsonOf(MAYBE_HANDED.replace("molecule:", "molecul:")) },
+        ],
+      });
+
+      expect(Result.getFailure(nameless)).toEqual(
+        Option.some([expect.objectContaining({ origin: "typo.yaml", path: "molecule" })]),
+      );
+    }),
+  );
+
   effect("a chart collapses a molecule into one box, its outcomes its edges", () =>
     Effect.gen(function* () {
       const { plan } = yield* loaded;
@@ -761,6 +886,73 @@ steps:
         expect(asked.status).toBe("needs-human");
       }),
     60_000,
+  );
+
+  // The agent leaves its work uncommitted, so the push inside change.publish,
+  // inside implement.attempt, raises NeedsHuman.
+  const leavesUncommitted = () => {
+    const fake = queued();
+    fake.author.leaves.push("?? a.ts");
+
+    return fake;
+  };
+
+  effect(
+    "tells a person once of what a block inside a molecule raises",
+    () =>
+      Effect.gen(function* () {
+        const flow = (yield* loaded).default;
+        const run = yield* observe(flow, "implement", leavesUncommitted, IMPLEMENT_WORK_ITEM);
+
+        expect(run.status).toBe("needs-human");
+        expect(run.comments.filter((comment) => comment.includes("left uncommitted"))).toHaveLength(
+          1,
+        );
+      }),
+    60_000,
+  );
+
+  effect(
+    "names the block inside a molecule that failed, not only the molecule",
+    () =>
+      Effect.gen(function* () {
+        const sources = yield* layers;
+
+        const failing = sources.organism.replace(
+          "    use: implement.attempt\n",
+          "    use: implement.attempt\n    failure: { NeedsHuman: fail }\n",
+        );
+
+        const flow = (yield* loadedFrom({ ...sources, organism: failing })).default;
+        const run = yield* observe(flow, "implement", leavesUncommitted, IMPLEMENT_WORK_ITEM);
+
+        expect(run.status).toBe("failed");
+        expect(run.summary).toContain("implement.attempt/change.publish/branch.push");
+      }),
+    60_000,
+  );
+
+  effect("refuses an error a scope names that nothing in it raises, or no error has", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      const misspelt = sources.organism.replace(
+        "  NeedsHuman: person\n",
+        "  NeedHuman: person\n  NeedsHuman: person\n",
+      );
+
+      const stale = sources.organism.replace(
+        "      questions:\n        as: asked\n",
+        "      questions:\n        as: asked\n        failure: { CiTimedOut: person }\n",
+      );
+
+      expect(problemsOf(sources, [], misspelt)).toContain(
+        "failure.NeedHuman: no error is named NeedHuman; did you mean NeedsHuman?",
+      );
+      expect(problemsOf(sources, [], stale)).toContain(
+        "steps[1].on.questions.failure.CiTimedOut: nothing here can raise CiTimedOut: its steps raise",
+      );
+    }),
   );
 
   effect(

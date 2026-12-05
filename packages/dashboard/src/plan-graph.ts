@@ -187,15 +187,6 @@ export const nodeById = (
   molecules: PlanMolecules = {},
 ): Option.Option<PlanNode> => Arr.findFirst(everyNode(steps, molecules), (node) => node.id === id);
 
-// The ids of the steps in `steps`, at any depth, that use a molecule.
-export const moleculeCalls = (
-  steps: ReadonlyArray<PlanNode>,
-  molecules: PlanMolecules,
-): ReadonlyArray<string> =>
-  everyNode(steps, molecules)
-    .filter((node) => Option.isSome(FlowPlans.stepsCalled(molecules, node)))
-    .map((node) => node.id);
-
 // A node on the run and what it holds: its branches' steps, and what a view
 // draws inside it (an if's steps, a repeat's latest round, a forEach's body).
 const onPlanNodes = (nodes: ReadonlyArray<NodeOnPlan>): ReadonlyArray<NodeOnPlan> =>

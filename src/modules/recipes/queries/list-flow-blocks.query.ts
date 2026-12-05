@@ -47,7 +47,7 @@ const CatalogueBlock = Schema.Struct({
   failures: Schema.optionalKey(Kinds),
   // The errors it can raise, whose meaning its organism says; none from an SDK
   // from before atoms.
-  raises: Schema.optionalKey(Schema.Array(Schema.String)),
+  raises: Schema.optionalKey(Schema.UniqueArray(Schema.String)),
   before: Schema.Array(Schema.String),
   needs: Schema.Array(Schema.String),
   opens: Schema.Array(Schema.String),

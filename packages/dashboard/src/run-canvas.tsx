@@ -23,7 +23,6 @@ import {
   SAID,
   Toggle,
   useArrows,
-  useOpen,
   whatCalls,
 } from "./plan-canvas.tsx";
 import { outcomeNode } from "./plan-graph.ts";
@@ -422,18 +421,31 @@ export const RunCanvas = ({
     [run, atLine, picked],
   );
 
-  // Open where the run is in a molecule or failed in one, but for the calls
-  // a person toggled.
-  const { onToggle, open: toggled } = useOpen();
+  // Open where the run is in a molecule, failed in one, or at the place
+  // shown, but for the calls a person opened or closed, which stay as they
+  // left them as the run moves on, until another run is shown.
+  const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
+
+  useEffect(() => {
+    setChosen(new Map());
+  }, [runId]);
 
   const open = useMemo((): Open => {
-    const auto = openWhereRun(run);
+    const auto = openWhereRun(
+      run,
+      Option.liftPredicate(atLine, (key) => key !== ""),
+    );
 
-    return new Set([
-      ...[...auto].filter((key) => !toggled.has(key)),
-      ...[...toggled].filter((key) => !auto.has(key)),
-    ]);
-  }, [run, toggled]);
+    return new Set(
+      [...new Set([...auto, ...chosen.keys()])].filter((key) =>
+        Option.getOrElse(Option.fromUndefinedOr(chosen.get(key)), () => auto.has(key)),
+      ),
+    );
+  }, [run, atLine, chosen]);
+
+  const onToggle = (key: string) => {
+    setChosen((was) => new Map([...was, [key, !open.has(key)]]));
+  };
 
   const edges = useMemo(() => runEdges(run, rounds, open), [run, rounds, open]);
   const arrows = useArrows(id, edges);

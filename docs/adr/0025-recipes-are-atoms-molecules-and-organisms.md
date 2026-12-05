@@ -80,7 +80,12 @@ all three are in the same files.
    `raises`; an organism says `failure:` on a step, a branch, a repeat, a
    `forEach` or the whole flow, the innermost winning; and the compiler
    refuses an error nothing says, with no default. Telling a person is
-   the organism's alone, like the rest of the flow's lifecycle.
+   the organism's, like the rest of the flow's lifecycle. Some atoms tell a
+   person themselves, since only they know what to say: a claim that won't
+   take an issue on, a spec guard, a refused merge. Such an atom raises the
+   SDK's `PersonTold`, never `NeedsHuman`, so an organism can say `told` of
+   the one and `person` of the other, and `NeedsHuman` always means nobody
+   has been told.
 
    It follows that **only organisms park**. A park ends the run (ADR 21,
    decision 4; ADR 23), which is a decision about the flow's lifecycle. A

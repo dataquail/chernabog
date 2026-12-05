@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -71,5 +72,21 @@ export const FlowCompilerClientFake = (
         Effect.sync(() => {
           files.delete(`molecules/${module}`);
         }),
+      flowImports: () =>
+        Effect.sync(() =>
+          [...files.entries()].flatMap(([flow, source]) =>
+            Arr.filter(
+              [
+                {
+                  flow,
+                  modules: [...source.matchAll(/["']\.\/molecules\/([^"']+)["']/g)].flatMap(
+                    (match) => Option.toArray(Option.fromUndefinedOr(match[1])),
+                  ),
+                },
+              ],
+              () => !flow.startsWith("molecules/"),
+            ),
+          ),
+        ),
     }),
   );

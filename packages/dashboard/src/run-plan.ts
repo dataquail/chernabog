@@ -187,14 +187,18 @@ export type Open = ReadonlySet<string>;
 export const callsMolecule = (node: NodeOnPlan) =>
   (node.node.kind === "use" || node.node.kind === "stage") && node.body.length > 0;
 
-// The steps of a molecule the run is in, or failed in, open; the rest closed.
-export const openWhereRun = (run: Drawn): Open =>
+// The steps of a molecule the run is in, or failed in, open, and of one that
+// holds the place shown, by its key; the rest closed.
+export const openWhereRun = (run: Drawn, at: Option.Option<string> = Option.none()): Open =>
   new Set(
     everyNode(run.steps)
       .filter(
         (node) =>
           callsMolecule(node) &&
-          (node.state === "running" || node.state === "waiting" || node.state === "failed"),
+          (node.state === "running" ||
+            node.state === "waiting" ||
+            node.state === "failed" ||
+            everyNode(node.body).some((inner) => Option.contains(at, nodeKey(inner)))),
       )
       .map(nodeKey),
   );

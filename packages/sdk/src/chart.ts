@@ -48,9 +48,10 @@ const allRouted = (block: string, routed: ReadonlyArray<string>) =>
       found.exhaustive && Object.keys(found.outcomes).every((outcome) => routed.includes(outcome)),
   );
 
-// Whether what the flow says of the step's errors sends one to a person.
+// Whether what the flow says of the step's errors sends one to a person. A
+// plan from before organisms said failures has none.
 const sendsToPerson = (node: CallNode) =>
-  Object.values(node.failure).some((disposition) => disposition === "person");
+  Object.values(node.failure ?? {}).some((disposition) => disposition === "person");
 
 // Each return in a molecule's body, with the outcome it returns.
 const returnsIn = (

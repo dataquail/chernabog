@@ -112,6 +112,7 @@ const NodeBox = ({
 
 // A frame's header, which chooses the frame.
 const FrameHeader = ({
+  after,
   canvas,
   children,
   id,
@@ -119,6 +120,8 @@ const FrameHeader = ({
   readonly canvas: Canvas;
   readonly children: ReactNode;
   readonly id: string;
+  // What the header holds beside the frame's name, such as its toggle.
+  readonly after?: ReactNode;
 }) => (
   <header>
     <button
@@ -132,6 +135,7 @@ const FrameHeader = ({
       <Mark canvas={canvas} id={id} />
       {children}
     </button>
+    {after}
   </header>
 );
 
@@ -229,10 +233,9 @@ const CallBox = ({
             className={`plan-frame molecule${stateClass(canvas, node.id)}`}
             data-node={node.id}
           >
-            <FrameHeader canvas={canvas} id={node.id}>
+            <FrameHeader after={toggle} canvas={canvas} id={node.id}>
               <Named id={node.id} what={`molecule ${whatCalls(node)}`} />
             </FrameHeader>
-            {toggle}
             <Chain canvas={canvas} steps={steps} />
           </section>
         ),
@@ -503,6 +506,13 @@ export const useOpen = (initial: ReadonlySet<string> = new Set()) => {
   return { open, onToggle };
 };
 
+const NO_MOLECULES: NonNullable<FlowPlan["molecules"]> = {};
+
+// A plan's molecules, or none: the same object every time for a plan with
+// none, since the canvas's edges are memoised on it, and a new one each
+// render worked them out, and laid them out, again without end.
+export const moleculesOf = (plan: FlowPlan) => plan.molecules ?? NO_MOLECULES;
+
 export const PlanCanvas = ({
   chosen,
   onChoose,
@@ -516,7 +526,7 @@ export const PlanCanvas = ({
   readonly onChoose: (id: string) => void;
 }) => {
   const id = useId();
-  const molecules = plan.molecules ?? {};
+  const molecules = moleculesOf(plan);
   const { onToggle, open } = useOpen();
 
   const edges = useMemo(
