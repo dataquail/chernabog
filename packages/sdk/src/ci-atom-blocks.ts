@@ -34,6 +34,10 @@ const readingOf = (reading: {
 const CI_STEPS = "ci";
 
 export const ciAtomBlocks = {
+  // It polls CI inside the run, holding its process until CI settles or
+  // ciTimeout passes, and never parks: an organism's own park (#830, ADR 25's
+  // amendment #837) replaces the polling, so the run ends while CI runs and a
+  // new one takes the item up once it settles.
   "ci.await": defineBlock({
     name: "ci.await",
     about:

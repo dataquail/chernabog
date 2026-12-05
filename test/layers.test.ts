@@ -3,7 +3,7 @@
 // the implement recipe's scenarios as the recipe does.
 
 import { Chart, Compose, type Flow, Molecules } from "@chernabog/sdk";
-import { describe, expect } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -204,6 +204,52 @@ steps:
     }),
   );
 
+  effect("names each molecule apart from the blocks and the other molecules", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      const named = (name: string) => `
+molecule: ${name}
+about: a molecule named ${name}
+input: { worktree: Worktree }
+outcomes: { done: nothing }
+steps:
+  - id: gate
+    use: gate.local
+    in: { worktree: input.worktree }
+  - return: done
+`;
+
+      expect(problemsOf(sources, [named("gate.local")])).toContain(
+        "gate.local: is a block's name: name the molecule another way",
+      );
+      expect(problemsOf(sources, [named("change.publish")])).toContain(
+        "change.publish: is another molecule's name too",
+      );
+      expect(problemsOf(sources, [named("change/publish")])).toContain(
+        "change/publish: names a file, so it can't hold a /",
+      );
+      expect(problemsOf(sources, [named("change-publish")])).toContain(
+        "change-publish: reads as change.publish once it is a name in code",
+      );
+    }),
+  );
+
+  effect("refuses a failure on a molecule's step, which its blocks settle", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      const said = sources.organism.replace(
+        "    use: implement.attempt\n",
+        "    use: implement.attempt\n    failure: { NeedsHuman: skip }\n",
+      );
+
+      expect(problemsOf(sources, [], said)).toContain(
+        "steps[1].failure: implement.attempt is a molecule, whose blocks settle their own failures",
+      );
+    }),
+  );
+
   effect("only a molecule returns", () =>
     Effect.gen(function* () {
       const sources = yield* layers;
@@ -267,6 +313,68 @@ steps:
       expect(problemsOf(sources, [], noHandOff)).toContain("with hand-off not done");
     }),
   );
+
+  test("draws a step that runs on a condition, and a molecule's return inside one", () => {
+    const merge = (outcome: string): Compose.PlanNode => ({
+      id: "merged",
+      path: "steps[0]",
+      kind: "use",
+      block: "pr.merge",
+      about: "",
+      in: {},
+      with: {},
+      branches: [
+        {
+          outcome,
+          steps: [
+            {
+              id: "steps[0].on.merged.steps[0]",
+              path: "",
+              kind: "return",
+              return: "done",
+              with: {},
+            },
+          ],
+        },
+      ],
+    });
+
+    const onCondition = (node: Compose.PlanNode): Compose.PlanNode => ({
+      id: "steps[0].if",
+      path: "steps[0].if",
+      kind: "if",
+      condition: "input.ship",
+      steps: [node],
+    });
+
+    const chart = Chart.mermaid(
+      {
+        flow: "shipping",
+        subject: "pull-request",
+        hash: "",
+        steps: [
+          {
+            id: "shipped",
+            path: "steps[0]",
+            kind: "use",
+            block: "ship",
+            about: "",
+            in: {},
+            with: {},
+            branches: [],
+          },
+        ],
+      },
+      { ship: [onCondition(merge("merged"))] },
+    );
+
+    expect(chart.nodes.has("shipped/merged")).toBe(true);
+    expect(chart.text).toContain('shipped_steps_0__if{"if input.ship"}');
+    expect(chart.text).toContain("shipped_steps_0__if -->|yes| shipped_merged");
+    expect(chart.text).toContain("shipped_steps_0__if -->|no| finished");
+    // The return inside the condition goes where the molecule's caller goes on.
+    expect(chart.text).toContain("shipped_steps_0__on_merged_steps_0_ --> finished");
+  });
 
   effect(
     "every node a run records is on the chart drawn from its plan",

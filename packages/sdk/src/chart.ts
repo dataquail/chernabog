@@ -64,6 +64,10 @@ const returnsIn = (
       return node.branches.flatMap((branch) => returnsIn(branch.steps, prefix));
     }
 
+    if (node.kind === "if") {
+      return returnsIn(node.steps, prefix);
+    }
+
     return [];
   });
 
@@ -202,6 +206,25 @@ const drawLanes = (
   return entry;
 };
 
+// A step that runs only on a condition: a diamond that runs it on yes and
+// goes on past it on no.
+const drawIf = (
+  drawSteps: DrawSteps,
+  drawing: Drawing,
+  node: Extract<PlanNode, { readonly kind: "if" }>,
+  prefix: string,
+  exit: Exit,
+) => {
+  const id = idOf(`${prefix}${node.id}`);
+  const entry = drawSteps(drawing, node.steps, prefix, exit);
+
+  drawing.lines.push(`  ${id}{${label(`if ${node.condition}`)}}`);
+  drawing.lines.push(`  ${id} -->|yes| ${entry}`);
+  drawing.lines.push(`  ${id} -->|no| ${exit.next}`);
+
+  return id;
+};
+
 const drawNode = (
   drawSteps: DrawSteps,
   drawing: Drawing,
@@ -232,6 +255,9 @@ const drawNode = (
     case "use":
     case "stage":
       return drawCall(drawSteps, drawing, node, prefix, exit);
+
+    case "if":
+      return drawIf(drawSteps, drawing, node, prefix, exit);
 
     default:
       drawing.lines.push(`  ${idOf(path)}[${label(node.kind)}] --> ${exit.next}`);

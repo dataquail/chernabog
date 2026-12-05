@@ -714,14 +714,17 @@ export const withMolecules = <A>(
     molecules.set(name, molecule);
   }
 
-  const result = compile();
+  // Put back what was usable however the compile ends, a throw included,
+  // which goes on up as it was thrown.
+  const result = Result.try({ try: compile, catch: (thrown) => thrown });
+
   molecules.clear();
 
   for (const [name, molecule] of before) {
     molecules.set(name, molecule);
   }
 
-  return result;
+  return Result.getOrThrowWith(result, (thrown) => thrown);
 };
 
 const moleculeNamed = (name: string) => Option.fromUndefinedOr(molecules.get(name));
@@ -730,6 +733,9 @@ export const blockNamed = (name: string): Option.Option<Usable> =>
   Option.orElse(Record.get(blocksByName, name), () =>
     Option.map(moleculeNamed(name), (found) => found.block),
   );
+
+// Whether the catalogue has a block by the name, which no molecule may take.
+export const inCatalogue = (name: string) => Record.has(blocksByName, name);
 
 export const subjectsOfBlock = (name: string): Option.Option<ReadonlyArray<string>> =>
   Option.orElse(Record.get(blockSubjects, name), () =>
@@ -1535,6 +1541,16 @@ const checkUse = (
 
   checkIdentity(checking, step, block, names, used, at);
 
+  // A molecule's blocks settle their failures inside it, so a caller's
+  // failure would change nothing: the organism says them once #826 lands.
+  if (Option.isSome(moleculeNamed(step.use)) && "failure" in step) {
+    say(
+      checking,
+      `${at}.failure`,
+      `${step.use} is a molecule, whose blocks settle their own failures: failure on its step changes nothing`,
+    );
+  }
+
   for (const name of block.stepNames) {
     used.set(name, step.use);
   }
@@ -1579,8 +1595,6 @@ const checkUse = (
   };
 };
 
-// Walks the steps as a run goes through them, with the names it has at each
-// and the blocks it has used.
 // An end, which only an organism has, or a return, which only a molecule has
 // (ADR 25, decision 2).
 const checkWayOut = (
@@ -1608,6 +1622,8 @@ const checkWayOut = (
   }
 };
 
+// Walks the steps as a run goes through them, with the names it has at each
+// and the blocks it has used.
 const checkSteps =
   (checking: Checking): Walk =>
   (steps, path, scope, seen, from) => {

@@ -11,6 +11,7 @@
 // body, not declared.
 
 import { CurrentNode, PlanNodes, printJson } from "@chernabog/core";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -23,10 +24,12 @@ import {
   catalogueLines,
   checkMolecule,
   emitMoleculeSteps,
+  inCatalogue,
   isReturn,
   isStage,
   isUse,
   type MoleculeBlock,
+  moleculeImport,
   type PlanNode,
   planOfSteps,
   type Problem,
@@ -63,6 +66,32 @@ export type CompiledMolecule = {
 };
 
 type Contract = MoleculeBlock["block"];
+
+// What is wrong with the molecules' names: an organism uses a molecule by its
+// name, as it does a block, and its module and import are named from it, so
+// a name is one no block or other molecule has, makes a file name, and stays
+// apart from the rest once spelled as an import.
+const misnamed = (documents: ReadonlyArray<MoleculeDocument>): ReadonlyArray<Problem> =>
+  documents.flatMap((document, index) => {
+    const name = document.molecule;
+    const earlier = documents.slice(0, index).map((each) => each.molecule);
+
+    const clash = earlier.find(
+      (each) => each !== name && moleculeImport(each) === moleculeImport(name),
+    );
+
+    return [
+      ...Arr.filter(["is a block's name: name the molecule another way"], () => inCatalogue(name)),
+      ...Arr.filter(["is another molecule's name too"], () => earlier.includes(name)),
+      ...Arr.filter(["names a file, so it can't hold a /"], () => name.includes("/")),
+      ...Option.toArray(
+        Option.map(
+          Option.fromUndefinedOr(clash),
+          (other) => `reads as ${other} once it is a name in code: name one of them another way`,
+        ),
+      ),
+    ].map((message) => ({ path: name, message }));
+  });
 
 // The molecules a molecule uses, and so must compile first.
 const molecularUses = (
@@ -336,10 +365,7 @@ const moduleOf = (name: string) => `${name}.ts`;
 const emitModule = (document: MoleculeDocument, types: string, sdk: string) => {
   const lines = catalogueLines(usesOf(document.steps), (molecule) => `./${molecule.module}`);
 
-  // Its nodes are the call's own, each under the node the organism ran it at.
-  const body = emitMoleculeSteps(document.steps, "    ").map((line) =>
-    line.replaceAll("PlanNodes.", "Molecules."),
-  );
+  const body = emitMoleculeSteps(document.steps, "    ");
 
   return [
     `// Generated from the molecule ${document.molecule}; change the molecule, not this file.`,
@@ -349,6 +375,9 @@ const emitModule = (document: MoleculeDocument, types: string, sdk: string) => {
     ...lines.imports,
     "",
     `const { ${lines.named} } = Blocks;`,
+    "",
+    "// Its nodes are the call's own, each under the node the organism ran it at.",
+    "const PlanNodes = { at: Molecules.at, branched: Molecules.branched };",
     ...lines.catalogue,
     "",
     'type In<B extends keyof typeof catalogue> = Parameters<(typeof catalogue)[B]["run"]>[0];',
@@ -418,66 +447,72 @@ export const compileMolecules = (
   documents: ReadonlyArray<MoleculeDocument>,
   sdk = "@chernabog/sdk",
 ): Result.Result<ReadonlyArray<CompiledMolecule>, ReadonlyArray<Problem>> =>
-  Result.flatMap(ordered(documents), (inOrder) => {
-    const compiled: { [name: string]: MoleculeBlock } = {};
-    const out: Array<CompiledMolecule> = [];
-    const problems: Array<Problem> = [];
+  Result.flatMap(
+    Option.match(
+      Option.liftPredicate(misnamed(documents), (found) => found.length > 0),
+      { onNone: () => ordered(documents), onSome: Result.fail },
+    ),
+    (inOrder) => {
+      const compiled: { [name: string]: MoleculeBlock } = {};
+      const out: Array<CompiledMolecule> = [];
+      const problems: Array<Problem> = [];
 
-    for (const document of inOrder) {
-      withMolecules(compiled, () => {
-        const outcomes = Object.keys(document.outcomes);
+      for (const document of inOrder) {
+        withMolecules(compiled, () => {
+          const outcomes = Object.keys(document.outcomes);
 
-        const returned = useless(document.steps, outcomes);
+          const returned = useless(document.steps, outcomes);
 
-        const checked = [
-          ...checkMolecule(document.steps, Object.keys(document.input)),
-          ...returned,
-        ];
+          const checked = [
+            ...checkMolecule(document.steps, Object.keys(document.input)),
+            ...returned,
+          ];
 
-        if (checked.length > 0) {
-          for (const problem of named(document.molecule, checked)) {
-            problems.push(problem);
-          }
-
-          return;
-        }
-
-        Result.match(inputTypes(document), {
-          onFailure: (found) => {
-            for (const problem of named(document.molecule, found)) {
+          if (checked.length > 0) {
+            for (const problem of named(document.molecule, checked)) {
               problems.push(problem);
             }
-          },
-          onSuccess: (types) => {
-            const molecule: MoleculeBlock = {
-              block: inferBlock(document, outcomes),
-              suits: suitsOf(document.steps),
-              atoms: atomsOf(document.steps, compiled),
-              module: moduleOf(document.molecule),
-            };
 
-            compiled[document.molecule] = molecule;
+            return;
+          }
 
-            out.push({
-              name: document.molecule,
-              module: molecule.module,
-              source: emitModule(document, types, sdk),
-              molecule,
-              plan: planOfSteps(document.steps),
-            });
-          },
+          Result.match(inputTypes(document), {
+            onFailure: (found) => {
+              for (const problem of named(document.molecule, found)) {
+                problems.push(problem);
+              }
+            },
+            onSuccess: (types) => {
+              const molecule: MoleculeBlock = {
+                block: inferBlock(document, outcomes),
+                suits: suitsOf(document.steps),
+                atoms: atomsOf(document.steps, compiled),
+                module: moduleOf(document.molecule),
+              };
+
+              compiled[document.molecule] = molecule;
+
+              out.push({
+                name: document.molecule,
+                module: molecule.module,
+                source: emitModule(document, types, sdk),
+                molecule,
+                plan: planOfSteps(document.steps),
+              });
+            },
+          });
         });
-      });
-    }
+      }
 
-    return Option.match(
-      Option.liftPredicate(problems, (found) => found.length > 0),
-      {
-        onNone: () => Result.succeed(out),
-        onSome: Result.fail,
-      },
-    );
-  });
+      return Option.match(
+        Option.liftPredicate(problems, (found) => found.length > 0),
+        {
+          onNone: () => Result.succeed(out),
+          onSome: Result.fail,
+        },
+      );
+    },
+  );
 
 // An organism's compile, with the molecules usable by name.
 export const withCompiled = <A>(compiled: ReadonlyArray<CompiledMolecule>, compile: () => A): A =>
