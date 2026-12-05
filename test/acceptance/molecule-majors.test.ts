@@ -163,14 +163,14 @@ describe("molecules at majors, through recipes compile and update", () => {
     expect(trusted.output).not.toContain("flows/acme-three.ts");
   }, 180_000);
 
-  test("a release that breaks a contract within its major fails, naming the change", async () => {
+  test("a release that breaks a contract within its major is undone, naming the change", async () => {
     const written = read("flows/acme-both.ts");
+    const locked = read("bun.lock");
 
     release("acme-ci@2.2.0");
 
     const { code, output } = await sandbox.runCli(["recipes", "update"]);
 
-    expect(output).toContain(".chernabog/package.json: acme-ci@2 2.1.0 -> 2.2.0");
     expect(output).toContain(
       "acme-ci/change.publish@2 changed its contract within major 2, from 2.1.0 to 2.2.0: ",
     );
@@ -178,12 +178,19 @@ describe("molecules at majors, through recipes compile and update", () => {
       "its step names changed, from local-gate, open-pull-request, push to open-pull-request, push",
     );
     expect(output).toContain("A change like this is released as major 3");
+    expect(output).toContain(
+      ".chernabog/package.json and bun.lock are back as they were: acme-ci@2 2.2.0 gave the documents the problems above",
+    );
     expect(code).not.toBe(0);
-    // The flow over it is left as it was.
+
+    // The repo stays on 2.1.0, its flows as they were.
+    expect(read("bun.lock")).toBe(locked);
+    expect(read("package.json")).toContain('"acme-ci@2": "npm:acme-ci@^2"');
     expect(read("flows/acme-both.ts")).toBe(written);
 
-    const compiled = await sandbox.runCli(["recipes", "compile"]);
+    const compiled = await sandbox.runCli(["recipes", "compile", "--check"]);
 
-    expect(compiled.code).not.toBe(0);
+    expect(compiled.output).toContain(".chernabog/flows/acme-both.ts: up to date");
+    expect(compiled.code).toBe(0);
   }, 180_000);
 });

@@ -40,6 +40,12 @@ const MANIFEST = ".chernabog/package.json";
 // mistake, not a repo.
 const MOST_ROUNDS = 8;
 
+const listed = (aliases: ReadonlyArray<string>) =>
+  Option.getOrElse(
+    Option.liftPredicate(aliases.join(", "), (each) => each.length > 0),
+    () => "none",
+  );
+
 const unavailable = (error: { readonly message: string }) =>
   new RecipeFilesFailed({ message: error.message });
 
@@ -84,7 +90,7 @@ const settleAliases = (root: string, check: boolean, anyDocument: boolean) =>
 
       if (round === MOST_ROUNDS) {
         return yield* new RecipeFilesFailed({
-          message: `installing the aliases of the package majors the flows reach never settled, after ${String(MOST_ROUNDS)} rounds; it last added ${changed.value.added.join(", ") || "none"} and removed ${changed.value.removed.join(", ") || "none"}`,
+          message: `installing the aliases of the package majors the flows reach never settled, after ${String(MOST_ROUNDS)} rounds; it last added ${listed(changed.value.added)} and removed ${listed(changed.value.removed)}`,
         });
       }
 
@@ -337,7 +343,7 @@ export const compileFlowDocumentsHandler = Effect.fn("compileFlowDocumentsHandle
         onNone: () => ({}),
         onSome: (phaseGaps) => ({ phaseGaps }),
       }),
-      ...Option.match(aliases, { onNone: () => ({}), onSome: (changed) => ({ aliases: changed }) }),
+      ...Option.match(aliases, { onNone: () => ({}), onSome: (settled) => ({ aliases: settled }) }),
       ...Option.match(contractsOutcome, {
         onNone: () => ({}),
         onSome: (outcome) => ({ contracts: outcome }),

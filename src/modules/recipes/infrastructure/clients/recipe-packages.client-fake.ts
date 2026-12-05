@@ -90,6 +90,16 @@ export const RecipePackagesClientFake = (
     }
   };
 
+  // A manifest's dependencies, as written.
+  const pinsOf = (file: Readonly<Record<string, unknown>>): Record<string, string> =>
+    Option.getOrElse(
+      Option.flatMap(
+        Record.get(file, "dependencies"),
+        Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.String)),
+      ),
+      () => ({}),
+    );
+
   const unavailable = (name: string) =>
     Effect.fail(new RecipePackageUnavailable({ package: name, message: "offline" }));
 
@@ -114,14 +124,32 @@ export const RecipePackagesClientFake = (
             }
           }),
         ),
+      // As bun update does, each alias's range narrows to the release it
+      // installed: `npm:acme-ci@^2.3.1`.
       updateAliases: (root, aliases) =>
         online(
           aliases.join(", "),
-          Effect.sync(() => {
+          Effect.gen(function* () {
+            const path = `${root}/.chernabog/package.json`;
+
+            const file = yield* Schema.decodeEffect(PackageText)(
+              Option.getOrElse(Record.get(files, path), () => "{}"),
+            );
+
+            const dependencies = { ...pinsOf(file) };
+
             for (const alias of aliasesOf(root).filter((each) => aliases.includes(each.alias))) {
               lock(alias);
+
+              for (const version of Option.toArray(
+                Option.fromUndefinedOr(locked.get(alias.alias)),
+              )) {
+                dependencies[alias.alias] = `npm:${alias.package}@^${version}`;
+              }
             }
-          }),
+
+            files[path] = `${yield* Schema.encodeEffect(PackageText)({ ...file, dependencies })}\n`;
+          }).pipe(Effect.orDie),
         ),
       installedVersion: (root, name) =>
         Effect.sync(() =>

@@ -12,7 +12,6 @@ import { type RecipeRoot } from "../domain/recipe/recipe.root.ts";
 import { type Copy, RecipeRootOps } from "../domain/recipe/recipe.root-ops.ts";
 import { SDK_PACKAGE } from "../domain/recipe/recipe-package.value-object.ts";
 import {
-  aliasesIn,
   copiedOf,
   type CopiedRecord,
   decodeRepoManifest,
@@ -69,39 +68,6 @@ const movePackages = (root: string, manifest: RepoManifest, sdk: string) =>
     }
 
     return moves;
-  });
-
-// Moves each alias of a package's major (ADR 25, decision 7) to the newest
-// release within its major: its molecules' fixes, which the next compile
-// takes up.
-const moveAliases = (root: string, manifest: RepoManifest) =>
-  Effect.gen(function* () {
-    const packages = yield* RecipePackagesClient;
-    const aliases = aliasesIn(manifest).map((each) => each.alias);
-
-    if (aliases.length === 0) {
-      return [];
-    }
-
-    const versions = Effect.forEach(aliases, (alias) => packages.installedVersion(root, alias));
-    const before = yield* versions;
-
-    yield* packages.updateAliases(root, aliases);
-
-    const after = yield* versions;
-
-    return aliases.flatMap((alias, index) =>
-      Option.toArray(
-        Option.filter(
-          Option.zipWith(
-            Option.flatten(Option.fromUndefinedOr(before[index])),
-            Option.flatten(Option.fromUndefinedOr(after[index])),
-            (from, to): Move => ({ name: alias, from, to }),
-          ),
-          (move) => move.from !== move.to,
-        ),
-      ),
-    );
   });
 
 // Brings one copied file to its recipe's installed version; what it did, and
@@ -225,10 +191,7 @@ export const updateRecipesHandler = Effect.fn("updateRecipesHandler")(
       ),
     );
 
-    const moves = [
-      ...(yield* movePackages(root, before.manifest, sdk)),
-      ...(yield* moveAliases(root, before.manifest)),
-    ];
+    const moves = yield* movePackages(root, before.manifest, sdk);
 
     const installed = yield* packages.installed(root);
     // bun rewrote package.json if it installed anything, so it's read again.

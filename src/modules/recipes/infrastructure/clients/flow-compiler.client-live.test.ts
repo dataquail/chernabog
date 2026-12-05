@@ -973,10 +973,17 @@ describe("FlowCompilerClientLive's phases across the flows", () => {
         const without = yield* organismCheckout({ typescript: false, recipes: false });
         const with_ = yield* organismCheckout({ typescript: false, recipes: true });
 
-        // Uninstalled, its molecules can't be seen through; installed,
-        // everything reads.
         expect(yield* compiler.aliasesReached(without)).toEqual(
           Option.some({ aliases: ["@chernabog/recipes@0"], complete: true }),
+        );
+
+        // Uninstalled, what its molecules reach can't be seen.
+        yield* (yield* FileSystem.FileSystem).remove(
+          `${without}/.chernabog/node_modules/@chernabog/recipes@0`,
+        );
+
+        expect(yield* compiler.aliasesReached(without)).toEqual(
+          Option.some({ aliases: ["@chernabog/recipes@0"], complete: false }),
         );
         expect(yield* compiler.aliasesReached(with_)).toEqual(
           Option.some({ aliases: ["@chernabog/recipes@0"], complete: true }),

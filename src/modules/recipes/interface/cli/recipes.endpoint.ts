@@ -21,6 +21,7 @@ import {
 } from "../../commands/compile-flow-documents.command.ts";
 import { type RecipeEjected } from "../../commands/eject-recipe.command.ts";
 import { type RecipesImported } from "../../commands/import-recipes.command.ts";
+import { type MoleculeAliasesUpdated } from "../../commands/update-molecule-aliases.command.ts";
 import { type RecipesUpdated, type Unrecorded } from "../../commands/update-recipes.command.ts";
 import { type RepoUpgraded } from "../../commands/upgrade-repo.command.ts";
 import { FlowDocumentsRefused } from "../../domain/recipe/recipe.errors.ts";
@@ -864,25 +865,56 @@ const describeUpdate = (updated: RecipesUpdated) => [
 const NOTHING_COMMITTED =
   "Nothing is committed. Review the changes (git diff .chernabog/), then commit and merge them to the base branch and chernabog trust the repo.";
 
+// A move of the molecules' aliases that gave the documents a problem, which
+// was undone.
+const describeRefusedMoves = (moved: MoleculeAliasesUpdated) =>
+  Arr.filter(
+    [
+      ...moved.refused.map(
+        (problem) =>
+          `${problem.file}:${problem.line}:${problem.column}: ${problem.path}: ${problem.message}`,
+      ),
+      `.chernabog/package.json and bun.lock are back as they were: ${moved.moves.map(({ name, to }) => `${name} ${to}`).join(", ")} gave the documents the problems above, which they didn't have on ${moved.moves.map(({ from, name }) => `${name} ${from}`).join(", ")}`,
+    ],
+    () => moved.refused.length > 0,
+  );
+
 const updateHere = (names: ReadonlyArray<string>, unrecorded: Unrecorded) =>
   Effect.gen(function* () {
     const root = yield* rootOf(Option.none());
+    const commands = yield* RecipesCommands;
+    const updated = yield* commands.UpdateRecipesCommand({ root, names, unrecorded });
 
-    const updated = yield* (yield* RecipesCommands).UpdateRecipesCommand({
-      root,
-      names,
-      unrecorded,
-    });
+    // Each major of a package whose molecules the documents use, within it.
+    const moved = yield* commands.UpdateMoleculeAliasesCommand({ root });
 
-    const lines = describeUpdate(updated);
+    const lines = [
+      ...describeUpdate(updated),
+      ...Arr.filter(
+        moved.moves.map(
+          ({ from, name, to }) => `.chernabog/package.json: ${name} ${from} -> ${to}`,
+        ),
+        () => moved.refused.length === 0,
+      ),
+      ...describeRefusedMoves(moved),
+    ];
 
-    if (lines.length === 0) {
-      return { lines, refused: Option.none<FlowDocumentsRefused>() };
+    // Only a move it undid fails the update, not a problem the documents
+    // had already.
+    const refused = Option.liftPredicate(
+      new FlowDocumentsRefused({
+        message: `${moved.refused.length} problems a molecule's new release would bring, so it stays where it was`,
+      }),
+      () => moved.refused.length > 0,
+    );
+
+    if (lines.length === 0 || Option.isSome(refused)) {
+      return { lines, refused };
     }
 
     // A package that moved may bring its molecules' fixes, and contracts
     // that grew, which compiling the documents takes up and names.
-    const compiled = yield* (yield* RecipesCommands).CompileFlowDocumentsCommand({
+    const compiled = yield* commands.CompileFlowDocumentsCommand({
       root,
       names: [],
       check: false,
@@ -890,15 +922,13 @@ const updateHere = (names: ReadonlyArray<string>, unrecorded: Unrecorded) =>
 
     const flows = compiled.flows.length > 0;
 
-    // A molecule's release that breaks its contract within the major
-    // fails the compile, and so the update.
     return {
       lines: [
         ...lines,
         ...Arr.filter(describeCompiled(compiled, false), () => flows),
         ...(yield* refreshSchemas(root)),
       ],
-      refused: refusal(compiled, false),
+      refused,
     };
   });
 

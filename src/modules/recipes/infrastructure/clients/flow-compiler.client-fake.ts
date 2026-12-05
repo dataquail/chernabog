@@ -5,9 +5,9 @@ import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 
 import {
+  type AliasesReached,
   type CompiledDocument,
   FlowCompilerClient,
-  type AliasesReached,
   type PhaseGap,
   type RecordedContracts,
 } from "../../domain/ports/clients/flow-compiler.client.ts";

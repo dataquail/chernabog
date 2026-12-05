@@ -462,33 +462,34 @@ describe("compileFlowDocumentsHandler", () => {
     }),
   );
 
+  // A checkout where each alias installed reaches one more major.
+  const neverSettling = () => {
+    const files = { [MANIFEST]: manifestText({ dependencies: {} }) };
+    let round = 0;
+
+    return compileFlowDocumentsHandler({ root: "/repo", names: [], check: false }).pipe(
+      Effect.flip,
+      Effect.provide([
+        // Each install reaches one more major.
+        FlowCompilerClientFake({ good: compiling("flow good") }, new Map(), Effect.succeedNone, {
+          aliases: () => {
+            round += 1;
+
+            return Option.some({
+              aliases: Array.from({ length: round }, (_, at) => `acme-ci@${String(at)}`),
+              complete: true,
+            });
+          },
+        }),
+        PassThroughUnitOfWork,
+        ...checkout(files, REGISTRY),
+      ]),
+    );
+  };
+
   effect("fails, naming the aliases, when installing them never settles", () =>
     Effect.gen(function* () {
-      const files = { [MANIFEST]: manifestText({ dependencies: {} }) };
-      let round = 0;
-
-      const failed = yield* compileFlowDocumentsHandler({
-        root: "/repo",
-        names: [],
-        check: false,
-      }).pipe(
-        Effect.provide([
-          // Each install reaches one more major.
-          FlowCompilerClientFake({ good: compiling("flow good") }, new Map(), Effect.succeedNone, {
-            aliases: () => {
-              round += 1;
-
-              return Option.some({
-                aliases: Array.from({ length: round }, (_, at) => `acme-ci@${String(at)}`),
-                complete: true,
-              });
-            },
-          }),
-          PassThroughUnitOfWork,
-          ...checkout(files, REGISTRY),
-        ]),
-        Effect.flip,
-      );
+      const failed = yield* neverSettling();
 
       expect(failed.message).toContain("never settled");
       expect(failed.message).toContain("acme-ci@8");

@@ -30,10 +30,10 @@ import {
 } from "../../../../platform/flow-loader.ts";
 import { bunExecutable } from "../../../../platform/self.ts";
 import {
+  type AliasesReached,
   type CompiledDocument,
   DocumentProblem,
   FlowCompilerClient,
-  type AliasesReached,
   type GeneratedModule,
   PhaseGap,
   type RecordedContracts,
@@ -904,17 +904,25 @@ export const FlowCompilerClientLive = Layer.effect(
 
         const { files: molecules, problems } = yield* moleculeFiles(root);
 
+        const aliases = reach.value(
+          contents.flatMap(Option.toArray),
+          molecules.map(({ contents: each, origin, scope }) => ({
+            origin,
+            contents: each,
+            scope,
+          })),
+        );
+
+        const installed = yield* Effect.forEach(aliases, (alias) =>
+          fs.exists(`${root}/.chernabog/node_modules/${alias}/package.json`),
+        );
+
         return Option.some<AliasesReached>({
-          aliases: reach.value(
-            contents.flatMap(Option.toArray),
-            molecules.map(({ contents: each, origin, scope }) => ({
-              origin,
-              contents: each,
-              scope,
-            })),
-          ),
-          // What a document or molecule that won't read reaches isn't known.
-          complete: contents.every(Option.isSome) && problems.length === 0,
+          aliases,
+          // What a document or molecule that won't read reaches isn't known,
+          // nor what a major not installed reaches through its molecules.
+          complete:
+            contents.every(Option.isSome) && problems.length === 0 && installed.every(Boolean),
         });
       }).pipe(Effect.mapError(failed));
 

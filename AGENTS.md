@@ -278,8 +278,10 @@ writes `flows.<name>.from` in config.yaml), and it runs from the package.
   `.chernabog/package.json` (`"acme-ci@2": "npm:acme-ci@^2"`, `withAliases`
   in `repo-manifest.value-object.ts`), reads package molecules only from
   those, and records their contracts in
-  `.chernabog/flows/molecules/contracts.json`; `recipes update` moves each
-  alias within its major and compiles again.
+  `.chernabog/flows/molecules/contracts.json`. `recipes update` moves each
+  alias within its major (`UpdateMoleculeAliasesCommand`), undoing a move
+  that gives the documents a problem they didn't have, and compiles again.
+  Molecule names are lowercase: each is a module's file name.
 - **Copied files record where they came from**, under `chernabog.copied` in
   `.chernabog/package.json`. `recipes diff` compares a copy with that version;
   `recipes update` merges the package's changes in 3-way (`git merge-file`).
