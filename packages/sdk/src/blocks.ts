@@ -1,9 +1,9 @@
 // Blocks: the pieces a flow document is composed from, each a step of the SDK
 // with its inputs, outputs and failures declared. What a block's inputs and
 // outputs are is typed by what they mean, so a document that wires a branch
-// where a worktree goes doesn't compile. Its failure table must name exactly
-// the errors its effect can raise: an SDK change that adds one fails to compile
-// here, not in a run.
+// where a worktree goes doesn't compile. Its raises must name only errors
+// its effect can raise, and the flow that uses it says what each means
+// (ADR 25, decision 2).
 //
 // A value proves what happened to the world where a value alone can't show it:
 // a pull request opens only from a push's `pushed`, and a push only from the
@@ -44,7 +44,6 @@ import {
   type Contribution,
   type Days,
   defineAtom,
-  defineBlock,
   defineSource,
   type FailureContext,
   gather,
@@ -250,7 +249,7 @@ const elsewhere = gather("block", "epic-blocks.ts", epicBlocks)
 
 // Everything a document can use, by the name it uses it by.
 export const catalogue = elsewhere.and("blocks.ts", {
-  "issue.claim": defineBlock({
+  "issue.claim": defineAtom({
     name: "issue.claim",
     // Only these let its claim go: an issue's and a spec's scopes, and the
     // engine for an epic's tasks.
@@ -302,7 +301,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
           adopted: claim.adopted,
         })),
       ),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {
       adopted: (claim: { readonly adopted?: Implement.Adopted }) =>
         Option.map(Option.fromUndefinedOr(claim.adopted), pullRequestRef),
@@ -311,7 +310,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
     mustRoute: [],
   }),
 
-  "pr.awaitReady": defineBlock({
+  "pr.awaitReady": defineAtom({
     name: "pr.awaitReady",
     fixed: ["within"],
     about:
@@ -342,7 +341,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
           });
         }
       }),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     records: [
       { item: "issue", phase: PHASES.issue.awaitingReady },
       { item: "issue", phase: PHASES.issue.readyTimedOut },
@@ -357,7 +356,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
     mustRoute: [],
   }),
 
-  "ci.waitPreparing": defineBlock({
+  "ci.waitPreparing": defineAtom({
     name: "ci.waitPreparing",
     about:
       "Waits for CI on an adopted pull request with no worktree yet, making one only if CI needs a fix. CI still pending records awaiting-adopted-ci on the issue, with the pull request, and the run ends at the park; a run that takes it up starts here, on the pull request's branch and base as GitHub has them. Its output, the adopted pull request and its branch, is what the steps after it read.",
@@ -382,14 +381,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
       waitPreparing(input.adopted.number, input.branch, input.base, Option.none()).pipe(
         Effect.as({ adopted: input.adopted, branch: input.branch }),
       ),
-    failures: {
-      CiTimedOut: "person",
-      NeedsHuman: "person",
-      NothingCommitted: "person",
-      PushRejected: "person",
-      Skip: "skip",
-      StepFailed: "person",
-    },
+    raises: ["CiTimedOut", "NeedsHuman", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
     records: [{ item: "issue", phase: PHASES.issue.awaitingAdoptedCi }],
     parks: {
       site: PHASES.issue.awaitingAdoptedCi,
@@ -421,7 +413,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
     mustRoute: [],
   }),
 
-  "issue.handOffAdopted": defineBlock({
+  "issue.handOffAdopted": defineAtom({
     name: "issue.handOffAdopted",
     about:
       "Hands an adopted pull request to review, marks it the persona's to answer reviews on, and tells the issue.",
@@ -440,13 +432,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
         needsReview: true,
         adoptedBranch: input.branch,
       }),
-    failures: {
-      NeedsHuman: "person",
-      NotFound: "skip",
-      PullRequestClosed: "person",
-      Skip: "skip",
-      StepFailed: "person",
-    },
+    raises: ["NeedsHuman", "NotFound", "PullRequestClosed", "Skip", "StepFailed"],
     records: [
       { item: "pull-request", phase: PHASES.pullRequest.reviewAsked },
       { item: "issue", phase: PHASES.issue.handedOff },
@@ -516,7 +502,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
     contributes: { settings: Settings.Rules.fields },
   }),
 
-  "issue.askClarification": defineBlock({
+  "issue.askClarification": defineAtom({
     name: "issue.askClarification",
     about:
       "Posts the agent's questions as a comment on the issue, where its author sees them. Its output is the reason to end with. On a run's main path, end: needs-human and the run lets the claim go; in a lane, which goes on, follow it with issue.releaseClaim.",
@@ -541,7 +527,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
         ...input.queued,
         ...inLane(input.lane),
       }),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     records: [{ item: "issue", phase: PHASES.issue.askedQuestions }],
@@ -645,7 +631,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
     contributes: {},
   }),
 
-  "ci.waitAndFix": defineBlock({
+  "ci.waitAndFix": defineAtom({
     name: "ci.waitAndFix",
     about:
       "Waits for CI, having the agent fix red in the worktree, up to the repo's limit of rounds. CI still pending records awaiting-ci on the issue, and the run ends at the park; a run that takes it up starts here, fixing red in a worktree it makes again, and hands off with what CI passing says rather than the agent's outcome. Its output, the pull request and what to tell the issue, is what the steps after it read. In an epic's task lane, CI still pending ends the lane instead, recording the task's issue awaiting-task-ci (ci-left), and epic.settleCi takes the task up once CI settles.",
@@ -725,14 +711,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
 
         return facts;
       }),
-    failures: {
-      CiTimedOut: "person",
-      NeedsHuman: "person",
-      NothingCommitted: "person",
-      PushRejected: "person",
-      Skip: "skip",
-      StepFailed: "person",
-    },
+    raises: ["CiTimedOut", "NeedsHuman", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
     records: [{ item: "issue", phase: PHASES.issue.awaitingCi }],
     parks: {
       site: PHASES.issue.awaitingCi,
@@ -778,7 +757,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
     mustRoute: [],
   }),
 
-  "issue.handOff": defineBlock({
+  "issue.handOff": defineAtom({
     name: "issue.handOff",
     about:
       "Asks a reviewer from the pool for a review, and tells the issue. A draft from pr.open asks nobody: the issue is told a person marks it ready for review.",
@@ -817,13 +796,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
           ...inLane(input.lane),
         },
       ),
-    failures: {
-      NeedsHuman: "person",
-      NotFound: "skip",
-      PullRequestClosed: "person",
-      Skip: "skip",
-      StepFailed: "person",
-    },
+    raises: ["NeedsHuman", "NotFound", "PullRequestClosed", "Skip", "StepFailed"],
     records: [
       { item: "pull-request", phase: PHASES.pullRequest.reviewAsked },
       { item: "pull-request", phase: PHASES.pullRequest.draft },
@@ -834,7 +807,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
     mustRoute: [],
   }),
 
-  "review.round": defineBlock({
+  "review.round": defineAtom({
     name: "review.round",
     fixed: ["role"],
     // A single review gives its round; a loop's rounds take theirs from the loop.
@@ -869,13 +842,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
           changesAsked: summaryOf(input.pr, input.round),
         };
       }),
-    failures: {
-      NeedsHuman: "told",
-      NotFound: "skip",
-      PullRequestClosed: "skip",
-      Skip: "skip",
-      StepFailed: "fail",
-    },
+    raises: ["NeedsHuman", "NotFound", "PullRequestClosed", "Skip", "StepFailed"],
     outcomes: {
       approve: (review: { readonly verdict: string }) =>
         Option.liftPredicate({ approved: new Approved({}) }, () => review.verdict === "approve"),
@@ -893,7 +860,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
 
   // A pull request that changes a behavior spec goes to a person before any
   // persona reviews, addresses or merges it (ADR 22, decision 3).
-  "pr.specGuard": defineBlock({
+  "pr.specGuard": defineAtom({
     name: "pr.specGuard",
     about:
       "Hands the pull request to a person, labelled auto:needs-human with why, when it changes a behavior spec (a .feature file under test/features/) that no person approved as it stands, and the run ends needs-human. Only a person's approving review of a head with the same feature files clears it: a trusted login that isn't one of the repo's personas. Put it first in a flow that reviews, addresses or merges pull requests; pr.land's merge checks again.",
@@ -902,7 +869,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
     outcomeKinds: {},
     inputs: { pr: "required" },
     run: (input: { readonly pr: PullRequestNumber }) => PullRequest.specGuard(input.pr),
-    failures: { NeedsHuman: "told", NotFound: "skip", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "NotFound", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
@@ -912,7 +879,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
   // only when that's safe; a person merges any other. A layer of a stack waits,
   // approved, for the layer below. One refused because it conflicts with its
   // base is left to resolve-conflicts.
-  "pr.land": defineBlock({
+  "pr.land": defineAtom({
     name: "pr.land",
     fixed: ["method"],
     about:
@@ -930,13 +897,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
       readonly approved: Approved;
       readonly method: MergeMethod;
     }) => land(input.pr, input.method),
-    failures: {
-      NeedsHuman: "told",
-      NotFound: "skip",
-      PullRequestClosed: "skip",
-      Skip: "skip",
-      StepFailed: "fail",
-    },
+    raises: ["NeedsHuman", "NotFound", "PullRequestClosed", "Skip", "StepFailed"],
     records: [{ item: "pull-request", phase: PHASES.pullRequest.mergeHeld }],
     // A merge held while CI on the base is red parks on the pull request's
     // record, with the flow and work item that hold it, and the run ends at
@@ -981,7 +942,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
   // A team's own phase, recorded on the run's item where a document's own
   // stage stands in for the block that would record one, or a phase no block
   // has. What it declares is what the check across the repo's flows reads.
-  "progress.advance": defineBlock({
+  "progress.advance": defineAtom({
     name: "progress.advance",
     fixed: ["phase"],
     about:
@@ -994,7 +955,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
     outcomeKinds: {},
     inputs: { phase: "required" },
     run: (input: { readonly phase: string }) => Phases.advanceRun(input.phase),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     stepNames: [],
@@ -1115,7 +1076,6 @@ export {
   Approved,
   Committed,
   defineAtom,
-  defineBlock,
   gather,
   laneScopes,
   Pushed,

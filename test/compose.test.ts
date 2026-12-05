@@ -1,6 +1,6 @@
 // What a flow document's checks catch: `Compose.check` for what can be said of
 // the document itself, `tsc` on its flow file for what its types say, and what
-// a block's failure table turns each error into.
+// settling an atom's errors as a flow says turns each into.
 
 import {
   Blocks,
@@ -831,6 +831,7 @@ describe("Compose.check", () => {
             in: { pr: trigger.pr, review: asked, dispute: dispute }
           - id: disputed
             use: pr.handToPerson
+            failure: { StepFailed: fail }
             in: { pr: trigger.pr, reason: replied }
           - end: needs-human
             reason: disputed
@@ -909,6 +910,7 @@ describe("Compose.check", () => {
         steps:
           - id: handed
             use: pr.handToPerson
+            failure: { StepFailed: fail }
             in: { pr: trigger.pr, reason: stuck.reason }
           - end: needs-human
             reason: handed
@@ -1206,9 +1208,11 @@ describe("a document's parks", () => {
       'resumes: { flow: "implement", blocks: ["ci.waitPreparing","ci.waitAndFix"] },',
     );
     expect(flow).toContain('if (Option.contains($resumed, "awaiting-ci")) {');
+    // Settled at the step, as the document says, like any of its steps.
     expect(flow).toContain(
-      'const ci = yield* Resume.takeUp(catalogue["ci.waitAndFix"], item, {  }).pipe(Resume.parkable, PlanNodes.at("ci", Option.none()));',
+      'const ci = yield* settle("ci.waitAndFix", Resume.takeUp(catalogue["ci.waitAndFix"], item, {  }), {',
     );
+    expect(flow).toContain('}).pipe(Resume.parkable, PlanNodes.at("ci", Option.none()));');
     expect(flow).toContain(
       'failureContext.pr = Resume.pullRequestOf(catalogue["ci.waitAndFix"], item);',
     );
@@ -1431,13 +1435,20 @@ describe("tsc on a document's flow file", () => {
     "PullRequestNumber",
   );
 
-  rejected(
-    "a failure a block can't raise, overridden",
-    changing(implement, "claim", (step) => ({ ...step, failure: { CiTimedOut: "person" } })),
-    "CiTimedOut",
-  );
+  // The compiler refuses these before tsc sees them.
+  test("a failure a block can't raise, said on its step", () => {
+    expect(
+      Compose.check(
+        changing(implement, "claim", (step) => ({ ...step, failure: { CiTimedOut: "person" } })),
+      ),
+    ).toEqual([
+      {
+        path: "steps[0].failure.CiTimedOut",
+        message: "issue.claim can't raise CiTimedOut: it raises NeedsHuman, Skip, StepFailed",
+      },
+    ]);
+  });
 
-  // The compiler refuses it before tsc sees it, on any step.
   test("a disposition there isn't", () => {
     expect(
       Compose.check(
@@ -2563,20 +2574,20 @@ describe("Compose.describe", () => {
       about: "",
       inputs: { issue: "required" },
       run: (_: { readonly issue: number }) => Effect.succeed({ branch: "b" }),
-      failures: {},
+      raises: [],
       outcomes: {},
       mustRoute: [],
       contributes: {},
     } as const;
 
-    const right = Blocks.defineBlock({
+    const right = Blocks.defineAtom({
       ...shared,
       inputKinds: { issue: "" },
       outputKinds: { branch: "" },
       outcomeKinds: {},
     });
 
-    const wrongInput = Blocks.defineBlock({
+    const wrongInput = Blocks.defineAtom({
       ...shared,
       // @ts-expect-error -- the test: the block takes issue, not pr.
       inputKinds: { pr: "" },
@@ -2584,7 +2595,7 @@ describe("Compose.describe", () => {
       outcomeKinds: {},
     });
 
-    const wrongOutput = Blocks.defineBlock({
+    const wrongOutput = Blocks.defineAtom({
       ...shared,
       inputKinds: { issue: "" },
       // @ts-expect-error -- the test: the block gives branch, not base.
@@ -2616,21 +2627,27 @@ describe("generate", () => {
   });
 });
 
-describe("a block's failure table", () => {
-  const raising = <E extends { readonly _tag: string }>(error: E, failures: Blocks.Failures<E>) =>
-    Blocks.defineBlock({
-      name: "test.block",
-      about: "",
-      inputKinds: {},
-      outputKinds: "",
-      outcomeKinds: {},
-      inputs: {},
-      run: (_: Record<never, never>) => Effect.fail(error),
-      failures,
-      outcomes: {},
-      mustRoute: [],
-      contributes: {},
-    });
+describe("settling what an atom raises", () => {
+  // An atom that fails with the error, and settles it as the table says.
+  const settling = <E extends { readonly _tag: string }>(error: E, table: Blocks.Failures<E>) =>
+    Blocks.settle(
+      "test.atom",
+      Blocks.defineAtom({
+        name: "test.atom",
+        about: "",
+        inputKinds: {},
+        outputKinds: "",
+        outcomeKinds: {},
+        inputs: {},
+        run: (_: Record<never, never>) => Effect.fail(error),
+        // What it raises is a listing's, which settling doesn't read.
+        raises: [],
+        outcomes: {},
+        mustRoute: [],
+        contributes: {},
+      }).run({}),
+      table,
+    ).pipe(Effect.flip);
 
   const reasonOf = (failure: FlowError | Blocks.ToPerson) =>
     Option.getOrElse(
@@ -2643,22 +2660,14 @@ describe("a block's failure table", () => {
   effect("goes to a person with the error's reason", () =>
     Effect.gen(function* () {
       const said = [
-        yield* raising(new NeedsHuman({ reason: "why" }), { NeedsHuman: "person" })
-          .run({})
-          .pipe(Effect.flip),
-        yield* raising(new StepFailed({ step: "push", message: "no" }), { StepFailed: "person" })
-          .run({})
-          .pipe(Effect.flip),
-        yield* raising(new NothingCommitted({ branch: "auto/issue-3" }), {
+        yield* settling(new NeedsHuman({ reason: "why" }), { NeedsHuman: "person" }),
+        yield* settling(new StepFailed({ step: "push", message: "no" }), { StepFailed: "person" }),
+        yield* settling(new NothingCommitted({ branch: "auto/issue-3" }), {
           NothingCommitted: "person",
-        })
-          .run({})
-          .pipe(Effect.flip),
-        yield* raising(new PullRequestClosed({ pullRequest: 7, state: "closed" }), {
+        }),
+        yield* settling(new PullRequestClosed({ pullRequest: 7, state: "closed" }), {
           PullRequestClosed: "person",
-        })
-          .run({})
-          .pipe(Effect.flip),
+        }),
       ].map(reasonOf);
 
       expect(said.slice(0, 3)).toEqual([
@@ -2673,52 +2682,36 @@ describe("a block's failure table", () => {
   effect("told stays a person's without telling them again", () =>
     Effect.gen(function* () {
       const error = new NeedsHuman({ reason: "already said" });
-      expect(yield* raising(error, { NeedsHuman: "told" }).run({}).pipe(Effect.flip)).toBe(error);
+      expect(yield* settling(error, { NeedsHuman: "told" })).toBe(error);
     }),
   );
 
   effect("skip ends the scope skipped, with the error's reason", () =>
     Effect.gen(function* () {
-      const gone = new NotFound({ what: "issue 3" });
-      const failure = yield* raising(gone, { NotFound: "skip" }).run({}).pipe(Effect.flip);
-      expect(failure).toBeInstanceOf(Skip);
+      expect(
+        yield* settling(new NotFound({ what: "issue 3" }), { NotFound: "skip" }),
+      ).toBeInstanceOf(Skip);
 
       const held = new Skip({ reason: "held" });
-      expect(yield* raising(held, { Skip: "skip" }).run({}).pipe(Effect.flip)).toBe(held);
+      expect(yield* settling(held, { Skip: "skip" })).toBe(held);
     }),
   );
 
-  effect("fail ends the scope failed, naming the block for an error of no step", () =>
+  effect("fail ends the scope failed, naming the step for an error of no step", () =>
     Effect.gen(function* () {
-      const failure = yield* raising(new NeedsHuman({ reason: "x" }), { NeedsHuman: "fail" })
-        .run({})
-        .pipe(Effect.flip);
-
-      expect(failure).toBeInstanceOf(StepFailed);
+      expect(yield* settling(new NeedsHuman({ reason: "x" }), { NeedsHuman: "fail" })).toEqual(
+        new StepFailed({ step: "test.atom", message: "x" }),
+      );
 
       const stepFailed = new StepFailed({ step: "push", message: "no" });
 
-      expect(yield* raising(stepFailed, { StepFailed: "fail" }).run({}).pipe(Effect.flip)).toBe(
-        stepFailed,
-      );
+      expect(yield* settling(stepFailed, { StepFailed: "fail" })).toBe(stepFailed);
     }),
   );
 
-  effect("a flow overrides what a block declares", () =>
-    Effect.gen(function* () {
-      const error = new NeedsHuman({ reason: "x" });
-
-      const failure = yield* raising(error, { NeedsHuman: "told" })
-        .run({}, { NeedsHuman: "skip" })
-        .pipe(Effect.flip);
-
-      expect(failure).toBeInstanceOf(Skip);
-    }),
-  );
-
-  // A stale or missing entry in a table is a compile error, which `bun run
-  // check` runs on this file.
-  test("must name exactly the errors the block can raise", () => {
+  // A stale or missing entry is a compile error, which `bun run check` runs on
+  // this file: in an atom's raises, and in a table that settles it.
+  test("must name exactly the errors the atom can raise", () => {
     const pushing = {
       about: "",
       inputKinds: { issue: "" },
@@ -2732,52 +2725,17 @@ describe("a block's failure table", () => {
       contributes: {},
     } as const;
 
-    const complete = Blocks.defineBlock({
+    const push = Blocks.defineAtom({
       ...pushing,
-      name: "complete",
-      failures: {
-        NeedsHuman: "person",
-        NothingCommitted: "person",
-        PushRejected: "person",
-        Skip: "skip",
-        StepFailed: "person",
-      },
+      name: "push",
+      raises: ["NeedsHuman", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
     });
 
-    const missing = Blocks.defineBlock({
-      ...pushing,
-      name: "missing",
-      // @ts-expect-error -- the test: PushRejected has no disposition.
-      failures: {
-        NeedsHuman: "person",
-        NothingCommitted: "person",
-        Skip: "skip",
-        StepFailed: "person",
-      },
-    });
-
-    const stale = Blocks.defineBlock({
+    const stale = Blocks.defineAtom({
       ...pushing,
       name: "stale",
-      failures: {
-        NeedsHuman: "person",
-        NothingCommitted: "person",
-        PushRejected: "person",
-        Skip: "skip",
-        StepFailed: "person",
-        // @ts-expect-error -- the test: a push can't time out on CI.
-        CiTimedOut: "person",
-      },
-    });
-
-    expect([complete.name, missing.name, stale.name]).toEqual(["complete", "missing", "stale"]);
-
-    // An atom lists every error it can raise, so a document is held to saying
-    // each, and none it can't.
-    const listed = Blocks.defineAtom({
-      ...pushing,
-      name: "listed",
-      raises: ["NeedsHuman", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
+      // @ts-expect-error -- the test: a push can't time out on CI.
+      raises: ["CiTimedOut", "NeedsHuman", "Skip", "StepFailed"],
     });
 
     const unlisted = Blocks.defineAtom({
@@ -2794,11 +2752,39 @@ describe("a block's failure table", () => {
       raises: [],
     });
 
-    expect([listed.raises, unlisted.name, empty.name]).toEqual([
-      ["NeedsHuman", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
+    const complete = Blocks.settle("push", push.run({ issue: 3 }), {
+      NeedsHuman: "person",
+      NothingCommitted: "person",
+      PushRejected: "person",
+      Skip: "skip",
+      StepFailed: "person",
+    });
+
+    // @ts-expect-error -- the test: PushRejected has no disposition.
+    const missing = Blocks.settle("push", push.run({ issue: 3 }), {
+      NeedsHuman: "person",
+      NothingCommitted: "person",
+      Skip: "skip",
+      StepFailed: "person",
+    });
+
+    const extra = Blocks.settle("push", push.run({ issue: 3 }), {
+      NeedsHuman: "person",
+      NothingCommitted: "person",
+      PushRejected: "person",
+      Skip: "skip",
+      StepFailed: "person",
+      // @ts-expect-error -- the test: a push can't time out on CI.
+      CiTimedOut: "person",
+    });
+
+    expect([push.name, stale.name, unlisted.name, empty.name]).toEqual([
+      "push",
+      "stale",
       "unlisted",
       "empty",
     ]);
+    expect([complete, missing, extra]).toHaveLength(3);
   });
 });
 
@@ -2936,8 +2922,24 @@ describe("a document that runs a stage", () => {
   });
 
   describe("wants what each of a stage's failures means", () => {
-    test("with no failure table", () => {
-      const unsaid = changingStage(staged, ({ failure: _, ...step }) => step);
+    // The stage alone in a flow that says nothing of failures at its top.
+    const alone = (change: (step: Compose.StageStep) => Compose.StageStep): Doc => {
+      const { failure: _, ...unscoped } = staged;
+
+      const steps: ReadonlyArray<Step> = [
+        ...staged.steps.filter(Compose.isStage).map(change),
+        { end: "done" },
+      ];
+
+      return withSteps(unscoped, steps);
+    };
+
+    test("takes what the flow says at its top, without saying it itself", () => {
+      expect(checked(changingStage(staged, ({ failure: _, ...step }) => step))).toEqual([]);
+    });
+
+    test("with nothing said of its failures", () => {
+      const unsaid = alone(({ failure: _, ...step }) => step);
 
       expect(checked(unsaid)).toEqual([
         {
@@ -2949,7 +2951,7 @@ describe("a document that runs a stage", () => {
     });
 
     test("with one failure left out", () => {
-      const half = changingStage(staged, (step) => ({ ...step, failure: { Skip: "skip" } }));
+      const half = alone((step) => ({ ...step, failure: { Skip: "skip" } }));
 
       expect(stagePaths(half)).toEqual(["steps[0]"]);
       expect(said(half)).toEqual([
@@ -3280,6 +3282,7 @@ describe("the plan document", () => {
                   in: { issue: trigger.issue, plan: approval.plan, created: created.created }
                 - id: cleaned
                   use: plan.doneDrafting
+                  failure: { NeedsHuman: told, StepFailed: fail }
                   in: { issue: trigger.issue }
                 - end: done
                   summary: epic

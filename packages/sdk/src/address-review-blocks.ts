@@ -12,7 +12,7 @@ import {
   BaseBranch,
   BranchName,
   Committed,
-  defineBlock,
+  defineAtom,
   defineSource,
   type FailureContext,
   onBase,
@@ -82,7 +82,7 @@ const waitForFix = (
 export type Dispute = { readonly reasons: string };
 
 export const addressReviewBlocks = {
-  "review.changesAsked": defineBlock({
+  "review.changesAsked": defineAtom({
     name: "review.changesAsked",
     about:
       "Reads the review that asks for changes on the pull request: its round, from the reviewer's marker, and what the reviewer said, for the author to weigh and answer.",
@@ -108,13 +108,13 @@ export const addressReviewBlocks = {
         reviewer: input.reviewer,
         reviewedSha: input.reviewedSha,
       }).pipe(Effect.map((review): ChangesAsked => ({ review, round: review.round ?? 1 }))),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "author.session": defineBlock({
+  "author.session": defineAtom({
     name: "author.session",
     about:
       "Finds the agent session that wrote the pull request's code, from the session marker the run that opened it left on it, to answer the review in. On a layer of an epic's stack it is that task's own session, not the epic run's. A pull request a person worked on with the agent reopens their session in front of them. With no marker, it is a fresh session.",
@@ -135,13 +135,13 @@ export const addressReviewBlocks = {
           withPerson: author.withPerson === true,
         })),
       ),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "author.worktree": defineBlock({
+  "author.worktree": defineAtom({
     name: "author.worktree",
     about: "Makes or reuses the worktree on the pull request's branch, and pulls it up to date.",
     inputKinds: { branch: "BranchName: the pull request's, trigger.branch" },
@@ -152,13 +152,13 @@ export const addressReviewBlocks = {
     inputs: { branch: "required" },
     run: (input: { readonly branch: BranchName }) =>
       Review.prepareAuthorWorktree(input.branch).pipe(Effect.map(WorktreePath)),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "author.consider": defineBlock({
+  "author.consider": defineAtom({
     name: "author.consider",
     about:
       "Resumes the author's session with the review and asks whether it will address the findings, or decline them with its reasons. It changes nothing. Its prompt is .chernabog/prompts/consider.md, or the SDK's own.",
@@ -178,7 +178,7 @@ export const addressReviewBlocks = {
       readonly review: ChangesAsked;
       readonly session: AuthorSession;
     }) => Implement.considerFindings(input.pr, input.review.review, input.session),
-    failures: { NeedsHuman: "person", NotFound: "skip", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "NotFound", "Skip", "StepFailed"],
     outcomes: {
       decline: (decision: Implement.Consideration): Option.Option<Dispute> =>
         Option.liftPredicate({ reasons: decision.reasons }, () => decision.status === "decline"),
@@ -187,7 +187,7 @@ export const addressReviewBlocks = {
     contributes: { settings: Settings.Rules.fields },
   }),
 
-  "author.dispute": defineBlock({
+  "author.dispute": defineAtom({
     name: "author.dispute",
     about:
       "Posts the author's reasons for not addressing the review, as \"Not addressing review N:\", and gives the reason to hand the pull request to a person by. A dispute is a person's to settle: follow it with pr.handToPerson, and push nothing.",
@@ -208,13 +208,13 @@ export const addressReviewBlocks = {
         input.pr,
         `Not addressing review ${input.review.round}:\n\n${input.dispute.reasons}`,
       ).pipe(Effect.as(`the author disputes review ${input.review.round}; see its reasons above`)),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "author.address": defineBlock({
+  "author.address": defineAtom({
     name: "author.address",
     about:
       "Resumes the author's session to make the changes the review asks for, and commit them. It finishes done, or with questions for a person. Its prompt is .chernabog/prompts/address.md, or the SDK's own.",
@@ -248,7 +248,7 @@ export const addressReviewBlocks = {
           committed: new Committed({}),
         })),
       ),
-    failures: { NeedsHuman: "person", NotFound: "skip", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "NotFound", "Skip", "StepFailed"],
     outcomes: {
       "needs-clarification": (done: {
         readonly outcome: Implement.ImplementOutcome;
@@ -265,7 +265,7 @@ export const addressReviewBlocks = {
     contributes: { settings: Settings.Rules.fields },
   }),
 
-  "author.checkChanged": defineBlock({
+  "author.checkChanged": defineAtom({
     name: "author.checkChanged",
     about:
       "Checks the author committed something since the review, and left nothing uncommitted, which a push would leave behind. Either goes to a person.",
@@ -284,13 +284,13 @@ export const addressReviewBlocks = {
       readonly reviewedSha: string;
       readonly worktree: WorktreePath;
     }) => Review.checkChanged(input.pr, input.review.round, input.reviewedSha, input.worktree),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "author.localGate": defineBlock({
+  "author.localGate": defineAtom({
     name: "author.localGate",
     about:
       "Runs the repo's local gate in the author's worktree, resuming the author's session to fix a failure, up to localGateRounds. Its steps carry the review's round: local-gate-1#review-2.",
@@ -315,13 +315,13 @@ export const addressReviewBlocks = {
         session: input.session,
         pullRequest: input.pr,
       }),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: { settings: Settings.LocalGate.fields },
   }),
 
-  "author.push": defineBlock({
+  "author.push": defineAtom({
     name: "author.push",
     about:
       "Pushes the author's fix to the pull request's branch. A layer of a stack is checked against the layer below, so only its own commits count. Only a fix made in front of a person may touch humanOnlyPaths; on any other it goes to a person.",
@@ -358,13 +358,13 @@ export const addressReviewBlocks = {
           withPerson: input.session.withPerson,
         }),
       ).pipe(Effect.as({ pushed: new Pushed({}) })),
-    failures: { NeedsHuman: "person", PushRejected: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "PushRejected", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: { settings: { ...Settings.Base.fields, ...Settings.Rules.fields } },
   }),
 
-  "author.waitForCi": defineBlock({
+  "author.waitForCi": defineAtom({
     name: "author.waitForCi",
     about:
       "Waits for CI on the pushed fix, resuming the author's session to fix red, up to ciRounds. Its steps carry the review's round. CI still pending records awaiting-fix-ci on the pull request, and the run ends at the park; a run that takes it up starts here, reading the review, the author's session and the worktree again, and says the commits pushed since the review changed, rather than what the author said. Its output, the review, what changed and that the fix was pushed, is what the steps after it read.",
@@ -412,13 +412,7 @@ export const addressReviewBlocks = {
         input.review.round,
         Option.none(),
       ).pipe(Effect.as({ review: input.review, summary: input.summary, pushed: input.pushed })),
-    failures: {
-      CiTimedOut: "person",
-      NeedsHuman: "person",
-      PushRejected: "person",
-      Skip: "skip",
-      StepFailed: "person",
-    },
+    raises: ["CiTimedOut", "NeedsHuman", "PushRejected", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     records: [{ item: "pull-request", phase: PHASES.pullRequest.awaitingFixCi }],
@@ -472,7 +466,7 @@ export const addressReviewBlocks = {
     },
   }),
 
-  "review.askAgain": defineBlock({
+  "review.askAgain": defineAtom({
     name: "review.askAgain",
     about:
       'Comments "Addressed review N:" with what changed, and asks the reviewer who requested the changes, trigger.reviewer, to review again, which starts their re-review. Its output is a summary, for end\'s summary.',
@@ -504,12 +498,7 @@ export const addressReviewBlocks = {
           `#${input.pr}: addressed review ${input.review.round}; asked ${input.reviewer} to review again`,
         ),
       ),
-    failures: {
-      NeedsHuman: "person",
-      PullRequestClosed: "skip",
-      Skip: "skip",
-      StepFailed: "person",
-    },
+    raises: ["NeedsHuman", "PullRequestClosed", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     records: [{ item: "pull-request", phase: PHASES.pullRequest.reviewAskedAgain }],
