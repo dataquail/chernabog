@@ -14,7 +14,7 @@ trigger:
   - use: issues.queued
     with: { labels: [eligible, ship] }
 failureContext:
-  pr: [adopted.number, work.pr.number]
+  pr: [adopted.number, attempt.pr.number]
 # What each error the steps raise means for this flow (ADR 25, decision 2): a
 # person is told why, unless a step already told them, and a run with nothing
 # left to do ends skipped. A step or a scope of steps says otherwise where it
@@ -50,6 +50,9 @@ steps:
             in: { issue: trigger.issue, adopted: adoptedCi.adopted, branch: adoptedCi.branch }
           - end: done
             summary: handedOver
+  # Once questions have gone to the issue's author, which ends the run, the
+  # attempt can only have opened its pull request: the steps after it read
+  # that outcome's fields from attempt itself (#822).
   - id: attempt
     use: "@chernabog/recipes/implement.attempt@0"
     in: { issue: trigger.issue, queued: trigger.queued, branch: claim.branch, base: claim.base }
@@ -63,35 +66,32 @@ steps:
             failure: { NeedsHuman: told }
           - end: needs-human
             reason: told
-      opened:
-        as: work
-        steps:
-          - id: ci
-            failure: { CiTimedOut: person }
-            repeat:
-              state: {}
+  - id: ci
+    failure: { CiTimedOut: person }
+    repeat:
+      state: {}
+      steps:
+        - id: checks
+          use: ci.await
+          in: { pr: attempt.pr.number, round: round }
+          on:
+            clear:
               steps:
-                - id: checks
-                  use: ci.await
-                  in: { pr: work.pr.number, round: round }
-                  on:
-                    clear:
-                      steps:
-                        - id: handedOff
-                          use: issue.handOff
-                          in: { issue: trigger.issue, pr: work.pr, outcome: work.outcome }
-                        - end: done
-                          summary: handedOff
-                - id: limit
-                  use: ci.withinRounds
-                  in: { round: round, failedChecks: checks.failedChecks }
-                - id: fixed
-                  use: ci.fix
-                  in:
-                    pr: work.pr.number
-                    round: round
-                    failedChecks: checks.failedChecks
-                    worktree: work.worktree
-                    branch: claim.branch
-                    base: claim.base
-                - next: {}
+                - id: handedOff
+                  use: issue.handOff
+                  in: { issue: trigger.issue, pr: attempt.pr, outcome: attempt.outcome }
+                - end: done
+                  summary: handedOff
+        - id: limit
+          use: ci.withinRounds
+          in: { round: round, failedChecks: checks.failedChecks }
+        - id: fixed
+          use: ci.fix
+          in:
+            pr: attempt.pr.number
+            round: round
+            failedChecks: checks.failedChecks
+            worktree: attempt.worktree
+            branch: claim.branch
+            base: claim.base
+        - next: {}

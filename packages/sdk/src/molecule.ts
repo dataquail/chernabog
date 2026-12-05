@@ -28,6 +28,7 @@ import {
   emitMoleculeSteps,
   type FlowDocument,
   generate,
+  inCatalogue,
   isForEach,
   isRepeat,
   isReturn,
@@ -41,6 +42,7 @@ import {
   type Problem,
   problemsOfIssue,
   read,
+  remainingOutcome,
   type Step,
   Steps,
   subjectsOfBlock,
@@ -296,6 +298,30 @@ const exitsOf = (
     return [{ outcome: step.return, open, closed }];
   }
 
+  // A stage's branches go out by their own returns or on to the steps after
+  // it; it may take none of them.
+  if (isStage(step)) {
+    return [
+      ...Object.values(step.on ?? {}).flatMap((branch) =>
+        exitsOf(library, [...branch.steps, ...rest], open, closed),
+      ),
+      ...exitsOf(library, rest, open, closed),
+    ];
+  }
+
+  // A body that may run goes out by its returns, or past it as it was: a
+  // body's work is done only where it ran.
+  if (isRepeat(step)) {
+    return [
+      ...exitsOf(library, step.repeat.steps, open, closed),
+      ...exitsOf(library, rest, open, closed),
+    ];
+  }
+
+  if (isForEach(step)) {
+    return [...exitsOf(library, step.steps, open, closed), ...exitsOf(library, rest, open, closed)];
+  }
+
   if (!isUse(step)) {
     return exitsOf(library, rest, open, closed);
   }
@@ -323,15 +349,38 @@ const exitsOf = (
       // none of its outcomes goes on as it entered.
       const unrouted = Object.keys(block.outcomes).filter((key) => !(key in (step.on ?? {})));
 
+      // The one outcome left unrouted, which the steps after it read, opens
+      // what it opens there too.
+      const remaining = remainingOutcome(library, step);
+
+      const opensPast = (outcome: string) =>
+        Option.getOrElse(
+          Option.map(
+            Option.filter(remaining, (left) => left === outcome),
+            (left) => on(block.opensOn, left),
+          ),
+          (): ReadonlyArray<string> => [],
+        );
+
       // Once for each different thing those outcomes do, not each outcome.
       const doing = Arr.dedupeWith(
-        unrouted.map((outcome) => on(block.closesOn, outcome)),
-        (one, other) => one.toSorted().join("\n") === other.toSorted().join("\n"),
+        unrouted.map((outcome) => ({
+          closes: on(block.closesOn, outcome),
+          opens: opensPast(outcome),
+        })),
+        (one, other) =>
+          [...one.closes.toSorted(), "|", ...one.opens.toSorted()].join("\n") ===
+          [...other.closes.toSorted(), "|", ...other.opens.toSorted()].join("\n"),
       );
 
       const past = [
-        ...doing.flatMap((closes) =>
-          exitsOf(library, rest, without(entered, closes), unique([...did, ...closes])),
+        ...doing.flatMap(({ closes, opens }) =>
+          exitsOf(
+            library,
+            rest,
+            unique([...without(entered, closes), ...opens]),
+            unique([...did, ...closes]),
+          ),
         ),
         ...Arr.filter([0], () => !block.exhaustive).flatMap(() =>
           exitsOf(library, rest, entered, did),
@@ -510,7 +559,7 @@ const emitModule = (
     (molecule) => `./${molecule.module}`,
   );
 
-  const body = emitMoleculeSteps(document.steps, "    ");
+  const body = emitMoleculeSteps(document.steps, "    ", library);
 
   return [
     `// Generated from the molecule ${key}; change the molecule, not this file.`,
@@ -632,6 +681,7 @@ const compileOne = (
       scope,
       record,
       contract,
+      routeChosen: document.mustRoute ?? [],
       atoms: atomsOf(library, document.steps),
       module: moduleFileOf(key),
       plan,

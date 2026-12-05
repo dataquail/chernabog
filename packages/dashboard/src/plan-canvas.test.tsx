@@ -370,7 +370,11 @@ describe("a step that uses a molecule", () => {
     expect(edges.some((each) => each.from.startsWith("attempt/published/"))).toBe(false);
     // Into the call and out to its outcomes, as when it's closed.
     expect(edges).toContainEqual(edge("claim", "attempt", "next"));
+    expect(edges).toContainEqual(edge("attempt", outcomeNode("attempt", "questions"), "branch"));
+    // The outcome it leaves unrouted is drawn, and goes on to the step after it.
     expect(edges).toContainEqual(edge("attempt", outcomeNode("attempt", "opened"), "branch"));
+    expect(edges).toContainEqual(edge(outcomeNode("attempt", "opened"), "ci", "next"));
+    expect(edges).not.toContainEqual(edge("attempt", "ci", "next"));
   });
 
   test("closed, draws no arrow inside it", () => {

@@ -449,9 +449,32 @@ A molecule is a document that composes blocks, and other molecules, into a widge
   use: "@chernabog/recipes/implement.attempt@0"
   in: { issue: trigger.issue, queued: trigger.queued, branch: claim.branch, base: claim.base }
   on:
-    questions: { as: asked, steps: [...] }
-    opened: { as: work, steps: [...] }
+    questions:
+      as: asked
+      steps:
+        - id: told
+          use: issue.askClarification
+          in: { issue: trigger.issue, outcome: asked.outcome, queued: trigger.queued }
+        - end: needs-human
+          reason: told
+- id: ci
+  use: ci.waitAndFix
+  in:
+    pr: attempt.pr
+    outcome: attempt.outcome
+    worktree: attempt.worktree
+    branch: claim.branch
+    base: claim.base
 ```
+
+The steps after a molecule's call read the one outcome it leaves unrouted from the call's own id, `attempt.pr`, rather than nesting under an `opened` branch. That holds when:
+
+- the step leaves exactly one of the molecule's outcomes unrouted;
+- every branch it routes always leaves, by an end, a next, a return in a molecule, or a block whose outcomes all leave in turn;
+- the step has no `if`, whose output may be none;
+- the molecule's author didn't list that outcome in its `mustRoute`. An outcome that is a must only for the work it leaves to do, such as a pull request to hand off, may go on to the steps after it, which then owe that work.
+
+The generated flow narrows the call's output to that outcome behind a guard. Failure context that every outcome carries is set before the branches, and the rest of it once the guard has passed. The plan draws the outcome as a branch with no steps of its own, from which the flow goes on. A call to a block, rather than a molecule, never narrows: its output isn't one per outcome. With two outcomes unrouted, or a branch that may fall through, route each outcome as before.
 
 A molecule comes from one of two places, and its name says which:
 
