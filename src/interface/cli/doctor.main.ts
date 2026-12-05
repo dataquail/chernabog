@@ -138,6 +138,8 @@ const when = (condition: boolean, text: string) =>
 type CheckedDocument = {
   readonly flow: string;
   readonly outcome: "wrote" | "unchanged" | "stale" | "problems";
+  // The molecules' modules that made it stale.
+  readonly modules?: ReadonlyArray<string>;
   readonly problems: ReadonlyArray<{
     readonly file: string;
     readonly line: number;
@@ -151,11 +153,17 @@ type CheckedDocument = {
 // runs all the same, so it's a warning, as is a document with problems, which
 // can't be compared at all. One up to date says nothing.
 export const flowDocumentWarnings = (name: string, flows: ReadonlyArray<CheckedDocument>) =>
-  flows.flatMap(({ flow, outcome, problems }) => {
+  flows.flatMap(({ flow, modules, outcome, problems }) => {
     if (outcome === "stale") {
+      const differ = Option.match(Option.fromUndefinedOr(modules), {
+        onNone: () => "",
+        onSome: (each) =>
+          `, nor ${each.map((module) => `.chernabog/flows/molecules/${module}`).join(", ")}`,
+      });
+
       return [
         {
-          label: `${name}: .chernabog/flows/${flow}.ts isn't what its flow document compiles to; the daemon runs the flow file`,
+          label: `${name}: .chernabog/flows/${flow}.ts isn't what its flow document compiles to${differ}; the daemon runs the flow file`,
           fix: `chernabog recipes compile ${flow}, or, if the flow file was edited by hand, move the edit into .chernabog/documents/ and compile it`,
         },
       ];
@@ -681,6 +689,14 @@ export const doctor = Effect.gen(function* () {
 
       for (const { fix, label } of flowDocumentWarnings(name, compiled.success.flows)) {
         warn(label, fix);
+      }
+
+      // As compile --check says of them: generated, and imported by no flow.
+      for (const module of compiled.success.unusedModules) {
+        warn(
+          `${name}: .chernabog/flows/molecules/${module} was generated for a molecule no flow uses any more`,
+          "chernabog recipes compile removes it",
+        );
       }
     });
 

@@ -164,8 +164,9 @@ const isMoleculeCompiler = (molecules: unknown): molecules is MoleculeCompiler =
   Predicate.isFunction(molecules.compileFlow) &&
   Predicate.isFunction(molecules.phaseGaps);
 
+// An SDK's Molecules of another shape than this binary knows is read as none,
+// so its documents compile alone rather than not at all.
 const CompilingSdk = Schema.Struct({
-  Molecules: Schema.optionalKey(Schema.declare(isMoleculeCompiler, { title: "Molecules" })),
   Compose: Schema.declare(
     (compose): compose is DocumentCompiler =>
       Predicate.hasProperty(compose, "read") &&
@@ -203,12 +204,18 @@ export const loadRepoSdk = (configDir: string) =>
               message: `the @chernabog/sdk in ${configDir} can't compile flow documents; chernabog recipes upgrade moves it to one that can`,
             }),
         ),
+        Effect.map((sdk) => ({
+          ...sdk.Compose,
+          molecules: Option.filter(
+            Option.flatMap(
+              Option.liftPredicate(module, (found) => Predicate.hasProperty(found, "Molecules")),
+              (found) => Option.some(found.Molecules),
+            ),
+            isMoleculeCompiler,
+          ),
+        })),
       ),
     ),
-    Effect.map((sdk) => ({
-      ...sdk.Compose,
-      molecules: Option.fromUndefinedOr(sdk.Molecules),
-    })),
   );
 
 // One of a repo's CI flows as its SDK's Events.workflowOn takes it: its name,

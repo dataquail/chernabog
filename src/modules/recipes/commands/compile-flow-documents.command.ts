@@ -13,6 +13,12 @@ export class CompiledFlow extends Schema.Class<CompiledFlow, { readonly brand: "
   outcome: Schema.Literals(["wrote", "unchanged", "stale", "problems"]),
   problems: Schema.Array(DocumentProblem),
   typeChecked: Schema.Boolean,
+  // The molecules' modules, by file name, that weren't what they compile to,
+  // which made a flow file that was stale, or written.
+  modules: Schema.optionalKey(Schema.Array(Schema.String)),
+  // Why a document that wasn't named was compiled: its flow imports a
+  // molecule's module that another document's compile changed.
+  because: Schema.optionalKey(Schema.String),
 }) {}
 
 export class FlowDocumentsCompiled extends Schema.Class<
@@ -34,7 +40,9 @@ export class FlowDocumentsCompiled extends Schema.Class<
 // Compiles the flow documents in .chernabog/documents/ of the checkout at
 // `root`, those named or else all, each to its flow file in .chernabog/flows/,
 // and the molecules each uses to their modules in .chernabog/flows/molecules/.
-// A document with problems leaves its flow file as it was. With `check`,
+// A document with problems leaves its flow file as it was. Named, a compile
+// also compiles each other document whose flow imports a molecule's module
+// that one named changed. With `check`,
 // nothing is written: a flow file that isn't what its document compiles to is
 // reported as stale. Either way, the phases all the repo's flows read and
 // record are checked against each other.

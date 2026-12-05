@@ -301,7 +301,9 @@ const describeCompiled = (
     ),
   ),
   ...unknown.map((name) => `no document named ${name} in .chernabog/documents/`),
-  ...flows.flatMap(({ flow, outcome, problems }) => {
+  ...flows.flatMap((compiled) => {
+    const { flow, outcome, problems } = compiled;
+
     if (outcome === "problems") {
       return problems.map((problem) =>
         [
@@ -313,7 +315,20 @@ const describeCompiled = (
       );
     }
 
-    return [COMPILE_OUTCOME[outcome](flow)];
+    // The molecules' modules that made it stale or written, and why a
+    // document not named compiled.
+    const modules = Option.match(Option.fromUndefinedOr(compiled.modules), {
+      onNone: () => "",
+      onSome: (differ) =>
+        ` (${differ.map((module) => `.chernabog/flows/molecules/${module}`).join(", ")} too)`,
+    });
+
+    const because = Option.match(Option.fromUndefinedOr(compiled.because), {
+      onNone: () => "",
+      onSome: (why) => `, as ${why}`,
+    });
+
+    return [`${COMPILE_OUTCOME[outcome](flow)}${modules}${because}`];
   }),
   ...unusedModules.map((module) =>
     Option.match(
@@ -362,11 +377,24 @@ const refusal = ({ flows, unknown, unusedModules }: FlowDocumentsCompiled, check
     },
   );
 
-  return Option.liftPredicate(
-    new FlowDocumentsRefused({
-      message: `${wrong.length + unknown.length + left} of the flow documents named need attention`,
-    }),
-    () => wrong.length + unknown.length + left > 0,
+  const said = [
+    ...Option.toArray(
+      Option.liftPredicate(
+        `${wrong.length + unknown.length} of the flow documents named need attention`,
+        () => wrong.length + unknown.length > 0,
+      ),
+    ),
+    ...Option.toArray(
+      Option.liftPredicate(
+        `${left} of the molecules' modules no flow uses are left to remove`,
+        () => left > 0,
+      ),
+    ),
+  ];
+
+  return Option.map(
+    Option.liftPredicate(said, (each) => each.length > 0),
+    (each) => new FlowDocumentsRefused({ message: each.join("; ") }),
   );
 };
 

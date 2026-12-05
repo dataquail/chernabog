@@ -88,7 +88,15 @@ export type FlowCompilerClientService = {
     root: string,
   ) => Effect.Effect<ReadonlyArray<string>, RecipeFilesFailed>;
   readonly removeModule: (root: string, module: string) => Effect.Effect<void, RecipeFilesFailed>;
+  // Each flow file in .chernabog/flows/, by flow, with the molecules'
+  // modules it imports, by file name: what a flow uses, whether a document
+  // compiles to it or not.
+  readonly flowImports: (
+    root: string,
+  ) => Effect.Effect<ReadonlyArray<FlowImports>, RecipeFilesFailed>;
 };
+
+export type FlowImports = { readonly flow: string; readonly modules: ReadonlyArray<string> };
 
 export class FlowCompilerClient extends Context.Service<
   FlowCompilerClient,

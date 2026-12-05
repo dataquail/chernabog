@@ -58,6 +58,24 @@ const DependencyNames = Schema.fromJsonString(
 
 const InstalledPackage = Schema.fromJsonString(RecipePackageManifest);
 
+// A package.json that lists molecules at all, whatever else it says.
+const ListsMolecules = Schema.fromJsonString(
+  Schema.Struct({ chernabog: Schema.Struct({ molecules: Schema.Json }) }),
+);
+
+// A problem of a package's package.json, at its top.
+const packageProblem = (pkg: string, path: string, message: string) =>
+  new DocumentProblem({
+    file: `.chernabog/node_modules/${pkg}/package.json`,
+    line: 1,
+    column: 1,
+    path,
+    message,
+  });
+
+// Where a flow file imports a molecule's module from.
+const MODULE_IMPORT = /["']\.\/molecules\/([^"']+)["']/g;
+
 // A molecule document's name, which says which molecule it is.
 const decodeMoleculeName = Schema.decodeUnknownOption(Schema.Struct({ molecule: Schema.String }));
 
@@ -430,30 +448,52 @@ export const FlowCompilerClientLive = Layer.effect(
           Effect.gen(function* () {
             const directory = `${root}/.chernabog/node_modules/${name}`;
 
-            const installed = Option.flatMap(
-              yield* readIfThere(`${directory}/package.json`),
-              Schema.decodeUnknownOption(InstalledPackage),
-            );
+            const text = yield* readIfThere(`${directory}/package.json`);
+            const installed = Option.flatMap(text, Schema.decodeUnknownOption(InstalledPackage));
+
+            // A package that lists molecules in a way chernabog can't read
+            // says so, rather than seeming to have none.
+            if (
+              Option.isNone(installed) &&
+              Option.isSome(Option.flatMap(text, Schema.decodeUnknownOption(ListsMolecules)))
+            ) {
+              return [
+                Result.fail(
+                  packageProblem(
+                    name,
+                    "chernabog",
+                    "lists molecules chernabog can't read: each is a description and a file under molecules/",
+                  ),
+                ),
+              ];
+            }
 
             const listed = Option.match(installed, {
               onNone: () => [],
               onSome: (found) => Object.entries(found.chernabog.molecules),
             });
 
-            const files = yield* Effect.forEach(listed, ([molecule, entry]) =>
+            return yield* Effect.forEach(listed, ([molecule, entry]) =>
               Effect.map(
                 moleculeFile(
                   `${directory}/${entry.file}`,
                   `.chernabog/node_modules/${name}/${entry.file}`,
                 ),
                 (file) =>
-                  Option.map(file, (each) =>
-                    Result.flatMap(each, (one) => namedAs(name, molecule, one)),
-                  ),
+                  Option.match(file, {
+                    // A molecule listed whose file isn't there.
+                    onNone: () =>
+                      Result.fail(
+                        packageProblem(
+                          name,
+                          `chernabog.molecules.${molecule}.file`,
+                          `lists ${entry.file} for ${molecule}, which the package doesn't have`,
+                        ),
+                      ),
+                    onSome: (each) => Result.flatMap(each, (one) => namedAs(name, molecule, one)),
+                  }),
               ),
             );
-
-            return files.flatMap(Option.toArray);
           }),
         );
 
@@ -828,15 +868,49 @@ export const FlowCompilerClientLive = Layer.effect(
 
           const files = (yield* fs.readDirectory(modulesOf(root))).toSorted();
 
+          // A folder there is a person's, whatever it holds.
           return yield* Effect.filter(files, (file) =>
-            Effect.map(fs.readFileString(`${modulesOf(root)}/${file}`), (text) =>
-              text.startsWith(GENERATED_MODULE),
+            Effect.flatMap(fs.stat(`${modulesOf(root)}/${file}`), (info) =>
+              Option.match(
+                Option.liftPredicate(file, () => info.type === "File"),
+                {
+                  onNone: () => Effect.succeed(false),
+                  onSome: () =>
+                    Effect.map(fs.readFileString(`${modulesOf(root)}/${file}`), (text) =>
+                      text.startsWith(GENERATED_MODULE),
+                    ),
+                },
+              ),
             ),
           );
         }).pipe(Effect.mapError(failed)),
 
       removeModule: (root, module) =>
         fs.remove(`${modulesOf(root)}/${module}`).pipe(Effect.mapError(failed)),
+
+      flowImports: (root) =>
+        Effect.gen(function* () {
+          const flows = `${root}/.chernabog/flows`;
+
+          if (!(yield* fs.exists(flows))) {
+            return [];
+          }
+
+          const files = (yield* fs.readDirectory(flows))
+            .filter(
+              (file) => file.endsWith(".ts") && !file.endsWith(".d.ts") && !file.includes(".test."),
+            )
+            .toSorted();
+
+          return yield* Effect.forEach(files, (file) =>
+            Effect.map(fs.readFileString(`${flows}/${file}`), (source) => ({
+              flow: file.slice(0, -".ts".length),
+              modules: [...source.matchAll(MODULE_IMPORT)].flatMap((match) =>
+                Option.toArray(Option.fromUndefinedOr(match[1])),
+              ),
+            })),
+          );
+        }).pipe(Effect.mapError(failed)),
     });
   }),
 );
