@@ -20,9 +20,8 @@ import {
 
 import { DOCUMENT_PLANS } from "./document-plans.ts";
 import { FlowPlanSection } from "./flows.tsx";
-import { PlanCanvas, PlanNodeDetail } from "./plan-canvas.tsx";
+import { moleculesOf, PlanCanvas, PlanNodeDetail } from "./plan-canvas.tsx";
 import {
-  moleculeCalls,
   nodeById,
   nodeStates,
   openedIn,
@@ -342,6 +341,13 @@ describe("the flows page's plan of a flow", () => {
   });
 });
 
+describe("a plan's molecules", () => {
+  test("are the same object each time a plan with none is asked", () => {
+    expect(moleculesOf(REVIEW)).toBe(moleculesOf(REVIEW));
+    expect(moleculesOf(REVIEW)).toEqual({});
+  });
+});
+
 describe("a step that uses a molecule", () => {
   const molecules = ORGANISM.molecules ?? {};
 
@@ -372,7 +378,6 @@ describe("a step that uses a molecule", () => {
   });
 
   test("its steps and its nested molecule's are found by the ids a run records", () => {
-    expect(moleculeCalls(ORGANISM.steps, molecules)).toEqual(["attempt", "attempt/published"]);
     expect(
       Option.map(
         nodeById(ORGANISM.steps, "attempt/published/push", molecules),

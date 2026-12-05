@@ -518,6 +518,29 @@ describe("a run with a plan is drawn on it", () => {
     expect(page).not.toContain('data-node="attempt/worktree"');
   });
 
+  test("a molecule the run went past is open on the page of a step in it", () => {
+    const page = render(
+      found(
+        { flow: "implement" },
+        history({
+          nodes: [
+            visit("claim", 1, done(2)),
+            visit("attempt", 3, done(9)),
+            visit("attempt/worktree", 3, done(4)),
+            visit("told", 10, open),
+          ],
+          branches: [{ node: ref("attempt"), outcome: "questions", takenAt: at(9) }],
+        }),
+        ORGANISM,
+      ),
+      12,
+      Option.some(nodeAt("attempt/worktree")),
+    );
+
+    expect(page).toContain('aria-label="close implement.attempt at attempt"');
+    expect(boxOf(page, "attempt/worktree")).toContain("state-ok");
+  });
+
   test("a run with no plan keeps its history graph", () => {
     const page = render(noPlan, 70);
 
