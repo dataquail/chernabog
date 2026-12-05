@@ -752,14 +752,30 @@ describe("FlowCompilerClientLive's phases across the flows", () => {
   });
 
   // A checkout with the organism, depending on @chernabog/recipes or not,
-  // with these molecules of its own in .chernabog/molecules/.
+  // with these molecules of its own in .chernabog/molecules/; with some, the
+  // organism uses its own implement.attempt.
   const organismCheckout = (
     options: { readonly typescript: boolean; readonly recipes: boolean },
     own: { readonly [file: string]: string } = {},
   ) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const root = yield* checkout({ implement: yield* organism }, options);
+
+      const document = Option.match(
+        Option.liftPredicate(own, (each) => Object.keys(each).length > 0),
+        {
+          onNone: () => organism,
+          onSome: () =>
+            Effect.map(organism, (text) =>
+              text.replace(
+                'use: "@chernabog/recipes/implement.attempt@0"',
+                "use: ./implement.attempt",
+              ),
+            ),
+        },
+      );
+
+      const root = yield* checkout({ implement: yield* document }, options);
 
       const dependencies = Option.match(
         Option.liftPredicate(options, (each) => each.recipes),
@@ -800,11 +816,11 @@ describe("FlowCompilerClientLive's phases across the flows", () => {
         expect(compiled.problems).toEqual([]);
         expect(compiled.typeChecked).toBe(true);
         expect(compiled.modules.map((each) => each.module)).toEqual([
-          "change.publish.ts",
-          "implement.attempt.ts",
+          "@chernabog+recipes+change.publish@0.ts",
+          "@chernabog+recipes+implement.attempt@0.ts",
         ]);
         expect(Option.getOrElse(compiled.source, () => "")).toContain(
-          'from "./molecules/implement.attempt.ts"',
+          'from "./molecules/@chernabog+recipes+implement.attempt@0.ts"',
         );
       }).pipe(Effect.provide(Layer.fresh(FlowCompilerClientLive))),
     TIMEOUT,
@@ -819,7 +835,9 @@ describe("FlowCompilerClientLive's phases across the flows", () => {
 
         expect(
           compiled.problems.some((problem) =>
-            problem.message.startsWith("no block named implement.attempt"),
+            problem.message.startsWith(
+              "no molecule named implement.attempt in @chernabog/recipes@0",
+            ),
           ),
         ).toBe(true);
       }).pipe(Effect.provide(Layer.fresh(FlowCompilerClientLive))),
@@ -847,7 +865,7 @@ describe("FlowCompilerClientLive's phases across the flows", () => {
           { typescript: false, recipes: false },
           {
             "implement.attempt.yaml": shipped
-              .replace("use: change.publish", "use: change.publisher")
+              .replace("use: ./change.publish", "use: ./change.publisher")
               .replace("use: worktree.prepare", "use: worktree.prepared"),
           },
         );
@@ -904,30 +922,36 @@ describe("FlowCompilerClientLive's phases across the flows", () => {
   );
 
   atHome(
-    "refuses a molecule the repo and a package both have, naming both files",
+    "refuses two molecules of the repo's own by one name, naming both files",
     () =>
       Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+
+        const shipped = (file: string) =>
+          Effect.flatMap(
+            path.fromFileUrl(
+              new URL(`../../../../../packages/recipes/molecules/${file}`, import.meta.url),
+            ),
+            (found) => fs.readFileString(found),
+          );
+
+        // A package's change.publish is another molecule: the repo's are
+        // named ./change.publish.
         const root = yield* organismCheckout(
           { typescript: false, recipes: true },
           {
-            "publish.yaml": `molecule: change.publish
-about: the repo's own
-input: { worktree: WorktreePath }
-outcomes: { opened: nothing }
-steps:
-  - id: gate
-    use: gate.local
-    in: { worktree: input.worktree }
-  - return: opened
-`,
+            "implement.attempt.yaml": yield* shipped("implement.attempt.yaml"),
+            "a.yaml": yield* shipped("change.publish.yaml"),
+            "b.yaml": yield* shipped("change.publish.yaml"),
           },
         );
 
         const compiled = yield* compiledIn(root);
 
         expect(compiled.problems.map((problem) => problem.file)).toEqual([
-          ".chernabog/molecules/publish.yaml",
-          ".chernabog/node_modules/@chernabog/recipes/molecules/change.publish.yaml",
+          ".chernabog/molecules/a.yaml",
+          ".chernabog/molecules/b.yaml",
         ]);
         expect(compiled.problems[0]?.message).toContain("keep one");
       }).pipe(Effect.provide(Layer.fresh(FlowCompilerClientLive))),

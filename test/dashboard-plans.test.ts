@@ -50,9 +50,10 @@ const shipped = Effect.gen(function* () {
 const organismPlan = (sources: Shipped) => {
   const molecules = Result.getOrThrow(
     Molecules.compileMolecules(
-      sources.molecules.map((source) =>
-        Schema.decodeUnknownSync(Molecules.MoleculeDocument)(YAML.parse(source)),
-      ),
+      sources.molecules.map((source) => ({
+        document: Schema.decodeUnknownSync(Molecules.MoleculeDocument)(YAML.parse(source)),
+        scope: { kind: "package", package: "@chernabog/recipes", major: 0, version: "0.8.0" },
+      })),
     ),
   );
 

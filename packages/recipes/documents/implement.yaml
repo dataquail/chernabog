@@ -52,7 +52,7 @@ steps:
           - end: done
             summary: handedOver
   - id: attempt
-    use: implement.attempt
+    use: "@chernabog/recipes/implement.attempt@0"
     in: { issue: trigger.issue, queued: trigger.queued, branch: claim.branch, base: claim.base }
     on:
       questions:

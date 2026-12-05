@@ -331,7 +331,7 @@ export const mermaid = (plan: FlowPlan, options: ChartOptions = {}) => {
   const drawing: Drawing = {
     lines: [],
     nodes: new Set(),
-    molecules: plan.molecules ?? {},
+    molecules: Record.map(plan.molecules ?? {}, (molecule) => molecule.steps),
     failures,
     collapsed: collapsing(options.collapsed ?? []),
   };

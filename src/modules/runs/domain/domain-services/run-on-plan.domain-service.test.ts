@@ -649,16 +649,23 @@ describe("a step that uses a molecule", () => {
 
   // An attempt: prepare, ask the agent, and come back with its questions or
   // the change it published through a molecule of its own.
+  const molecule = (steps: ReadonlyArray<PlanNode>) => ({
+    version: "local",
+    contract: "",
+    body: "",
+    steps,
+  });
+
   const MOLECULES = {
-    "implement.attempt": [
+    "implement.attempt": molecule([
       use("prepare"),
       use("agent", [
         { outcome: "questions", steps: [returning("steps[1].on.questions.steps[0]", "asked")] },
       ]),
       call("published", "change.publish", []),
       returning("steps[3]", "opened"),
-    ],
-    "change.publish": [use("gate"), use("push")],
+    ]),
+    "change.publish": molecule([use("gate"), use("push")]),
   };
 
   const PLAN = [

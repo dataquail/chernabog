@@ -267,6 +267,13 @@ writes `flows.<name>.from` in config.yaml), and it runs from the package.
   document reaches, then the document, and writes each module to
   `.chernabog/flows/molecules/`. The SDK keeps no module state: compiled
   molecules are passed to `Compose.check`, `plan` and `generate` as a `Library`.
+  A flow names a package's molecule by package and major
+  (`acme-ci/change.publish@2`, #820) and the repo's own as `./name`
+  (`packages/sdk/src/molecule-reference.ts`); that name is its key in the
+  `Library` and the plan. The plan records each one's version and contract
+  and body hashes; the plan hash covers only the body hashes. A contract may
+  grow within a major, never break (`molecule-contract.ts`, checked in
+  `compileFlow` against the contracts a compile recorded).
 - **Copied files record where they came from**, under `chernabog.copied` in
   `.chernabog/package.json`. `recipes diff` compares a copy with that version;
   `recipes update` merges the package's changes in 3-way (`git merge-file`).

@@ -26,7 +26,7 @@ steps:
           - return: questions
             with: { outcome: asked }
   - id: published
-    use: change.publish
+    use: ./change.publish
     in:
       issue: input.issue
       worktree: worktree

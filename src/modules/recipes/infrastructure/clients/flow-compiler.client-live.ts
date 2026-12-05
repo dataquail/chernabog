@@ -18,11 +18,13 @@ import { RecipePackageManifest } from "../../../../kernel/recipe-package.value-o
 import { HostEnvironment } from "../../../../platform/environment.ts";
 import { Exec } from "../../../../platform/exec.ts";
 import {
+  type CompiledOrganism,
   type DocumentCompiler,
   type FlowIssue,
   flowNames,
   loadRepoSdk,
   loadStage,
+  type MoleculeScope,
   type MoleculeSource,
 } from "../../../../platform/flow-loader.ts";
 import { bunExecutable } from "../../../../platform/self.ts";
@@ -68,7 +70,7 @@ const YAML_FILE = /\.ya?ml$/;
 type MoleculeFile = MoleculeSource & { readonly text: string };
 
 // What a molecule file holds, as plain data, or why it can't be read.
-const parseMolecule = (origin: string, text: string) => {
+const parseMolecule = (origin: string, text: string, scope: MoleculeScope) => {
   const parsed = YAML.parseDocument(text, { prettyErrors: false });
 
   return Option.match(
@@ -79,6 +81,7 @@ const parseMolecule = (origin: string, text: string) => {
         Option.map(Schema.decodeUnknownOption(Schema.Json)(parsed.toJS()), (contents) => ({
           origin,
           contents,
+          scope,
           text,
         })),
     },
@@ -140,6 +143,9 @@ export const positionOf = (text: string, path: string) => {
     },
   });
 };
+
+// The major of a version, which a flow names a package's molecules by.
+const majorOf = (version: string) => Number(version.split(".")[0] ?? "0");
 
 // A package's molecule is the one its package.json lists it as.
 const namedAs = (pkg: string, listed: string, file: MoleculeFile) =>
@@ -375,10 +381,10 @@ export const FlowCompilerClientLive = Layer.effect(
       );
 
     // A molecule file as read, or the problem that it won't parse.
-    const moleculeFile = (path: string, origin: string) =>
+    const moleculeFile = (path: string, origin: string, scope: MoleculeScope) =>
       Effect.map(readIfThere(path), (text) =>
         Option.map(text, (found) =>
-          Option.match(parseMolecule(origin, found), {
+          Option.match(parseMolecule(origin, found, scope), {
             onNone: () =>
               Result.fail(
                 new DocumentProblem({
@@ -406,7 +412,9 @@ export const FlowCompilerClientLive = Layer.effect(
           .toSorted();
 
         const read = yield* Effect.forEach(files, (file) =>
-          moleculeFile(`${moleculesOf(root)}/${file}`, `.chernabog/molecules/${file}`),
+          moleculeFile(`${moleculesOf(root)}/${file}`, `.chernabog/molecules/${file}`, {
+            kind: "local",
+          }),
         );
 
         return read.flatMap(Option.toArray);
@@ -437,14 +445,25 @@ export const FlowCompilerClientLive = Layer.effect(
 
             const listed = Option.match(installed, {
               onNone: () => [],
-              onSome: (found) => Object.entries(found.chernabog.molecules),
+              onSome: (found) =>
+                Object.entries(found.chernabog.molecules).map(([molecule, entry]) => ({
+                  molecule,
+                  entry,
+                  scope: {
+                    kind: "package" as const,
+                    package: found.name,
+                    major: majorOf(found.version),
+                    version: found.version,
+                  },
+                })),
             });
 
-            const files = yield* Effect.forEach(listed, ([molecule, entry]) =>
+            const files = yield* Effect.forEach(listed, ({ entry, molecule, scope }) =>
               Effect.map(
                 moleculeFile(
                   `${directory}/${entry.file}`,
                   `.chernabog/node_modules/${name}/${entry.file}`,
+                  scope,
                 ),
                 (file) =>
                   Option.map(file, (each) =>
@@ -566,7 +585,7 @@ export const FlowCompilerClientLive = Layer.effect(
             compiler.phaseGaps(
               declared.map(({ document }) => document),
               undeclared,
-              molecules.map(({ contents, origin }) => ({ origin, contents })),
+              molecules.map(({ contents, origin, scope }) => ({ origin, contents, scope })),
             ),
         });
 
@@ -679,23 +698,27 @@ export const FlowCompilerClientLive = Layer.effect(
           );
 
         // An SDK from before molecules compiles the document alone.
-        const generated = Option.match(compose.molecules, {
-          onNone: () =>
-            Result.map(compose.generate(read.success, "@chernabog/sdk", stages), (alone) => ({
-              flow: alone,
-              modules: [],
-            })),
-          onSome: (compiler) =>
-            compiler.compileFlow({
-              document: contents.value,
-              molecules: molecules.map(({ contents: each, origin }) => ({
-                origin,
-                contents: each,
+        const generated: Result.Result<CompiledOrganism, ReadonlyArray<FlowIssue>> = Option.match(
+          compose.molecules,
+          {
+            onNone: (): Result.Result<CompiledOrganism, ReadonlyArray<FlowIssue>> =>
+              Result.map(compose.generate(read.success, "@chernabog/sdk", stages), (alone) => ({
+                flow: alone,
+                modules: [],
               })),
-              sdk: "@chernabog/sdk",
-              stages,
-            }),
-        });
+            onSome: (compiler) =>
+              compiler.compileFlow({
+                document: contents.value,
+                molecules: molecules.map(({ contents: each, origin, scope }) => ({
+                  origin,
+                  contents: each,
+                  scope,
+                })),
+                sdk: "@chernabog/sdk",
+                stages,
+              }),
+          },
+        );
 
         if (Result.isFailure(generated)) {
           return onlyProblems(generated.failure.map(placed));
@@ -704,12 +727,16 @@ export const FlowCompilerClientLive = Layer.effect(
         const { flow: source, modules } = generated.success;
 
         // Where each module's molecule is, for a type problem in it.
+        const byOrigin = new Map(molecules.map((each) => [each.origin, each]));
+
         const moleculeAt = new Map<string, MoleculeFile>(
-          molecules.flatMap((each) =>
+          modules.flatMap((each) =>
             Option.toArray(
               Option.map(
-                decodeMoleculeName(each.contents),
-                (declared) => [`${declared.molecule}.ts`, each] as const,
+                Option.flatMap(Option.fromUndefinedOr(each.origin), (origin) =>
+                  Option.fromUndefinedOr(byOrigin.get(origin)),
+                ),
+                (found) => [each.module, found] as const,
               ),
             ),
           ),

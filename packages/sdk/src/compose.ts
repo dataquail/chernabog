@@ -40,6 +40,7 @@ import {
   subjects,
 } from "./blocks.ts";
 import { type FlowEvents, type WakingEvent } from "./events.ts";
+import { aliasOf, namesMolecule, parseReference, REFERENCE_FORM } from "./molecule-reference.ts";
 import {
   type ItemKind,
   misplacedOn,
@@ -694,21 +695,52 @@ const contractsByName: { readonly [name: string]: Contract } = catalogue;
 // A compiled molecule, as an organism's compile uses it by name (ADR 25): its
 // contract, worked out from its body, the blocks it reaches through the
 // molecules it uses too (`atoms`), the module a generated flow imports it
-// from, and its plan, which a chart expands its calls into.
+// from, and its plan, which a chart expands its calls into. `version` is the
+// package's version it came from ("local" for the repo's own), and `hashes`
+// its contract's and its body's, which a flow's plan records (decision 7).
 export type Molecule = {
   readonly contract: Contract;
   readonly atoms: ReadonlyArray<string>;
   readonly module: string;
   readonly plan: ReadonlyArray<PlanNode>;
+  readonly version: string;
+  readonly hashes: { readonly contract: string; readonly body: string };
 };
 
-// The molecules a compile can use beside the catalogue's blocks, by name.
+// The molecules a compile can use beside the catalogue's blocks, by the name
+// a flow uses each by: `acme-ci/change.publish@2`, or `./change.publish`.
 // Passed to each check, plan and generate that reads a document, never held.
 export type Library = { readonly [name: string]: Molecule };
 
 export const NO_MOLECULES: Library = {};
 
 const moleculeNamed = (library: Library, name: string) => Record.get(library, name);
+
+// What a use of a name no block or molecule has says: for a molecule, the
+// form its name takes and where it comes from.
+const unknownUse = (use: string, library: Library) => {
+  const all = pointing(
+    use,
+    [...Object.keys(catalogue), ...Object.keys(library)],
+    "chernabog recipes blocks lists them all",
+  );
+
+  if (!namesMolecule(use)) {
+    return `no block named ${use}; ${all}`;
+  }
+
+  return Option.match(parseReference(use), {
+    onNone: () => `names no molecule: ${REFERENCE_FORM}`,
+    onSome: (reference) => {
+      switch (reference.kind) {
+        case "local":
+          return `no molecule named ${reference.molecule} in .chernabog/molecules/; ${all}`;
+        case "package":
+          return `no molecule named ${reference.molecule} in ${aliasOf(reference.package, reference.major)}; ${all}`;
+      }
+    },
+  });
+};
 
 export const blockNamed = (library: Library, name: string): Option.Option<Contract> =>
   Option.orElse(Record.get(contractsByName, name), () =>
@@ -1478,11 +1510,7 @@ const checkUse = (
   const found = blockNamed(checking.library, step.use);
 
   if (Option.isNone(found)) {
-    say(
-      checking,
-      `${at}.use`,
-      `no block named ${step.use}; ${pointing(step.use, [...Object.keys(catalogue), ...Object.keys(checking.library)], "chernabog recipes blocks lists them all")}`,
-    );
+    say(checking, `${at}.use`, unknownUse(step.use, checking.library));
 
     return { ends: false, leaving: Option.none<string>() };
   }
@@ -3749,15 +3777,27 @@ export type PlanNode =
   | NodeOf<"first", { readonly first: ReadonlyArray<string> }>
   | NodeOf<"return", { readonly return: string; readonly with: Wiring }>;
 
+// A molecule as a flow's plan records it (ADR 25, decision 7): the version
+// it resolved to, the hashes of its contract and its body, and its steps,
+// which a chart expands its calls into.
+export type MoleculePlan = {
+  readonly version: string;
+  readonly contract: string;
+  readonly body: string;
+  readonly steps: ReadonlyArray<PlanNode>;
+};
+
 export type FlowPlan = {
   readonly flow: string;
   readonly subject: string;
-  // Of the rest, so two compiles of one document give the same one.
+  // Of the organism and the body hashes of the molecules it reaches, so two
+  // compiles of one document over the same molecules give the same one, and
+  // a fix to a molecule is a new one for exactly the flows that reach it.
   readonly hash: string;
   readonly steps: ReadonlyArray<PlanNode>;
-  // The plan of each molecule a step uses, by name, which a chart expands its
-  // calls into; absent when the flow uses none.
-  readonly molecules?: { readonly [name: string]: ReadonlyArray<PlanNode> };
+  // Each molecule a step uses, and those they use in turn, by the name a
+  // flow uses it by; absent when the flow uses none.
+  readonly molecules?: { readonly [name: string]: MoleculePlan };
 };
 
 const planBranch = (
@@ -3918,22 +3958,29 @@ const blocksIn = (nodes: ReadonlyArray<PlanNode>): ReadonlyArray<string> =>
     }
   });
 
-type MoleculePlan = readonly [string, ReadonlyArray<PlanNode>];
+const byMolecule = Order.mapInput(
+  Order.String,
+  (entry: readonly [string, MoleculePlan]) => entry[0],
+);
 
-const byMolecule = Order.mapInput(Order.String, (entry: MoleculePlan) => entry[0]);
-
-// Each molecule the nodes use, and those they use in turn, with its plan.
+// Each molecule the nodes use, and those they use in turn, as the plan
+// records it.
 const moleculePlans = (
   library: Library,
   nodes: ReadonlyArray<PlanNode>,
-): { readonly [name: string]: ReadonlyArray<PlanNode> } => {
-  const found = new Map<string, ReadonlyArray<PlanNode>>();
+): { readonly [name: string]: MoleculePlan } => {
+  const found = new Map<string, MoleculePlan>();
 
   const visit = (inner: ReadonlyArray<PlanNode>) => {
     for (const name of blocksIn(inner)) {
       for (const molecule of Option.toArray(moleculeNamed(library, name))) {
         if (!found.has(name)) {
-          found.set(name, molecule.plan);
+          found.set(name, {
+            version: molecule.version,
+            contract: molecule.hashes.contract,
+            body: molecule.hashes.body,
+            steps: molecule.plan,
+          });
           visit(molecule.plan);
         }
       }
@@ -3945,36 +3992,43 @@ const moleculePlans = (
   return Record.fromEntries(Arr.sort([...found], byMolecule));
 };
 
-// The plan of a document `check` finds nothing wrong with, with the plan of
-// each molecule it reaches, which its hash covers: a change to a molecule's
-// body is a new plan of each flow that uses it.
+// The plan of a document `check` finds nothing wrong with, with each
+// molecule it reaches. Its hash covers the organism and the body hash of each
+// of those (ADR 25, decision 7): a fix to a molecule's body is a new plan of
+// exactly the flows that reach it, and a release that changes no body is none.
 export const plan = (document: FlowDocument, library: Library = NO_MOLECULES): FlowPlan => {
   const steps = planStepsWith(library)(withFailuresSaid(document, library).steps, "steps");
-  const molecules = moleculePlans(library, steps);
+
+  const molecules = Option.liftPredicate(
+    moleculePlans(library, steps),
+    (each) => Object.keys(each).length > 0,
+  );
 
   // A plan with no molecules has none in its content, so its hash is as it was.
   const content = {
     flow: document.flow,
     subject: document.subject,
     steps,
-    ...Option.match(
-      Option.liftPredicate(molecules, (each) => Object.keys(each).length > 0),
-      { onNone: () => ({}), onSome: (each) => ({ molecules: each }) },
-    ),
+    ...Option.match(molecules, {
+      onNone: () => ({}),
+      onSome: (each) => ({ molecules: Record.map(each, (molecule) => molecule.body) }),
+    }),
   };
 
-  const { flow, subject, ...rest } = content;
-
   return {
-    flow,
-    subject,
+    flow: document.flow,
+    subject: document.subject,
     hash: createHash("sha256").update(printJson(content)).digest("hex"),
-    ...rest,
+    steps,
+    ...Option.match(molecules, { onNone: () => ({}), onSome: (each) => ({ molecules: each }) }),
   };
 };
 
-// The identifier a generated file imports a molecule by.
-export const moleculeImport = (name: string) => `molecule_${name.replaceAll(/\W/g, "_")}`;
+// The identifier a generated file imports a molecule by: its name with each
+// character an identifier can't hold spelled as its code, so two names are
+// never one identifier.
+export const moleculeImport = (name: string) =>
+  `molecule_${name.replaceAll(/[^A-Za-z0-9]/g, (character) => `$${character.charCodeAt(0).toString(16).padStart(2, "0")}`)}`;
 
 // What a generated file names its catalogue by: the SDK's blocks, and with
 // molecules, those beside them, imported from their own generated modules.

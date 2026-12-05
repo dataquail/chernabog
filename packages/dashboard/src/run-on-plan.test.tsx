@@ -484,7 +484,7 @@ describe("a run with a plan is drawn on it", () => {
     expect(boxOf(page, "attempt/worktree")).toContain("state-ok");
     expect(boxOf(page, "attempt/published/gate")).toContain("state-running");
     expect(boxOf(page, "attempt/published/push")).toContain("state-not-reached");
-    expect(page).toContain('aria-label="close implement.attempt at attempt"');
+    expect(page).toContain('aria-label="close @chernabog/recipes/implement.attempt@0 at attempt"');
     expect(page).toContain(linkOf(nodeAt("attempt/published/gate")));
   });
 
@@ -514,7 +514,7 @@ describe("a run with a plan is drawn on it", () => {
     );
 
     expect(boxOf(page, "attempt")).toContain("state-ok");
-    expect(page).toContain('aria-label="open implement.attempt at attempt"');
+    expect(page).toContain('aria-label="open @chernabog/recipes/implement.attempt@0 at attempt"');
     expect(page).not.toContain('data-node="attempt/worktree"');
   });
 
