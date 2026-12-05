@@ -91,9 +91,9 @@ all three are in the same files.
      run time, and there is no goto.
    - A branch is one of a block's declared outcomes, or an `if` whose two
      arms are both drawn.
-   - Loops are structured: `repeat` (with `next`, and an exit when its
-     rounds run out) and `forEach` (lanes). Each is a back edge or a lane
-     group on the chart.
+   - Loops are structured: `repeat` (with `next` and named exits, and
+     bounded by a round-limit atom; decision 12) and `forEach` (lanes).
+     Each is a back edge or a lane group on the chart.
    - Molecules form a DAG. None uses itself, directly or not, so each
      expands into a finite subgraph.
    - The ends are explicit: `end`, `park`, and a hand-off to a person.
@@ -182,7 +182,7 @@ all three are in the same files.
     - park: awaiting-ci
       until: { use: ci.settled, in: { pr: work.pr.number } }
       within: settings.ci.timeout
-      carry: [round, work.pr, work.outcome, claim.branch, claim.base]
+      carry: [round, work.pr.number, claim.branch, claim.base]
       resume: checks
       expired:
         - end: needs-human
@@ -205,12 +205,16 @@ all three are in the same files.
       the resume node is refused. `round` and `state` are bindings like any
       other, so a park in a round that resumes in it carries `round` and
       whatever of `state` the rounds read.
-    - **Only what crosses runs is carried.** A carried value's type encodes
-      to JSON and isn't local to the run: a worktree path or an agent
-      session is refused, and the organism makes the worktree again with a
-      drawn `worktree.prepare` where it needs one, which is what the
-      take-up hid. The record's 4 KB limit is checked when the park
-      records, and a breach fails the step for a person.
+    - **Only what crosses runs is carried, and only ids and scalars.** A
+      carried value's type encodes to JSON and isn't local to the run: a
+      worktree path or an agent session is refused, and the organism makes
+      the worktree again with a drawn `worktree.prepare` where it needs
+      one, which is what the take-up hid. What is large or free text (an
+      agent's summary, a pull request's title and body) isn't carried
+      either: a reader atom after the resume node reads it back from the
+      world, by the id carried, on both paths. The record's 4 KB limit is
+      checked when the park records, and a breach fails the step for a
+      person; carrying ids and scalars keeps a park clear of it.
     - **`resume:` names the node a run that takes the item up starts at**:
       a step of the organism in the park's own sequence, one around it, or
       its repeat's round. Never inside a molecule (decision 2), a
@@ -225,10 +229,19 @@ all three are in the same files.
       with why, while it doesn't. The events that settle it come from the
       atom's contribution, as a block's wake events do now.
     - **`within:` and `expired:` are required.** `within` is a duration or
-      a setting. Past it, the item is offered anyway, and the run that
-      takes it up runs `expired`'s steps instead of resuming, reading only
-      what the park carries; they end the run, explicitly, as every
-      terminal in a flow is (decision 3). A park with neither is refused.
+      a setting, measured from the first time the item parked on the phase
+      (in its round, for a park in a repeat). The record keeps that time
+      across a run that takes the item up and parks again on the same
+      phase, so parking again doesn't restart the clock. Past it, the item
+      is offered anyway, and the run that takes it up runs `expired`'s
+      steps instead of resuming, reading only what the park carries; they
+      end the run, explicitly, as every terminal in a flow is (decision
+      3). A park with neither is refused.
+    - **`expired:` leaves the parked phase.** Each of its paths records a
+      phase other than the park's, or its item would be offered again
+      forever; the compiler refuses one that doesn't. `end: needs-human`
+      does, since it records the hand-off to a person
+      (`Phases.handToPerson`).
     - **One phase, one continuation.** Two parks on one phase name the same
       `until`, `within`, `carry`, `resume` and `expired`, since the phase
       alone says where a run starts.
@@ -238,15 +251,20 @@ all three are in the same files.
 
     `Block.parks` (`site`, `offers`, `takeUp`, `round`, `pullRequest`,
     `polls`) goes, and so does `Implement.resumedOutcome`: the run that
-    takes a wait for CI up tells the issue what the agent said, carried,
-    as a run that never parked does. A failure's context (`failureContext`)
-    reads carried values like any other, so the run that takes a park up
-    names the pull request with no `Resume.pullRequestOf`.
+    hands off tells the issue the pull request's body, read back by
+    `pr.read` after the loop on both paths, rather than a stock sentence.
+    A failure's context (`failureContext`) reads carried values like any
+    other, so the run that takes a park up names the pull request with no
+    `Resume.pullRequestOf`.
 
     The implement organism's CI loop, with decision 12's exit.
     `ci.read` waits for CI inside the run for a bounded time, then says
     `red`, `green` or `pending`; `ci.settled` is the reader the source
-    asks.
+    asks; `ci.withinRounds` fails with a typed `CiRoundsSpent` once red
+    has had every round the settings allow, which the organism routes to
+    a person (decision 2). The red path is nested under its outcome; once
+    a molecule's remaining outcome can be read without nesting (#822), it
+    needn't be.
 
     ```yaml
     - id: ci
@@ -263,33 +281,40 @@ all three are in the same files.
                   - park: awaiting-ci
                     until: { use: ci.settled, in: { pr: work.pr.number } }
                     within: settings.ci.timeout
-                    carry: [round, work.pr, work.outcome, claim.branch, claim.base]
+                    carry: [round, work.pr.number, claim.branch, claim.base]
                     resume: checks
                     expired:
                       - end: needs-human
                         reason: "CI on #${work.pr.number} didn't settle in time"
-          - id: limit
-            use: ci.withinRounds
-            in: { round: round, failedChecks: checks.failedChecks }
-          - id: tree
-            use: worktree.prepare
-            in: { branch: claim.branch, base: claim.base }
-          - id: fixed
-            use: ci.fix
-            in:
-              pr: work.pr.number
-              round: round
-              failedChecks: checks.failedChecks
-              worktree: tree
-              branch: claim.branch
-              base: claim.base
-          - next: {}
+              red:
+                as: failing
+                steps:
+                  - id: limit
+                    use: ci.withinRounds
+                    in: { round: round, failedChecks: failing.failedChecks }
+                    failure: { CiRoundsSpent: person }
+                  - id: tree
+                    use: worktree.prepare
+                    in: { branch: claim.branch, base: claim.base }
+                  - id: fixed
+                    use: ci.fix
+                    in:
+                      pr: work.pr.number
+                      round: round
+                      failedChecks: failing.failedChecks
+                      worktree: tree
+                      branch: claim.branch
+                      base: claim.base
+                  - next: {}
       on:
         green:
           steps:
+            - id: opened
+              use: pr.read
+              in: { pr: work.pr.number }
             - id: handedOff
               use: issue.handOff
-              in: { issue: trigger.issue, pr: work.pr, outcome: work.outcome }
+              in: { issue: trigger.issue, pr: opened, summary: opened.body }
             - end: done
               summary: handedOff
     ```
@@ -312,10 +337,15 @@ all three are in the same files.
     `ci.withinRounds` does, failing for a person once `round` passes the
     settings' limit), and the repeat is bounded when such an atom, with
     its round wired to the repeat's `round`, is on every path through a
-    round that reaches a `next`.
+    round that reaches a `next`. A park's continuation to a node in its
+    round doesn't start a round, since the round is carried, not
+    advanced: the bound counts rounds, and parking again within one is
+    bounded by the park's `within`, measured from its first park
+    (decision 11).
 
-    Blocks no longer say where they may sit: `last: true` goes from
-    `issue.handOff` and the plan blocks, which move after an exit.
+    Blocks no longer say where they may sit: `last: true` goes from the
+    plan blocks that carry it, which move after an exit. The spike's use
+    of it on `issue.handOff` doesn't come to main.
 
 13. **A claim lasts a run, and a park ends the run.** A claim's ref is let
     go however the run ends, park included: the subject's scope releases
@@ -331,8 +361,10 @@ item>`, with its form for taking the claim again. That one
     definition gives the rest: wherever a parking path ran under a claim,
     the compiler starts the park's continuation by taking the claim again,
     before the resume node or `expired`'s steps, and no organism writes it
-    or can leave it out. Drawn, it is a "claim again" node on the dashed
-    continuation edge. If another run holds the claim, the run that took
+    or can leave it out. Taking the claim again re-takes only the ref
+    and the markers, and binds nothing: what the run carried from the
+    claim (`claim.branch`, `claim.base`) stands as carried. Drawn, it is a
+    "claim again" node on the dashed continuation edge. If another run holds the claim, the run that took
     the item up ends `skipped`, naming the holder, as `issue.claim` and
     `hybrid.claim` skip today; that is an edge too. The compiler's list of
     claiming blocks (`CLAIMING`) and `Resume.claimAgain` go, into the
@@ -424,7 +456,8 @@ result.
   it gives up, and the claim it takes again. Blocks lose `parks` and
   `last`, and the compiler stops emitting a second copy of a flow for each
   park.
-- A run that takes a wait for CI up tells the issue what the agent said,
-  as one that never parked does, not "CI passed after the job that opened
-  it ended". The implement scenario that reaches a second reading pins the
-  new comment.
+- Implement's hand-off tells the issue the pull request's body, read back
+  by `pr.read`, whether or not its run parked, in place of the agent's
+  summary on one path and "CI passed after the job that opened it ended"
+  on the other. The implement scenarios, the one that reaches a second
+  reading included, pin the new comment.
