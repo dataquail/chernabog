@@ -127,7 +127,7 @@ describe("a flow document's plan", () => {
           ],
         },
       ],
-      // A block that still settles its own failures: its table.
+      // The claim's: what its step says, over what the flow says.
       failure: { NeedsHuman: "told", Skip: "skip", StepFailed: "person" },
     });
 

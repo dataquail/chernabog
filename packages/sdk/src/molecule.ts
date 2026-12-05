@@ -19,26 +19,29 @@ import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import type { Contract } from "./block.ts";
 import {
   blockNamed,
   catalogueLines,
   checkMolecule,
   emitMoleculeSteps,
+  generate,
   inCatalogue,
   isReturn,
   isStage,
   isUse,
-  type MoleculeBlock,
+  type Library,
+  type Molecule,
   moleculeImport,
-  type PlanNode,
   planOfSteps,
   type Problem,
+  problemsOfIssue,
+  read,
   type Step,
   Steps,
   subjectsOfBlock,
   usesOf,
   type UseStep,
-  withMolecules,
 } from "./compose.ts";
 
 export const MoleculeDocument = Schema.Struct({
@@ -55,17 +58,20 @@ export const MoleculeDocument = Schema.Struct({
 
 export type MoleculeDocument = typeof MoleculeDocument.Type;
 
-// A molecule's compile: the module it generates, the block its organism's
-// compile checks it as, and its plan, which a chart expands its calls into.
-export type CompiledMolecule = {
+const decodeMolecule = Schema.decodeUnknownResult(MoleculeDocument);
+
+// A molecule's compile: what its organism's compile uses it by (its
+// contract, the atoms it reaches, its module and its plan), its name, and the
+// module's source.
+export type CompiledMolecule = Molecule & {
   readonly name: string;
-  readonly module: string;
   readonly source: string;
-  readonly molecule: MoleculeBlock;
-  readonly plan: ReadonlyArray<PlanNode>;
 };
 
-type Contract = MoleculeBlock["block"];
+// The compiled molecules, by name, as an organism's check, plan and generate
+// take them.
+export const libraryOf = (compiled: ReadonlyArray<CompiledMolecule>): Library =>
+  Record.fromEntries(compiled.map((each) => [each.name, each]));
 
 // What is wrong with the molecules' names: an organism uses a molecule by its
 // name, as it does a block, and its module and import are named from it, so
@@ -162,23 +168,45 @@ const useSteps = (steps: ReadonlyArray<Step>): ReadonlyArray<UseStep> =>
     return [];
   });
 
-const blocksOf = (steps: ReadonlyArray<Step>) =>
+const blocksOf = (library: Library, steps: ReadonlyArray<Step>) =>
   usesOf(steps).flatMap((name) =>
-    Option.toArray(Option.map(blockNamed(name), (block) => [name, block] as const)),
+    Option.toArray(Option.map(blockNamed(library, name), (block) => [name, block] as const)),
   );
+
+// A molecule document's name, which one that won't read may still say.
+const decodeName = Schema.decodeUnknownOption(Schema.Struct({ molecule: Schema.String }));
 
 const unique = (names: ReadonlyArray<string>) => [...new Set(names)];
 
 const without = (names: ReadonlyArray<string>, gone: ReadonlyArray<string>) =>
   unique(names.filter((name) => !gone.includes(name)));
 
-// What is left to do at each of the molecule's ways out, by the outcome it
-// returns there: what its blocks opened on the way, less what they closed,
-// as the organism's order check walks a document.
-const openAtReturns = (
+// The subjects a molecule suits: those all its blocks suit.
+const suitsOf = (library: Library, steps: ReadonlyArray<Step>): ReadonlyArray<string> => {
+  const each = usesOf(steps).map((name) =>
+    Option.getOrElse(subjectsOfBlock(library, name), (): ReadonlyArray<string> => []),
+  );
+
+  const [first = [], ...rest] = each;
+
+  return first.filter((subject) => rest.every((other) => other.includes(subject)));
+};
+
+// A way out of a molecule: the outcome it returns there, what its blocks
+// left to do on the way (opened, less what they closed), and what they did
+// (closed), as the organism's order check walks a document.
+type Exit = {
+  readonly outcome: string;
+  readonly open: ReadonlyArray<string>;
+  readonly closed: ReadonlyArray<string>;
+};
+
+const exitsOf = (
+  library: Library,
   steps: ReadonlyArray<Step>,
   open: ReadonlyArray<string>,
-): ReadonlyArray<readonly [string, ReadonlyArray<string>]> => {
+  closed: ReadonlyArray<string>,
+): ReadonlyArray<Exit> => {
   const [step, ...rest] = steps;
 
   if (steps.length === 0) {
@@ -186,31 +214,28 @@ const openAtReturns = (
   }
 
   if (isReturn(step)) {
-    return [[step.return, open]];
+    return [{ outcome: step.return, open, closed }];
   }
 
   if (!isUse(step)) {
-    return openAtReturns(rest, open);
+    return exitsOf(library, rest, open, closed);
   }
 
-  return Option.match(blockNamed(step.use), {
-    onNone: () => openAtReturns(rest, open),
+  return Option.match(blockNamed(library, step.use), {
+    onNone: () => exitsOf(library, rest, open, closed),
     onSome: (block) => {
-      const closes: ReadonlyArray<string> = block.closes;
-      const opens: ReadonlyArray<string> = block.opens;
-      const entered = unique([...without(open, closes), ...opens]);
-      const routed = Object.entries(step.on ?? {});
+      const entered = unique([...without(open, block.closes), ...block.opens]);
+      const did = unique([...closed, ...block.closes]);
 
-      const branches = routed.flatMap(([outcome, branch]) =>
-        openAtReturns(
+      const on = (table: Contract["opensOn"], outcome: string) =>
+        Option.getOrElse(Record.get(table, outcome), (): ReadonlyArray<string> => []);
+
+      const branches = Object.entries(step.on ?? {}).flatMap(([outcome, branch]) =>
+        exitsOf(
+          library,
           [...branch.steps, ...rest],
-          unique([
-            ...entered,
-            ...Option.getOrElse(
-              Record.get(block.opensOn, outcome),
-              (): ReadonlyArray<string> => [],
-            ),
-          ]),
+          unique([...without(entered, on(block.closesOn, outcome)), ...on(block.opensOn, outcome)]),
+          unique([...did, ...on(block.closesOn, outcome)]),
         ),
       );
 
@@ -218,7 +243,7 @@ const openAtReturns = (
 
       const past = Option.match(
         Option.liftPredicate(block, () => block.exhaustive && everyOutcome),
-        { onNone: () => openAtReturns(rest, entered), onSome: () => [] },
+        { onNone: () => exitsOf(library, rest, entered, did), onSome: () => [] },
       );
 
       return [...branches, ...past];
@@ -226,30 +251,48 @@ const openAtReturns = (
   });
 };
 
-// The contract a molecule's body adds up to, as the block its organism's
-// compile checks it as. Its failures pass through it, typed as its blocks
-// settled them; it decides nothing about them (ADR 25, decision 2).
-const inferBlock = (document: MoleculeDocument, outcomes: ReadonlyArray<string>): Contract => {
-  const inner = blocksOf(document.steps);
+// What all the given ways out did.
+const doneOnEvery = (exits: ReadonlyArray<Exit>) =>
+  Option.match(Arr.head(exits), {
+    onNone: (): ReadonlyArray<string> => [],
+    onSome: (first) =>
+      first.closed.filter((each) => exits.every((exit) => exit.closed.includes(each))),
+  });
+
+// The contract a molecule's body adds up to, as its organism's compile checks
+// it. Its failures pass through it, typed as its blocks raise them; it decides
+// nothing about them (ADR 25, decision 2).
+const inferContract = (
+  library: Library,
+  document: MoleculeDocument,
+  outcomes: ReadonlyArray<string>,
+): Contract => {
+  const inner = blocksOf(library, document.steps);
   const names = inner.map(([name]) => name);
   const blocks = inner.map(([, block]) => block);
-  const exits = openAtReturns(document.steps, []);
+  const exits = exitsOf(library, document.steps, [], []);
+  const exitsBy = (outcome: string) => exits.filter((exit) => exit.outcome === outcome);
 
   // What every way out leaves to do, which a caller owes whatever it routes,
   // and what only some outcomes leave, which it owes on those.
   const always = without(
-    unique(exits.flatMap(([, open]) => open)),
-    unique(exits.flatMap(([, open]) => exits.flatMap(([, other]) => without(open, other)))),
+    unique(exits.flatMap((exit) => exit.open)),
+    unique(exits.flatMap((exit) => exits.flatMap((other) => without(exit.open, other.open)))),
   );
 
   const opensOn = Record.fromEntries(
     outcomes.map((outcome) => [
       outcome,
-      without(
-        unique(exits.filter(([name]) => name === outcome).flatMap(([, open]) => open)),
-        always,
-      ),
+      without(unique(exitsBy(outcome).flatMap((exit) => exit.open)), always),
     ]),
+  );
+
+  // What every way out does, and what every way out by an outcome does: a
+  // caller counts on it done only where each way there did it.
+  const closes = doneOnEvery(exits);
+
+  const closesOn = Record.fromEntries(
+    outcomes.map((outcome) => [outcome, without(doneOnEvery(exitsBy(outcome)), closes)]),
   );
 
   const owing = outcomes.filter((outcome) => (opensOn[outcome] ?? []).length > 0);
@@ -272,8 +315,9 @@ const inferBlock = (document: MoleculeDocument, outcomes: ReadonlyArray<string>)
       names,
     ),
     opens: always,
-    closes: unique(blocks.flatMap((block): ReadonlyArray<string> => block.closes)),
     opensOn,
+    closes,
+    closesOn,
     inputs: Record.map(document.input, () => "required"),
     outcomes: Record.fromEntries(outcomes.map((outcome) => [outcome, true] as const)),
     mustRoute: unique([...(document.mustRoute ?? []), ...owing]),
@@ -283,32 +327,18 @@ const inferBlock = (document: MoleculeDocument, outcomes: ReadonlyArray<string>)
     progressOn: outcomes.filter(() => blocks.some((block) => block.waits)),
     progressUnless: Option.none(),
     stepNames: unique(blocks.flatMap((block): ReadonlyArray<string> => block.stepNames)),
-    suits: Option.none(),
+    suits: Option.some(suitsOf(library, document.steps)),
     records: blocks.flatMap((block) => block.records),
     recordsInput: Option.none(),
     contributes: {},
   };
 };
 
-// The subjects a molecule suits: those all its blocks suit.
-const suitsOf = (steps: ReadonlyArray<Step>): ReadonlyArray<string> => {
-  const each = usesOf(steps).map((name) =>
-    Option.getOrElse(subjectsOfBlock(name), (): ReadonlyArray<string> => []),
-  );
-
-  const [first = [], ...rest] = each;
-
-  return first.filter((subject) => rest.every((other) => other.includes(subject)));
-};
-
 // The blocks a molecule reaches, through the molecules it uses too.
-const atomsOf = (
-  steps: ReadonlyArray<Step>,
-  compiled: { readonly [name: string]: MoleculeBlock },
-): ReadonlyArray<string> =>
+const atomsOf = (library: Library, steps: ReadonlyArray<Step>): ReadonlyArray<string> =>
   unique(
     usesOf(steps).flatMap((name) =>
-      Option.match(Record.get(compiled, name), {
+      Option.match(Record.get(library, name), {
         onNone: () => [name],
         onSome: (molecule) => molecule.atoms,
       }),
@@ -362,8 +392,13 @@ const inputTypes = (document: MoleculeDocument): Result.Result<string, ReadonlyA
 
 const moduleOf = (name: string) => `${name}.ts`;
 
-const emitModule = (document: MoleculeDocument, types: string, sdk: string) => {
-  const lines = catalogueLines(usesOf(document.steps), (molecule) => `./${molecule.module}`);
+const emitModule = (library: Library, document: MoleculeDocument, types: string, sdk: string) => {
+  // A molecule's module sits beside those of the molecules it uses.
+  const lines = catalogueLines(
+    library,
+    usesOf(document.steps),
+    (molecule) => `./${molecule.module}`,
+  );
 
   const body = emitMoleculeSteps(document.steps, "    ");
 
@@ -441,6 +476,33 @@ const useless = (steps: ReadonlyArray<Step>, outcomes: ReadonlyArray<string>) =>
   ];
 };
 
+// One molecule's compile, with the molecules it uses in `library`.
+const compileOne = (
+  library: Library,
+  document: MoleculeDocument,
+  sdk: string,
+): Result.Result<CompiledMolecule, ReadonlyArray<Problem>> => {
+  const outcomes = Object.keys(document.outcomes);
+
+  const checked = [
+    ...checkMolecule(document.steps, Object.keys(document.input), library),
+    ...useless(document.steps, outcomes),
+  ];
+
+  if (checked.length > 0) {
+    return Result.fail(checked);
+  }
+
+  return Result.map(inputTypes(document), (types) => ({
+    name: document.molecule,
+    contract: inferContract(library, document, outcomes),
+    atoms: atomsOf(library, document.steps),
+    module: moduleOf(document.molecule),
+    plan: planOfSteps(document.steps, library),
+    source: emitModule(library, document, types, sdk),
+  }));
+};
+
 // Each molecule's module and the block it is, in an order each compiles
 // after those it uses, or what is wrong with them.
 export const compileMolecules = (
@@ -453,70 +515,201 @@ export const compileMolecules = (
       { onNone: () => ordered(documents), onSome: Result.fail },
     ),
     (inOrder) => {
-      const compiled: { [name: string]: MoleculeBlock } = {};
-      const out: Array<CompiledMolecule> = [];
+      // Each compiles with those before it usable by name, which, in this
+      // order, are all it uses.
+      const compiled: Array<CompiledMolecule> = [];
       const problems: Array<Problem> = [];
+      const failed = new Set<string>();
 
       for (const document of inOrder) {
-        withMolecules(compiled, () => {
-          const outcomes = Object.keys(document.outcomes);
+        // One that uses a molecule with problems isn't compiled: those
+        // problems are what is wrong, not that it can't find the molecule.
+        if (usesOf(document.steps).some((name) => failed.has(name))) {
+          failed.add(document.molecule);
 
-          const returned = useless(document.steps, outcomes);
+          continue;
+        }
 
-          const checked = [
-            ...checkMolecule(document.steps, Object.keys(document.input)),
-            ...returned,
-          ];
+        Result.match(compileOne(libraryOf(compiled), document, sdk), {
+          onFailure: (found) => {
+            failed.add(document.molecule);
 
-          if (checked.length > 0) {
-            for (const problem of named(document.molecule, checked)) {
+            for (const problem of named(document.molecule, found)) {
               problems.push(problem);
             }
-
-            return;
-          }
-
-          Result.match(inputTypes(document), {
-            onFailure: (found) => {
-              for (const problem of named(document.molecule, found)) {
-                problems.push(problem);
-              }
-            },
-            onSuccess: (types) => {
-              const molecule: MoleculeBlock = {
-                block: inferBlock(document, outcomes),
-                suits: suitsOf(document.steps),
-                atoms: atomsOf(document.steps, compiled),
-                module: moduleOf(document.molecule),
-              };
-
-              compiled[document.molecule] = molecule;
-
-              out.push({
-                name: document.molecule,
-                module: molecule.module,
-                source: emitModule(document, types, sdk),
-                molecule,
-                plan: planOfSteps(document.steps),
-              });
-            },
-          });
+          },
+          onSuccess: (molecule) => {
+            compiled.push(molecule);
+          },
         });
       }
 
       return Option.match(
         Option.liftPredicate(problems, (found) => found.length > 0),
         {
-          onNone: () => Result.succeed(out),
+          onNone: () => Result.succeed(compiled),
           onSome: Result.fail,
         },
       );
     },
   );
 
-// An organism's compile, with the molecules usable by name.
-export const withCompiled = <A>(compiled: ReadonlyArray<CompiledMolecule>, compile: () => A): A =>
-  withMolecules(Record.fromEntries(compiled.map((each) => [each.name, each.molecule])), compile);
+// A molecule's document as a repo has it, and where it is (its file), which
+// a problem in it names.
+export type MoleculeSource = { readonly origin: string; readonly contents: Schema.Json };
+
+// A problem in a flow's compile: in the organism, or, with an origin, in the
+// molecule there.
+export type FlowProblem = Problem & { readonly origin?: string };
+
+// What an organism compiles to: its flow file, and the module of each
+// molecule it reaches, which the flow file imports from molecules/ beside it.
+export type CompiledFlow = {
+  readonly flow: string;
+  readonly modules: ReadonlyArray<{
+    readonly name: string;
+    readonly module: string;
+    readonly source: string;
+  }>;
+};
+
+// Each document by name, with where it came from.
+type Found = { readonly origin: string; readonly document: MoleculeDocument };
+
+// The molecules `names` reach, through those they use too, from the ones
+// there are; or the problems of those it reached: one that won't read, and a
+// name two of them have.
+const reached = (
+  names: ReadonlyArray<string>,
+  sources: ReadonlyArray<MoleculeSource>,
+): Result.Result<ReadonlyArray<Found>, ReadonlyArray<FlowProblem>> => {
+  const decoded = sources.map((source) => ({
+    origin: source.origin,
+    read: Result.mapError(decodeMolecule(source.contents), (error) => problemsOfIssue(error.issue)),
+  }));
+
+  // A molecule is reached by its name, which a document that won't read may
+  // still say.
+  const nameOf = (source: MoleculeSource) =>
+    Option.map(decodeName(source.contents), (each) => each.molecule);
+
+  const sourcesNamed = (name: string) =>
+    decoded.filter((_, index) =>
+      Option.exists(Option.flatMap(Arr.get(sources, index), nameOf), (each) => each === name),
+    );
+
+  const found: Array<Found> = [];
+  const problems: Array<FlowProblem> = [];
+  const seen = new Set<string>();
+
+  const visit = (name: string): void => {
+    if (seen.has(name)) {
+      return;
+    }
+
+    seen.add(name);
+
+    const each = sourcesNamed(name);
+
+    // Two packages, or a package and the repo, can't both say what a name
+    // means until names are scoped by package (#820).
+    if (each.length > 1) {
+      for (const one of each) {
+        problems.push({
+          origin: one.origin,
+          path: "molecule",
+          message: `${name} is a molecule in ${each.map((other) => other.origin).join(" and ")}: keep one`,
+        });
+      }
+
+      return;
+    }
+
+    for (const one of each) {
+      Result.match(one.read, {
+        onFailure: (wrong) => {
+          for (const problem of wrong) {
+            problems.push({ ...problem, origin: one.origin });
+          }
+        },
+        onSuccess: (document) => {
+          found.push({ origin: one.origin, document });
+          usesOf(document.steps).forEach(visit);
+        },
+      });
+    }
+  };
+
+  names.forEach(visit);
+
+  return Option.match(
+    Option.liftPredicate(problems, (all) => all.length > 0),
+    { onNone: () => Result.succeed(found), onSome: Result.fail },
+  );
+};
+
+// A molecule's problem at the molecule it is in: its path starts with the
+// molecule's name (named), or is the name.
+const locate = (problem: Problem, found: ReadonlyArray<Found>): FlowProblem =>
+  Option.match(
+    Arr.findFirst(
+      found.toSorted((one, other) => other.document.molecule.length - one.document.molecule.length),
+      (each) =>
+        problem.path === each.document.molecule ||
+        problem.path.startsWith(`${each.document.molecule}: `),
+    ),
+    {
+      onNone: () => problem,
+      onSome: (each) => ({
+        origin: each.origin,
+        path: Option.getOrElse(
+          Option.liftPredicate(
+            problem.path.slice(each.document.molecule.length + 2),
+            (rest) => problem.path.startsWith(`${each.document.molecule}: `) && rest.length > 0,
+          ),
+          () => "molecule",
+        ),
+        message: problem.message,
+      }),
+    },
+  );
+
+// An organism's flow file and its molecules' modules, from its document and
+// every molecule document the repo can use (its own and its packages'): the
+// molecules it reaches compile first, in an order each compiles after those
+// it uses, then the organism over them. `sdk` is where the files import the
+// SDK from, and `stages` the files in the repo's .chernabog/stages/.
+export const compileFlow = (input: {
+  readonly document: Schema.Json;
+  readonly molecules: ReadonlyArray<MoleculeSource>;
+  readonly sdk?: string;
+  readonly stages?: ReadonlyArray<string>;
+}): Result.Result<CompiledFlow, ReadonlyArray<FlowProblem>> => {
+  const sdk = input.sdk ?? "@chernabog/sdk";
+
+  return Result.flatMap(read(input.document), (document) =>
+    Result.flatMap(reached(usesOf(document.steps), input.molecules), (found) =>
+      Result.flatMap(
+        Result.mapError(
+          compileMolecules(
+            found.map((each) => each.document),
+            sdk,
+          ),
+          (problems) => problems.map((problem) => locate(problem, found)),
+        ),
+        (compiled) =>
+          Result.map(generate(document, sdk, input.stages ?? [], libraryOf(compiled)), (flow) => ({
+            flow,
+            modules: compiled.map((each) => ({
+              name: each.name,
+              module: each.module,
+              source: each.source,
+            })),
+          })),
+      ),
+    ),
+  );
+};
 
 // What a generated molecule module's code calls.
 

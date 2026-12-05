@@ -27,7 +27,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import type * as SchemaIssue from "effect/SchemaIssue";
 
-import type { Contribution } from "./block.ts";
+import type { Contract } from "./block.ts";
 import {
   blockSubjects,
   catalogue,
@@ -48,7 +48,6 @@ import {
   phasesOf,
   type Reading,
   type Reconciling,
-  type Recorded,
   SUBJECT_ITEMS,
 } from "./phases.ts";
 
@@ -416,6 +415,14 @@ const mismatchOf = (
   );
 };
 
+// What a decode found wrong, each problem at its path, as a flow document's
+// problems are said.
+export const problemsOfIssue = (issue: SchemaIssue.Issue): ReadonlyArray<Problem> =>
+  Option.toArray(mismatchOf(issue, [])).map(({ keys, message }) => ({
+    path: pathTo(keys),
+    message,
+  }));
+
 const decodeDocument = Schema.decodeUnknownResult(FlowDocument);
 
 // A document's shape: whatever a parser made of its text, or what is wrong with
@@ -670,6 +677,8 @@ type Checking = {
   readonly stages: ReadonlyArray<string>;
   // Whether these are a molecule's steps (ADR 25), which return rather than end.
   readonly molecule: boolean;
+  // The molecules its steps may use beside the catalogue's blocks.
+  readonly library: Library;
 };
 
 type Block = (typeof catalogue)[keyof typeof catalogue];
@@ -678,96 +687,44 @@ type Subject = (typeof subjects)[keyof typeof subjects];
 
 const blocksByName: { readonly [name: string]: Block } = catalogue;
 
-// What an organism's compile checks a molecule by, as it
-// checks a block by its metadata: worked out from the molecule's body, not
-// typed by a run function, so each field is as wide as any block's. A type
-// of its own for now: #819 makes one contract type for blocks and molecules.
-export type MoleculeContract = {
-  readonly name: string;
-  readonly about: string;
-  // What it can raise, as its blocks do: its organism says what each means
-  // (ADR 25, decision 2).
-  readonly raises: ReadonlyArray<string>;
-  readonly inputKinds: { readonly [input: string]: string };
-  readonly outputKinds: string;
-  readonly outcomeKinds: { readonly [outcome: string]: string };
-  readonly fixed: ReadonlyArray<string>;
-  readonly either: ReadonlyArray<string>;
-  readonly before: ReadonlyArray<string>;
-  readonly needs: ReadonlyArray<string>;
-  readonly opens: ReadonlyArray<string>;
-  readonly closes: ReadonlyArray<string>;
-  readonly opensOn: { readonly [outcome: string]: ReadonlyArray<string> };
-  readonly inputs: { readonly [input: string]: "required" | "optional" };
-  readonly outcomes: { readonly [outcome: string]: true };
-  readonly mustRoute: ReadonlyArray<string>;
-  readonly exhaustive: boolean;
-  readonly waits: boolean;
-  readonly last: boolean;
-  readonly progressOn: ReadonlyArray<string>;
-  readonly progressUnless: Option.Option<string>;
-  readonly stepNames: ReadonlyArray<string>;
-  readonly suits: Option.Option<ReadonlyArray<string>>;
-  readonly records: ReadonlyArray<Recorded>;
-  readonly recordsInput: Option.Option<string>;
-  readonly contributes: Contribution;
-};
+// What the compiler reads of each block by name: the catalogue's atoms, each
+// of which is a Contract.
+const contractsByName: { readonly [name: string]: Contract } = catalogue;
 
-// A block or a molecule, as a document's checks read either.
-type Usable = Block | MoleculeContract;
-
-// The molecules a compile can use beside the catalogue's blocks, each with
-// the subjects it suits, the blocks it reaches through the molecules it uses
-// too (`atoms`), and the module a generated flow imports it from.
-export type MoleculeBlock = {
-  readonly block: MoleculeContract;
-  readonly suits: ReadonlyArray<string>;
+// A compiled molecule, as an organism's compile uses it by name (ADR 25): its
+// contract, worked out from its body, the blocks it reaches through the
+// molecules it uses too (`atoms`), the module a generated flow imports it
+// from, and its plan, which a chart expands its calls into.
+export type Molecule = {
+  readonly contract: Contract;
   readonly atoms: ReadonlyArray<string>;
   readonly module: string;
+  readonly plan: ReadonlyArray<PlanNode>;
 };
 
-// One compile's molecules, held as module state for now: #819 passes the
-// usable names through the checks instead.
-const molecules = new Map<string, MoleculeBlock>();
+// The molecules a compile can use beside the catalogue's blocks, by name.
+// Passed to each check, plan and generate that reads a document, never held.
+export type Library = { readonly [name: string]: Molecule };
 
-// Runs `compile` with `found` usable by name, as a document's blocks are.
-export const withMolecules = <A>(
-  found: { readonly [name: string]: MoleculeBlock },
-  compile: () => A,
-): A => {
-  const before = [...molecules];
-  molecules.clear();
+export const NO_MOLECULES: Library = {};
 
-  for (const [name, molecule] of Object.entries(found)) {
-    molecules.set(name, molecule);
-  }
+const moleculeNamed = (library: Library, name: string) => Record.get(library, name);
 
-  // Put back what was usable however the compile ends, a throw included,
-  // which goes on up as it was thrown.
-  const result = Result.try({ try: compile, catch: (thrown) => thrown });
-
-  molecules.clear();
-
-  for (const [name, molecule] of before) {
-    molecules.set(name, molecule);
-  }
-
-  return Result.getOrThrowWith(result, (thrown) => thrown);
-};
-
-const moleculeNamed = (name: string) => Option.fromUndefinedOr(molecules.get(name));
-
-export const blockNamed = (name: string): Option.Option<Usable> =>
-  Option.orElse(Record.get(blocksByName, name), () =>
-    Option.map(moleculeNamed(name), (found) => found.block),
+export const blockNamed = (library: Library, name: string): Option.Option<Contract> =>
+  Option.orElse(Record.get(contractsByName, name), () =>
+    Option.map(moleculeNamed(library, name), (found) => found.contract),
   );
 
 // Whether the catalogue has a block by the name, which no molecule may take.
 export const inCatalogue = (name: string) => Record.has(blocksByName, name);
 
-export const subjectsOfBlock = (name: string): Option.Option<ReadonlyArray<string>> =>
+// The subjects a block suits, or a molecule: what its blocks all suit.
+export const subjectsOfBlock = (
+  library: Library,
+  name: string,
+): Option.Option<ReadonlyArray<string>> =>
   Option.orElse(Record.get(blockSubjects, name), () =>
-    Option.map(moleculeNamed(name), (found) => found.suits),
+    Option.flatMap(moleculeNamed(library, name), (found) => found.contract.suits),
   );
 
 const subjectsByName: { readonly [name: string]: Subject } = subjects;
@@ -835,7 +792,7 @@ const checkReference = (
 };
 
 // Where a block's inputs go: under in, under with, or under either.
-const underOf = (block: Usable, input: string) => {
+const underOf = (block: Contract, input: string) => {
   if (block.fixed.some((fixed) => fixed === input)) {
     return "with";
   }
@@ -848,7 +805,7 @@ const underOf = (block: Usable, input: string) => {
 };
 
 // A block's inputs, by where each goes: `pr under in; round under in or with`.
-const inputsSaid = (block: Usable) => {
+const inputsSaid = (block: Contract) => {
   const inputs = Object.keys(block.inputs);
 
   return ["in", "in or with", "with"]
@@ -865,7 +822,7 @@ const inputsSaid = (block: Usable) => {
 const checkInputs = (
   checking: Checking,
   step: UseStep,
-  block: Usable,
+  block: Contract,
   names: ReadonlySet<string>,
   at: string,
 ) => {
@@ -945,7 +902,7 @@ const wrongPhaseOn = (item: ItemKind, phase: string): Option.Option<string> => {
 // it. A team's own phase may be any name of its own, but one a slip away from
 // one of the SDK's would pass for it nowhere, and leave the flow that reads
 // that one finding nothing.
-const checkRecordedPhase = (checking: Checking, step: UseStep, block: Usable, at: string) => {
+const checkRecordedPhase = (checking: Checking, step: UseStep, block: Contract, at: string) => {
   for (const input of Option.toArray(block.recordsInput)) {
     for (const phase of Option.toArray(Record.get(step.with ?? {}, input))) {
       const path = `${at}.with.${input}`;
@@ -988,7 +945,7 @@ const checkName = (
 const checkIdentity = (
   checking: Checking,
   step: UseStep,
-  block: Usable,
+  block: Contract,
   names: ReadonlySet<string>,
   used: Used,
   at: string,
@@ -1026,7 +983,7 @@ const checkBinding = (
   }
 };
 
-const checkRouting = (checking: Checking, step: UseStep, block: Usable, at: string) => {
+const checkRouting = (checking: Checking, step: UseStep, block: Contract, at: string) => {
   const routed = step.on ?? {};
   const outcomes = Object.keys(block.outcomes);
 
@@ -1088,12 +1045,12 @@ const stillLeaving = (place: Place, leaving: Option.Option<string>): Place => ({
 
 // Where a walk is past a step: past a block that runs only on a run's way
 // out, inside a repeat, it is on its way out of the run.
-const pastStep = (step: Step, place: Place): Place => {
+const pastStep = (library: Library, step: Step, place: Place): Place => {
   if (!place.inLoop || !isUse(step) || Option.isSome(place.leaving)) {
     return place;
   }
 
-  if (Option.exists(blockNamed(step.use), (block) => block.last)) {
+  if (Option.exists(blockNamed(library, step.use), (block) => block.last)) {
     return { ...place, leaving: Option.some(step.use) };
   }
 
@@ -1106,7 +1063,7 @@ const pastStep = (step: Step, place: Place): Place => {
 const checkStepKey = (
   checking: Checking,
   step: UseStep,
-  block: Usable,
+  block: Contract,
   place: Place,
   at: string,
 ) => {
@@ -1149,8 +1106,8 @@ const checkStepKey = (
 // their end having neither waited nor changed anything.
 type Spin = (steps: ReadonlyArray<Step>, settled: boolean, path: string) => boolean;
 
-const settledPast = (step: UseStep, settled: boolean, at: string, spin: Spin) => {
-  const found = blockNamed(step.use);
+const settledPast = (library: Library, step: UseStep, settled: boolean, at: string, spin: Spin) => {
+  const found = blockNamed(library, step.use);
 
   if (Option.isNone(found)) {
     return settled;
@@ -1206,7 +1163,7 @@ const checkSpin = (
     }
 
     if (isUse(step)) {
-      still = settledPast(step, still, at, (inner, from, where) =>
+      still = settledPast(checking.library, step, still, at, (inner, from, where) =>
         checkSpin(checking, inner, from, where),
       );
     }
@@ -1518,13 +1475,13 @@ const checkUse = (
   walk: Walk,
   at: string,
 ) => {
-  const found = blockNamed(step.use);
+  const found = blockNamed(checking.library, step.use);
 
   if (Option.isNone(found)) {
     say(
       checking,
       `${at}.use`,
-      `no block named ${step.use}; ${pointing(step.use, [...Object.keys(catalogue), ...molecules.keys()], "chernabog recipes blocks lists them all")}`,
+      `no block named ${step.use}; ${pointing(step.use, [...Object.keys(catalogue), ...Object.keys(checking.library)], "chernabog recipes blocks lists them all")}`,
     );
 
     return { ends: false, leaving: Option.none<string>() };
@@ -1534,7 +1491,10 @@ const checkUse = (
 
   // A block on a subject it doesn't suit would fail on its types, if at all,
   // where the document can't see why.
-  const suits = Option.getOrElse(subjectsOfBlock(step.use), (): ReadonlyArray<string> => []);
+  const suits = Option.getOrElse(
+    subjectsOfBlock(checking.library, step.use),
+    (): ReadonlyArray<string> => [],
+  );
 
   // A molecule has no subject of its own: it suits what its blocks all suit.
   if (!checking.molecule && !suits.includes(checking.subject)) {
@@ -1570,7 +1530,7 @@ const checkUse = (
       `${at}.on.${outcome}.steps`,
       new Set([...names, ...Option.toArray(Option.fromUndefinedOr(branch.as))]),
       used,
-      pastStep(step, place),
+      pastStep(checking.library, step, place),
     );
   });
 
@@ -1683,7 +1643,7 @@ const checkSteps =
         names.add(id);
       }
 
-      place = pastStep(step, place);
+      place = pastStep(checking.library, step, place);
     }
 
     return { ends: false, seen: used, leaving: place.leaving };
@@ -1724,6 +1684,7 @@ const checkFailureContext = (
 type Ordering = {
   readonly say: (path: string, message: string) => void;
   readonly walked: Set<string>;
+  readonly library: Library;
 };
 
 type Placed = { readonly step: Step; readonly at: string };
@@ -1771,7 +1732,13 @@ const sayUndone = (ordering: Ordering, way: Way, at: string) => {
   }
 };
 
-const entering = (ordering: Ordering, step: UseStep, block: Usable, at: string, way: Way): Way => {
+const entering = (
+  ordering: Ordering,
+  step: UseStep,
+  block: Contract,
+  at: string,
+  way: Way,
+): Way => {
   const before: ReadonlyArray<string> = block.before;
   const needs: ReadonlyArray<string> = block.needs;
 
@@ -1789,7 +1756,7 @@ const entering = (ordering: Ordering, step: UseStep, block: Usable, at: string, 
   // A molecule ran each of its blocks, which the order rules name.
   const through = [
     step.use,
-    ...Option.match(moleculeNamed(step.use), {
+    ...Option.match(moleculeNamed(ordering.library, step.use), {
       onNone: (): ReadonlyArray<string> => [],
       onSome: (molecule) => molecule.atoms,
     }),
@@ -1871,7 +1838,7 @@ const walkOrder = (ordering: Ordering, items: ReadonlyArray<Placed>, way: Way): 
     return;
   }
 
-  const found = blockNamed(step.use);
+  const found = blockNamed(ordering.library, step.use);
 
   if (Option.isNone(found)) {
     walkOrder(ordering, rest, way);
@@ -1887,9 +1854,17 @@ const walkOrder = (ordering: Ordering, items: ReadonlyArray<Placed>, way: Way): 
       Option.getOrElse((): ReadonlyArray<string> => []),
     );
 
+    // What only this outcome does, a molecule's way out by it did.
+    const closed: ReadonlyArray<string> = Record.get(block.closesOn, outcome).pipe(
+      Option.getOrElse((): ReadonlyArray<string> => []),
+    );
+
     walkOrder(ordering, [...placed(branch.steps, `${at}.on.${outcome}.steps`), ...rest], {
       ...entered,
-      open: new Map([...entered.open, ...opened.map((what) => [what, step.use] as const)]),
+      open: new Map([
+        ...[...entered.open].filter(([what]) => !closed.includes(what)),
+        ...opened.map((what) => [what, step.use] as const),
+      ]),
     });
   }
 
@@ -1917,6 +1892,7 @@ const checkOrder = (checking: Checking, document: FlowDocument) => {
         }
       },
       walked: new Set(),
+      library: checking.library,
     },
     placed(document.steps, "steps"),
     {
@@ -1984,7 +1960,7 @@ const checkStart = (checking: Checking, document: FlowDocument) => {
   }
 
   for (const [step, at] of usesIn(document.steps, "steps")) {
-    const woken = Option.flatMap(blockNamed(step.use), (block) =>
+    const woken = Option.flatMap(blockNamed(checking.library, step.use), (block) =>
       Option.fromUndefinedOr(block.contributes.wakes),
     );
 
@@ -2364,7 +2340,7 @@ const nextsIn = (steps: ReadonlyArray<Step>): ReadonlyArray<NextStep> =>
 
 // Whether a run through the steps always leaves them: by an end or a next,
 // or a block every outcome of which is taken, by branches that always leave.
-const alwaysLeaves = (steps: ReadonlyArray<Step>): boolean =>
+const alwaysLeaves = (library: Library, steps: ReadonlyArray<Step>): boolean =>
   leaves(steps) ||
   Option.exists(Option.fromUndefinedOr(steps.at(-1)), (last) => {
     if (!isUse(last) || !always(last)) {
@@ -2372,11 +2348,11 @@ const alwaysLeaves = (steps: ReadonlyArray<Step>): boolean =>
     }
 
     return Option.exists(
-      blockNamed(last.use),
+      blockNamed(library, last.use),
       (block) =>
         block.exhaustive &&
         Object.keys(block.outcomes).every((outcome) => outcome in (last.on ?? {})) &&
-        branchesOf(last).every(([, branch]) => alwaysLeaves(branch.steps)),
+        branchesOf(last).every(([, branch]) => alwaysLeaves(library, branch.steps)),
     );
   });
 
@@ -2385,7 +2361,12 @@ const alwaysLeaves = (steps: ReadonlyArray<Step>): boolean =>
 // nothing from the node on may read it, each next must set all of it, and
 // the round must never run off its end into the next one with the state it
 // had. Its block must know the round it parked in, too.
-const roundResumes = (loop: Loop, park: ParkSite, frames: ReadonlyArray<Frame>) => {
+const roundResumes = (
+  library: Library,
+  loop: Loop,
+  park: ParkSite,
+  frames: ReadonlyArray<Frame>,
+) => {
   const rest = frames.flatMap((frame) => frame.steps.slice(frame.from));
   const fields = Object.keys(loop.step.repeat.state);
 
@@ -2394,7 +2375,7 @@ const roundResumes = (loop: Loop, park: ParkSite, frames: ReadonlyArray<Frame>) 
     !referencesIn(rest).some((reference) => rootOf(reference) === "state") &&
     nextsIn(rest).every((next) => fields.every((field) => field in next.next)) &&
     Option.exists(Option.fromUndefinedOr(frames.at(-1)), (frame) =>
-      alwaysLeaves(frame.steps.slice(frame.from)),
+      alwaysLeaves(library, frame.steps.slice(frame.from)),
     )
   );
 };
@@ -2534,7 +2515,7 @@ const candidatesOf = (document: FlowDocument): ReadonlyArray<Candidate> => {
   return candidatesIn(document.steps, "steps", [], new Map(), Option.none());
 };
 
-const resumesOf = (document: FlowDocument) => {
+const resumesOf = (document: FlowDocument, library: Library) => {
   const problems: Array<Problem> = [];
   const parked = new Set<string>();
   const found = candidatesOf(document);
@@ -2543,7 +2524,9 @@ const resumesOf = (document: FlowDocument) => {
   for (const candidate of found) {
     const park = Option.getOrThrow(parkOf(candidate.step));
 
-    if (Option.exists(candidate.loop, (loop) => !roundResumes(loop, park, candidate.frames))) {
+    if (
+      Option.exists(candidate.loop, (loop) => !roundResumes(library, loop, park, candidate.frames))
+    ) {
       continue;
     }
 
@@ -2596,10 +2579,10 @@ const resumesOf = (document: FlowDocument) => {
 };
 
 // The nodes a run that takes a park up starts at, one for each phase.
-const resumeNodesOf = (document: FlowDocument): ReadonlyArray<ResumeNode> => {
+const resumeNodesOf = (document: FlowDocument, library: Library): ReadonlyArray<ResumeNode> => {
   const seen = new Set<string>();
 
-  return resumesOf(document).nodes.filter((node) => {
+  return resumesOf(document, library).nodes.filter((node) => {
     if (seen.has(node.park.site)) {
       return false;
     }
@@ -2618,19 +2601,20 @@ const resumeNodesOf = (document: FlowDocument): ReadonlyArray<ResumeNode> => {
 
 // Whether the step runs something there is: a stage, or a block or molecule
 // by a name the compile knows.
-const known = (step: UseStep | StageStep) => isStage(step) || Option.isSome(blockNamed(step.use));
+const known = (library: Library, step: UseStep | StageStep) =>
+  isStage(step) || Option.isSome(blockNamed(library, step.use));
 
 // A scope a step's failures are said in, and how a refusal names it.
 type FailureScope = { readonly where: string; readonly said: FailureSaid };
 
 // The errors a step can raise, whose meaning its flow says: an atom's or a
 // molecule's, as it declares them, and a stage's.
-const raisedBy = (step: UseStep | StageStep): ReadonlyArray<string> => {
+const raisedBy = (library: Library, step: UseStep | StageStep): ReadonlyArray<string> => {
   if (isStage(step)) {
     return STAGE_FAILURES;
   }
 
-  return Option.match(blockNamed(step.use), {
+  return Option.match(blockNamed(library, step.use), {
     onNone: (): ReadonlyArray<string> => [],
     onSome: (block) => block.raises,
   });
@@ -2681,11 +2665,11 @@ const checkStepFailures = (
 ) => {
   checkSaid(checking, step.failure ?? {}, `${at}.failure`);
 
-  const raised = raisedBy(step);
+  const raised = raisedBy(checking.library, step);
   const name = stepName(step);
 
   for (const tag of Object.keys(step.failure ?? {}).filter(
-    (each) => known(step) && !raised.includes(each),
+    (each) => known(checking.library, step) && !raised.includes(each),
   )) {
     say(
       checking,
@@ -2767,10 +2751,14 @@ const flowScope = (document: FlowDocument): FailureScope => ({
 
 // Each step with what its flow's scopes say of the errors it raises, as its
 // own failure: what the generated code settles it by.
-const sayFailures = (steps: ReadonlyArray<Step>, scopes: ReadonlyArray<FailureScope>) =>
+const sayFailures = (
+  library: Library,
+  steps: ReadonlyArray<Step>,
+  scopes: ReadonlyArray<FailureScope>,
+): ReadonlyArray<Step> =>
   steps.map((step): Step => {
     if (isUse(step) || isStage(step)) {
-      const failure = saidAt(scopes, step, raisedBy(step));
+      const failure = saidAt(scopes, step, raisedBy(library, step));
 
       return {
         ...step,
@@ -2783,7 +2771,7 @@ const sayFailures = (steps: ReadonlyArray<Step>, scopes: ReadonlyArray<FailureSc
           onSome: (on) => ({
             on: Record.map(on, (branch, outcome) => ({
               ...branch,
-              steps: sayFailures(branch.steps, [
+              steps: sayFailures(library, branch.steps, [
                 ...scopes,
                 { where: `${step.id}.${outcome}`, said: branch.failure ?? {} },
               ]),
@@ -2798,7 +2786,7 @@ const sayFailures = (steps: ReadonlyArray<Step>, scopes: ReadonlyArray<FailureSc
         ...step,
         repeat: {
           ...step.repeat,
-          steps: sayFailures(step.repeat.steps, [
+          steps: sayFailures(library, step.repeat.steps, [
             ...scopes,
             { where: step.id, said: step.failure ?? {} },
           ]),
@@ -2809,7 +2797,10 @@ const sayFailures = (steps: ReadonlyArray<Step>, scopes: ReadonlyArray<FailureSc
     if (isForEach(step)) {
       return {
         ...step,
-        steps: sayFailures(step.steps, [...scopes, { where: step.id, said: step.failure ?? {} }]),
+        steps: sayFailures(library, step.steps, [
+          ...scopes,
+          { where: step.id, said: step.failure ?? {} },
+        ]),
       };
     }
 
@@ -2817,9 +2808,9 @@ const sayFailures = (steps: ReadonlyArray<Step>, scopes: ReadonlyArray<FailureSc
   });
 
 // The document with each step's failure as its scopes add up to at the step.
-export const withFailuresSaid = (document: FlowDocument): FlowDocument => ({
+export const withFailuresSaid = (document: FlowDocument, library: Library): FlowDocument => ({
   ...document,
-  steps: sayFailures(document.steps, [flowScope(document)]),
+  steps: sayFailures(library, document.steps, [flowScope(document)]),
 });
 
 const MOLECULE_SAYS_NOTHING =
@@ -2854,6 +2845,7 @@ const checkMoleculeFailures = (checking: Checking, step: Step, at: string) => {
 export const check = (
   document: FlowDocument,
   stages: ReadonlyArray<string> = [],
+  library: Library = NO_MOLECULES,
 ): ReadonlyArray<Problem> => {
   const subject = Record.get(subjectsByName, document.subject);
 
@@ -2867,6 +2859,7 @@ export const check = (
     fields: subject.value.fields,
     stages,
     molecule: false,
+    library,
   };
 
   if (!FLOW_NAME.test(document.flow)) {
@@ -2884,7 +2877,7 @@ export const check = (
   checkFailures(checking)(document.steps, "steps", [flowScope(document)]);
   checkOrder(checking, document);
 
-  for (const problem of resumesOf(document).problems) {
+  for (const problem of resumesOf(document, checking.library).problems) {
     checking.problems.push(problem);
   }
 
@@ -2897,6 +2890,7 @@ export const check = (
 export const checkMolecule = (
   steps: ReadonlyArray<Step>,
   inputs: ReadonlyArray<string>,
+  library: Library,
 ): ReadonlyArray<Problem> => {
   const checking: Checking = {
     problems: [],
@@ -2904,6 +2898,7 @@ export const checkMolecule = (
     fields: inputs,
     stages: [],
     molecule: true,
+    library,
   };
 
   checkSteps(checking)(steps, "steps", new Set(["input"]), new Map(), {
@@ -2924,7 +2919,7 @@ export const checkMolecule = (
       // parks, or waits for the flow's trigger to wake it.
       const parks = (use: UseStep) =>
         Option.isSome(parkOf(use)) ||
-        Option.exists(blockNamed(use.use), (block) => "wakes" in block.contributes);
+        Option.exists(blockNamed(library, use.use), (block) => "wakes" in block.contributes);
 
       if (isUse(step) && parks(step)) {
         say(checking, `${at}.use`, `${step.use} parks, and only an organism parks`);
@@ -3760,6 +3755,9 @@ export type FlowPlan = {
   // Of the rest, so two compiles of one document give the same one.
   readonly hash: string;
   readonly steps: ReadonlyArray<PlanNode>;
+  // The plan of each molecule a step uses, by name, which a chart expands its
+  // calls into; absent when the flow uses none.
+  readonly molecules?: { readonly [name: string]: ReadonlyArray<PlanNode> };
 };
 
 const planBranch = (
@@ -3784,7 +3782,12 @@ const branchedOf = (planSteps: PlanSteps, step: CallStep, path: string): Branche
   ),
 });
 
-const callNode = (planSteps: PlanSteps, step: CallStep, path: string): PlanNode => {
+const callNode = (
+  library: Library,
+  planSteps: PlanSteps,
+  step: CallStep,
+  path: string,
+): PlanNode => {
   const branched = branchedOf(planSteps, step, path);
 
   if (isStage(step)) {
@@ -3799,7 +3802,7 @@ const callNode = (planSteps: PlanSteps, step: CallStep, path: string): PlanNode 
   }
 
   // What the block does, which a document `check` passed names one of.
-  const about = Option.match(blockNamed(step.use), {
+  const about = Option.match(blockNamed(library, step.use), {
     onNone: () => "",
     onSome: (block) => block.about,
   });
@@ -3815,8 +3818,13 @@ const callNode = (planSteps: PlanSteps, step: CallStep, path: string): PlanNode 
   };
 };
 
-const planCall = (planSteps: PlanSteps, step: CallStep, path: string): PlanNode => {
-  const node = callNode(planSteps, step, path);
+const planCall = (
+  library: Library,
+  planSteps: PlanSteps,
+  step: CallStep,
+  path: string,
+): PlanNode => {
+  const node = callNode(library, planSteps, step, path);
 
   return Option.match(Option.fromUndefinedOr(step.if), {
     onNone: () => node,
@@ -3843,7 +3851,7 @@ const planEnd = (step: EndStep, path: string): PlanNode => {
 
 type PlanSteps = (steps: ReadonlyArray<Step>, path: string) => ReadonlyArray<PlanNode>;
 
-const planStep = (planSteps: PlanSteps, step: Step, path: string): PlanNode => {
+const planStep = (library: Library, planSteps: PlanSteps, step: Step, path: string): PlanNode => {
   if (isReturn(step)) {
     return { id: path, path, kind: "return", return: step.return, with: step.with ?? {} };
   }
@@ -3883,25 +3891,85 @@ const planStep = (planSteps: PlanSteps, step: Step, path: string): PlanNode => {
     };
   }
 
-  return planCall(planSteps, step, path);
+  return planCall(library, planSteps, step, path);
 };
 
-const planSteps: PlanSteps = (steps, path) =>
-  steps.map((step, index) => planStep(planSteps, step, `${path}[${index}]`));
+const planStepsWith = (library: Library): PlanSteps => {
+  const planSteps: PlanSteps = (steps, path) =>
+    steps.map((step, index) => planStep(library, planSteps, step, `${path}[${index}]`));
 
-// The plan of a document `check` finds nothing wrong with.
-export const plan = (document: FlowDocument): FlowPlan => {
+  return planSteps;
+};
+
+// The blocks each node uses, down every branch, round and lane.
+const blocksIn = (nodes: ReadonlyArray<PlanNode>): ReadonlyArray<string> =>
+  nodes.flatMap((node): ReadonlyArray<string> => {
+    switch (node.kind) {
+      case "use":
+        return [node.block, ...node.branches.flatMap((branch) => blocksIn(branch.steps))];
+      case "stage":
+        return node.branches.flatMap((branch) => blocksIn(branch.steps));
+      case "repeat":
+      case "forEach":
+      case "if":
+        return blocksIn(node.steps);
+      default:
+        return [];
+    }
+  });
+
+type MoleculePlan = readonly [string, ReadonlyArray<PlanNode>];
+
+const byMolecule = Order.mapInput(Order.String, (entry: MoleculePlan) => entry[0]);
+
+// Each molecule the nodes use, and those they use in turn, with its plan.
+const moleculePlans = (
+  library: Library,
+  nodes: ReadonlyArray<PlanNode>,
+): { readonly [name: string]: ReadonlyArray<PlanNode> } => {
+  const found = new Map<string, ReadonlyArray<PlanNode>>();
+
+  const visit = (inner: ReadonlyArray<PlanNode>) => {
+    for (const name of blocksIn(inner)) {
+      for (const molecule of Option.toArray(moleculeNamed(library, name))) {
+        if (!found.has(name)) {
+          found.set(name, molecule.plan);
+          visit(molecule.plan);
+        }
+      }
+    }
+  };
+
+  visit(nodes);
+
+  return Record.fromEntries(Arr.sort([...found], byMolecule));
+};
+
+// The plan of a document `check` finds nothing wrong with, with the plan of
+// each molecule it reaches, which its hash covers: a change to a molecule's
+// body is a new plan of each flow that uses it.
+export const plan = (document: FlowDocument, library: Library = NO_MOLECULES): FlowPlan => {
+  const steps = planStepsWith(library)(withFailuresSaid(document, library).steps, "steps");
+  const molecules = moleculePlans(library, steps);
+
+  // A plan with no molecules has none in its content, so its hash is as it was.
   const content = {
     flow: document.flow,
     subject: document.subject,
-    steps: planSteps(withFailuresSaid(document).steps, "steps"),
+    steps,
+    ...Option.match(
+      Option.liftPredicate(molecules, (each) => Object.keys(each).length > 0),
+      { onNone: () => ({}), onSome: (each) => ({ molecules: each }) },
+    ),
   };
 
+  const { flow, subject, ...rest } = content;
+
   return {
-    flow: content.flow,
-    subject: content.subject,
+    flow,
+    subject,
     hash: createHash("sha256").update(printJson(content)).digest("hex"),
-    steps: content.steps,
+    ...rest,
   };
 };
 
@@ -3911,11 +3979,14 @@ export const moleculeImport = (name: string) => `molecule_${name.replaceAll(/\W/
 // What a generated file names its catalogue by: the SDK's blocks, and with
 // molecules, those beside them, imported from their own generated modules.
 export const catalogueLines = (
+  library: Library,
   used: ReadonlyArray<string>,
-  from: (found: MoleculeBlock) => string,
+  from: (found: Molecule) => string,
 ) => {
   const found = used.flatMap((name) =>
-    Option.toArray(Option.map(moleculeNamed(name), (molecule) => [name, molecule] as const)),
+    Option.toArray(
+      Option.map(moleculeNamed(library, name), (molecule) => [name, molecule] as const),
+    ),
   );
 
   return {
@@ -3945,15 +4016,20 @@ export const catalogueLines = (
 const useStepsIn = (steps: ReadonlyArray<Step>): ReadonlyArray<UseStep> =>
   steps.flatMap((step) => [...Arr.filter([step], isUse), ...useStepsIn(inside(step))]);
 
-const emit = (written: FlowDocument, sdk: string, stages: ReadonlyArray<string>) => {
-  const document = withFailuresSaid(written);
+const emit = (
+  written: FlowDocument,
+  sdk: string,
+  stages: ReadonlyArray<string>,
+  library: Library,
+) => {
+  const document = withFailuresSaid(written, library);
   const used = [...new Set(usedIn(document.steps))];
 
   // A molecule adds what its blocks add, so the flow assembles from those.
   const blocks = [
     ...new Set(
       used.flatMap((name) =>
-        Option.match(moleculeNamed(name), {
+        Option.match(moleculeNamed(library, name), {
           onNone: () => [name],
           onSome: (molecule) => molecule.atoms,
         }),
@@ -3961,13 +4037,13 @@ const emit = (written: FlowDocument, sdk: string, stages: ReadonlyArray<string>)
     ),
   ];
 
-  // Beside the flow for now: #819 resolves molecules from their packages.
-  const lines = catalogueLines(used, (molecule) => `../molecules/${molecule.module}`);
-  const nodes = resumeNodesOf(document);
+  // Generated beside the flow, in flows/molecules/.
+  const lines = catalogueLines(library, used, (molecule) => `./molecules/${molecule.module}`);
+  const nodes = resumeNodesOf(document, library);
 
   const emitting: Emitting = {
     remembered: document.failureContext ?? {},
-    parkable: new Set(resumesOf(document).nodes.map((node) => node.step.id)),
+    parkable: new Set(resumesOf(document, library).nodes.map((node) => node.step.id)),
     settles: true,
   };
 
@@ -4046,7 +4122,7 @@ const emit = (written: FlowDocument, sdk: string, stages: ReadonlyArray<string>)
     // Last, so the flow reads first; a function declaration is there from the start.
     "// The document's tree as data, which a run is drawn on.",
     "function documentPlan(): Compose.FlowPlan {",
-    `  return ${printJson(plan(document))};`,
+    `  return ${printJson(plan(document, library))};`,
     "}",
     "",
   ].join("\n");
@@ -4059,14 +4135,15 @@ export const generate = (
   document: FlowDocument,
   sdk = "@chernabog/sdk",
   stages: ReadonlyArray<string> = [],
+  library: Library = NO_MOLECULES,
 ) => {
-  const problems = check(document, stages);
+  const problems = check(document, stages, library);
 
   if (problems.length > 0) {
     return Result.fail(problems);
   }
 
-  return Result.succeed(emit(document, sdk, stages));
+  return Result.succeed(emit(document, sdk, stages, library));
 };
 
 // A phase a flow reads or records, and the source or block that does.
@@ -4109,7 +4186,7 @@ const readingsOf = (
 
 // The phase a step of a block such as progress.advance records, as its
 // document names it under with, on the item its subject is.
-const namedPhaseOf = (document: FlowDocument, step: UseStep, block: Usable) =>
+const namedPhaseOf = (document: FlowDocument, step: UseStep, block: Contract) =>
   Option.toArray(block.recordsInput).flatMap((input) =>
     Option.toArray(
       Option.all({
@@ -4122,7 +4199,10 @@ const namedPhaseOf = (document: FlowDocument, step: UseStep, block: Usable) =>
 // What a document's sources and blocks read and record, as the catalogue
 // declares them: a source's reads and what it reconciles, a block's records,
 // the phase a progress.advance step names, and what a block's wakes read.
-export const progressOf = (document: FlowDocument): FlowProgress => {
+export const progressOf = (
+  document: FlowDocument,
+  library: Library = NO_MOLECULES,
+): FlowProgress => {
   const flow = document.flow;
 
   const found = document.trigger.flatMap((entry) =>
@@ -4133,7 +4213,7 @@ export const progressOf = (document: FlowDocument): FlowProgress => {
   );
 
   const used = useStepsIn(document.steps).flatMap((step) =>
-    Option.toArray(blockNamed(step.use)).map((block) => ({ step, block })),
+    Option.toArray(blockNamed(library, step.use)).map((block) => ({ step, block })),
   );
 
   return {
@@ -4231,10 +4311,12 @@ const catalogueReads = (item: ItemKind, phase: string) =>
 // Whether what reads a phase also finds items with no record, as
 // review.requested takes a pull request a person opened: it needs nothing
 // recorded to find its work.
-const takesNone = (use: PhaseUse) =>
+const takesNone = (library: Library, use: PhaseUse) =>
   [
     ...Option.toArray(Record.get(sourcesByName, use.by)).flatMap((source) => source.reads),
-    ...Option.toArray(blockNamed(use.by)).flatMap((block) => block.contributes.wakeReads ?? []),
+    ...Option.toArray(blockNamed(library, use.by)).flatMap(
+      (block) => block.contributes.wakeReads ?? [],
+    ),
   ].some(
     (reading) =>
       reading.item === use.item &&
@@ -4256,8 +4338,9 @@ const groupedBy = (uses: ReadonlyArray<PhaseUse>) =>
 export const phaseGaps = (
   documents: ReadonlyArray<FlowDocument>,
   undeclared: ReadonlyArray<string> = [],
+  library: Library = NO_MOLECULES,
 ): ReadonlyArray<PhaseGap> => {
-  const progress = documents.map(progressOf);
+  const progress = documents.map((document) => progressOf(document, library));
   const reads = progress.flatMap((each) => each.reads);
   const records = progress.flatMap((each) => each.records);
   const recorded = new Set(records.map(phaseKey));
@@ -4289,7 +4372,7 @@ export const phaseGaps = (
   };
 
   const unrecorded = groupedBy(
-    reads.filter((use) => !recorded.has(phaseKey(use)) && !takesNone(use)),
+    reads.filter((use) => !recorded.has(phaseKey(use)) && !takesNone(library, use)),
   ).flatMap((uses) =>
     Option.toArray(Arr.head(uses)).map(({ item, phase }): PhaseGap => {
       const recorders = catalogueRecords(item, phase);
@@ -4352,12 +4435,14 @@ const eventKey = (waking: WakingEvent) => printJson(eventJson(waking));
 // catalogue declares them: its sources' and its blocks' wakes'; and whether
 // it reads phases, so a phase event wakes it too (events.ts). A compiled
 // flow carries them.
-export const eventsOf = (document: FlowDocument): FlowEvents => {
+export const eventsOf = (document: FlowDocument, library: Library = NO_MOLECULES): FlowEvents => {
   const found = document.trigger.flatMap((entry) =>
     Option.toArray(Record.get(sourcesByName, entry.use)),
   );
 
-  const used = useStepsIn(document.steps).flatMap((step) => Option.toArray(blockNamed(step.use)));
+  const used = useStepsIn(document.steps).flatMap((step) =>
+    Option.toArray(blockNamed(library, step.use)),
+  );
 
   return {
     events: Arr.dedupeWith(
@@ -4367,7 +4452,7 @@ export const eventsOf = (document: FlowDocument): FlowEvents => {
       ],
       (one, other) => eventKey(one) === eventKey(other),
     ),
-    readsPhases: progressOf(document).reads.length > 0,
+    readsPhases: progressOf(document, library).reads.length > 0,
   };
 };
 
@@ -4382,4 +4467,5 @@ export const emitMoleculeSteps = (steps: ReadonlyArray<Step>, indent: string) =>
   );
 
 // A molecule's steps as plan nodes, which a chart expands its call into.
-export const planOfSteps = (steps: ReadonlyArray<Step>) => planSteps(steps, "steps");
+export const planOfSteps = (steps: ReadonlyArray<Step>, library: Library) =>
+  planStepsWith(library)(steps, "steps");
