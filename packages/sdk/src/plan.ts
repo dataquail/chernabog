@@ -720,6 +720,10 @@ const answerIn = (step: string, spec: number, round: number, within: Duration.In
 export const answerNow = (spec: number, round: number, within: Duration.Input) =>
   answerIn(`plan-answer-${round}`, spec, round, within);
 
+// As answerNow, read again in a wait inside the run, at its `poll`th reading.
+export const answerPolled = (spec: number, round: number, within: Duration.Input, poll: number) =>
+  answerIn(`plan-answer-${round}-${poll}`, spec, round, within);
+
 const decodePlanText = Schema.decodeUnknownOption(Schema.fromJsonString(Plan));
 
 // The plan posted in `round`, from the blob the spec's record names; none

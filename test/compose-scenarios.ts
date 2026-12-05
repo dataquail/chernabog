@@ -12,6 +12,7 @@ import {
   Epic,
   type Flow,
   GitHub,
+  Implement,
   type Json,
   type LinkedIssue,
   Phases,
@@ -101,7 +102,9 @@ const stepNamed = (step: string) => step.replace(COMMENT_STEP, "$1");
 // park waits on, which the flow's own trigger must then offer, so a new run
 // takes the item up from its record.
 export type Wake = {
-  readonly signal: string;
+  // Several where the forms compared park on signals of their own: a
+  // recipe's wait on its own, an organism's park on its phase.
+  readonly signal: string | ReadonlyArray<string>;
   readonly change: (fake: Fake) => void;
 };
 
@@ -135,6 +138,11 @@ export type Inspect = (
 // the flow past its park would otherwise take its item up for ever.
 const MOST_RUNS = 12;
 
+// The first reading of a wait a document's block makes inside its run, where
+// the recipe parks: plan.awaitAnswer's of a round's answer, and pr.land's
+// hold on a red base. Each names its wait, which meets one change.
+const IN_RUN_WAIT = /^(plan-answer-\d+(?=-1$)|merge-hold-limit-pr-\d+$)/;
+
 // Runs the flow on a fake as `setup` makes it, from `work`, as one machine
 // would: each run to its end or its park, which ends it (ADR 23, decision 2).
 // At a park on the scenario's signal, it makes the next change, and a new run
@@ -156,13 +164,66 @@ export const observe = (
     const steps = new Set<string>();
     const lanes: Array<readonly [string, ReadonlyArray<string>]> = [];
 
+    // The changes made so far, at parks and at waits inside a run alike.
+    let changed = 0;
+
+    // A Parks' change in turn; a Wake's one change, at each.
+    const nextChange = Option.flatMap(Option.fromUndefinedOr(wake), (scenario) =>
+      Option.some(() => {
+        const change = Option.flatMap(
+          Option.liftPredicate(changed, (made) => made < MOST_RUNS),
+          (made) => {
+            if (isParks(scenario)) {
+              return Arr.get(scenario.changes, made);
+            }
+
+            return Option.some(scenario.change);
+          },
+        );
+
+        changed += 1;
+
+        return change;
+      }),
+    );
+
+    // A document's block that waits inside its run (ADR 25, decision 11),
+    // where the recipe parks, meets the same change once its run has begun
+    // each wait, as its journal shows.
+    const waitsSeen = new Set<string>();
+
+    const meetingWaits = (run: EngineRun) =>
+      Effect.gen(function* () {
+        if (run.status !== "running" || Option.isNone(nextChange)) {
+          return run.status !== "running";
+        }
+
+        const history = yield* readRunHistoryHandler({ runId: run.id }).pipe(Effect.orDie);
+
+        for (const step of history.steps) {
+          for (const wait of Option.toArray(
+            Option.fromNullishOr(IN_RUN_WAIT.exec(step.step)?.[1]),
+          )) {
+            if (!waitsSeen.has(wait)) {
+              waitsSeen.add(wait);
+
+              for (const change of Option.toArray(nextChange.value())) {
+                change(fake);
+              }
+            }
+          }
+        }
+
+        return false;
+      });
+
     const finished: EngineRun = yield* onEngine(
       handle,
       fake,
       Effect.gen(function* () {
-        let run = yield* follow(handle, work);
+        let run = yield* follow(handle, work, meetingWaits);
 
-        for (let changed = 0; ; changed += 1) {
+        for (;;) {
           const history = yield* readRunHistoryHandler({ runId: run.id }).pipe(Effect.orDie);
 
           for (const step of history.steps) {
@@ -179,18 +240,13 @@ export const observe = (
             Option.fromUndefinedOr(wake),
             (scenario) =>
               run.status === "ended-at-park" &&
-              changed < MOST_RUNS &&
-              parkedOn(run.id).some((wait) => wait.signal === scenario.signal),
+              parkedOn(run.id).some((wait) => [scenario.signal].flat().includes(wait.signal)),
           );
 
-          // A Parks' change for this park in turn; a Wake's one change, at each.
-          const change = Option.flatMap(waking, (scenario) => {
-            if (isParks(scenario)) {
-              return Arr.get(scenario.changes, changed);
-            }
-
-            return Option.some(scenario.change);
-          });
+          const change = Option.flatMap(
+            Option.flatMap(waking, () => nextChange),
+            (next) => next(),
+          );
 
           if (Option.isNone(change)) {
             return run;
@@ -202,7 +258,7 @@ export const observe = (
             (found) => found.key === work.key,
           );
 
-          const next = yield* takeUp(handle, offered);
+          const next = yield* takeUp(handle, offered, meetingWaits);
 
           if (Option.isNone(next)) {
             return run;
@@ -214,6 +270,8 @@ export const observe = (
     );
 
     return {
+      // Whether a wait inside a run met a change, where a recipe would park.
+      waitedInRun: waitsSeen.size > 0,
       status: finished.status,
       summary: unsaid(Option.getOrElse(finished.summary, () => "")),
       subjects: finished.subjects,
@@ -232,6 +290,8 @@ export const observe = (
       // The base each push was checked against: a layer's, the layer below.
       checkedAgainst: fake.based.checkedAgainst,
       opened: fake.git.opened,
+      // The pull request's body, as the run left it.
+      pullBody: unsaid(fake.pullText.body),
       agentSteps: fake.steps.map((step) => Option.getOrElse(step, () => "")),
       // The session each agent call resumed or started, in the agent it ran, and with whom.
       sessions: sameSessions(fake.requests.map((request) => request.sessionId)).map(
@@ -300,8 +360,8 @@ const specToPerson = (recipe: Observed) => {
 const BRANCH = "zach/fix-it";
 const IMPLEMENT_WORK = item(`issue-${ISSUE}`, { issue: ISSUE });
 
-export const queued = (label: string = DEFAULT_LABELS.eligible) => {
-  const fake = repoFake("approve", POOL);
+export const queued = (label: string = DEFAULT_LABELS.eligible, ciJob = false) => {
+  const fake = repoFake("approve", { ...POOL, ciJob });
   fake.setLabels(ISSUE, [label]);
   fake.setLabels(PULL, []);
 
@@ -319,8 +379,8 @@ const closing = (overrides: Record<string, string | boolean> = {}) => ({
   ...overrides,
 });
 
-const closedByPull = (draft = false) => {
-  const fake = queued();
+const closedByPull = (draft = false, ciJob = false) => {
+  const fake = queued(DEFAULT_LABELS.eligible, ciJob);
   fake.git.opened = true;
   fake.authored.headRef = BRANCH;
   fake.authored.author = "zach";
@@ -525,6 +585,63 @@ export const IMPLEMENT_SCENARIOS = scenarios((scenario) => {
   });
 });
 
+// Implement's parks on CI, which only the recipe and the organism that parks
+// there too (ADR 25, decision 11) run: a document whose CI wait polls in its
+// run reads CI a minute apart, by the clock, which no test here waits out.
+export const IMPLEMENT_PARKING_SCENARIOS = scenarios((scenario) => {
+  // The second reading (ADR 25, decision 11): CI still runs when the run
+  // first reads it, so the run parks and ends; once CI is green, the run
+  // that takes the issue up reads it again and hands the pull request off.
+  // In a CI job, where the recipe parks too: on its own signal, where the
+  // organism parks on its phase.
+  scenario(
+    "when CI is pending, then green, read again by the run that takes the issue up",
+    () => {
+      const fake = queued(DEFAULT_LABELS.eligible, true);
+      fake.merge.ci = { state: "pending", waitingOn: ["test"] };
+
+      return fake;
+    },
+    "done",
+    {
+      signal: [Implement.CI_SETTLED, "awaiting-ci"],
+      change: (fake) => {
+        fake.merge.ci = { state: "green" };
+      },
+    },
+    {},
+    (recipe) => {
+      expect(recipe.steps).toContain("ci-1-1");
+      expect(recipe.opened).toBe(true);
+      expect(recipe.pullLabels).not.toContain(DEFAULT_LABELS.needsHuman);
+    },
+  );
+
+  // The adopted pull request's second reading: its own park, awaiting-adopted-ci,
+  // from which the run that takes the issue up hands it off as adopted.
+  scenario(
+    "when the adopted pull request's CI is pending, then green",
+    () => {
+      const fake = closedByPull(false, true);
+      fake.merge.ci = { state: "pending", waitingOn: ["test"] };
+
+      return fake;
+    },
+    "done",
+    {
+      signal: [Implement.CI_SETTLED, "awaiting-adopted-ci"],
+      change: (fake) => {
+        fake.merge.ci = { state: "green" };
+      },
+    },
+    {},
+    (recipe) => {
+      expect(recipe.steps).toContain("ci-1-1");
+      expect(recipe.pullLabels).not.toContain(DEFAULT_LABELS.needsHuman);
+    },
+  );
+});
+
 const REVIEW_WORK = item(`pr-${PULL}`, {
   pullRequest: PULL,
   headRef: "auto/issue-3",
@@ -651,7 +768,9 @@ export const REVIEW_SCENARIOS = scenarios((scenario) => {
         fake.merge.baseCi = Option.some({ state: "green" });
       },
     },
-    { holdMergesOnBrokenBase: true },
+    // A short hold, which a document's pr.land, holding in its run, reads
+    // again within: an eighth of it apart.
+    { holdMergesOnBrokenBase: true, mergeHoldTimeout: "8 seconds" },
   );
 
   scenario(
@@ -884,7 +1003,9 @@ export const RE_REVIEW_SCENARIOS = scenarios((scenario) => {
         fake.merge.baseCi = Option.some({ state: "green" });
       },
     },
-    { holdMergesOnBrokenBase: true },
+    // A short hold, which a document's pr.land, holding in its run, reads
+    // again within: an eighth of it apart.
+    { holdMergesOnBrokenBase: true, mergeHoldTimeout: "8 seconds" },
   );
 
   scenario(
@@ -2662,6 +2783,31 @@ const [APPROVED] = REVIEW_SCENARIOS.filter(
 // What a run that went through the stage did, and what the recipe did, the
 // stage's step aside: with a stage that names the trigger's pull request, the
 // two must be the same.
+// The steps of a wait, whichever way it waits: the recipe's park (its waits,
+// its claim taken again, its answer and plan read back from the record, its
+// held merge) and a document's readings in its run (each answer read again,
+// the base read again past the first).
+const WAIT_STEP =
+  /^(?:plan-\d+-waits|await-.+|claim-again|plan-answer-\d+(?:-\d+)?|posted-plan-\d+|merge-held-pr-\d+-.+|base-ci-pr-\d+-(?:[2-9]|\d{2,}))$/;
+
+// A document whose block waits inside its run where the recipe parks
+// (plan.awaitAnswer, pr.land; interim until #824 and #825) journals its
+// readings where the recipe journals its park and its claim taken again,
+// keeps its run's agent session where the recipe's run that takes the item
+// up starts another, and leaves a held merge's pull request approved, with
+// its label, where the recipe records merge-held. So the two compare on
+// everything else, their other steps included; test/document-waits-in-run.test.ts
+// pins what the wait does.
+export const withoutWaits = (observed: Observed, waited: boolean) => {
+  const { labels, phases, pullLabels, sessions, steps, waitedInRun: _waited, ...rest } = observed;
+
+  if (waited) {
+    return { ...rest, steps: steps.filter((step) => !WAIT_STEP.test(step)) };
+  }
+
+  return { ...rest, steps, sessions, phases, pullLabels, labels };
+};
+
 export const throughStage = (flow: Flow, recipe: Flow, scenario: Scenario) =>
   Effect.gen(function* () {
     const setup = answering(scenario.setup, Effect.succeed);
@@ -2669,9 +2815,13 @@ export const throughStage = (flow: Flow, recipe: Flow, scenario: Scenario) =>
     const fromRecipe = yield* observe(recipe, "review", setup, REVIEW_WORK_ITEM, wake, settings);
     const fromFlow = yield* observe(flow, "review", setup, REVIEW_WORK_ITEM, wake, settings);
 
-    const steps: ReadonlyArray<string> = fromFlow.steps.filter((step) => step !== "which-pr");
+    const steps = fromFlow.steps.filter((step) => step !== "which-pr");
 
-    return { first: fromFlow.steps[0], flow: { ...fromFlow, steps }, recipe: fromRecipe };
+    return {
+      first: fromFlow.steps[0],
+      flow: withoutWaits({ ...fromFlow, steps }, fromFlow.waitedInRun),
+      recipe: withoutWaits(fromRecipe, fromFlow.waitedInRun),
+    };
   });
 
 // A stage that answers another pull request than the trigger's: what it was

@@ -88,13 +88,12 @@ steps:
     use: ci.waitAndFix
     in:
       pr: opened
-      outcome: agent.outcome
       worktree: worktree
       branch: claim.branch
       base: claim.base
   - id: done
     use: issue.handOff
-    in: { issue: trigger.issue, pr: ci.pr, outcome: ci.outcome }
+    in: { issue: trigger.issue, pr: ci.pr, summary: agent.outcome.summary }
   - end: done
     summary: done
 `;
@@ -198,7 +197,7 @@ steps:
 export const IMPLEMENT_READY_DOCUMENT = IMPLEMENT_DOCUMENT.replace(
   `  - id: done
     use: issue.handOff
-    in: { issue: trigger.issue, pr: ci.pr, outcome: ci.outcome }`,
+    in: { issue: trigger.issue, pr: ci.pr, summary: agent.outcome.summary }`,
   `  - id: done
     use: pr.readyForPerson
     in: { pr: ci.pr.number }
@@ -816,7 +815,7 @@ steps:
             - id: done
               use: issue.handOff
               failure: { NeedsHuman: person, StepFailed: person }
-              in: { issue: task.issue, pr: published.pr, outcome: agent.outcome, lane: task.lane }
+              in: { issue: task.issue, pr: published.pr, summary: agent.outcome.summary, lane: task.lane }
         - id: recorded
           use: epic.recordEndings
           in: { tasks: ready.started, endings: started }

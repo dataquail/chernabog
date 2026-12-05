@@ -20,6 +20,7 @@ import {
   GitHub,
   Implement,
   NeedsHuman,
+  Phases,
   Plan,
   reportAs,
   Resume,
@@ -54,7 +55,7 @@ const trigger = Effect.gen(function* () {
   return [...specs, ...answered];
 }).pipe(
   // Every record it reads is checked first, as its document's are (ADR 21, decision 5).
-  Blocks.checked("plan.queued", "plan.awaitAnswer"),
+  Blocks.checked("plan.queued", "plan.awaitAnswer", ...Phases.parkReadings("plan")),
   reportAs("trigger"),
 );
 

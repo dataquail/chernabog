@@ -6,8 +6,9 @@
 // issue while CI is pending with time left and offers it as work a run may
 // start once CI is green or red, or ciTimeout passes, counted from when the
 // wait began. The run that takes it up waits on and hands the pull request
-// off as an adopted one, as a run that never parked would. The recipe and
-// its document (ci.waitPreparing at adoptedCi) park and resume alike.
+// off as an adopted one, as a run that never parked would. The recipe parks
+// so; the organism parks on the same phase (layers.test.ts), and a document's
+// ci.waitPreparing waits in its run.
 
 import {
   claimMarker,
@@ -15,7 +16,6 @@ import {
   Implement,
   type Json,
   Phases,
-  Resume,
   type WorkItem,
 } from "@chernabog/sdk";
 import { describe, expect } from "bun:test";
@@ -29,7 +29,6 @@ import implement from "../packages/recipes/flows/implement.ts";
 import { mayStart } from "../src/modules/runs/domain/run/work-item.value-object.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { listRunWaitsHandler } from "../src/modules/runs/queries/list-run-waits.handler.ts";
-import { documentOf, IMPLEMENT_DOCUMENT, loadFlow } from "./compose-harness.ts";
 import { effect } from "./effect-test.ts";
 import {
   type EngineRun,
@@ -54,10 +53,7 @@ const POOL = { reviewers: ["zach", "data-quail"] };
 const BRANCH = "zach/fix-it";
 const PULL_URL = `https://github.com/dataquail/demo/pull/${PULL}`;
 
-const forms = [
-  ["the recipe", Effect.succeed(implement)],
-  ["the document", loadFlow(documentOf(IMPLEMENT_DOCUMENT))],
-] as const;
+const forms = [["the recipe", Effect.succeed(implement)]] as const;
 
 const PENDING: Fake["merge"]["ci"] = { state: "pending", waitingOn: ["test"] };
 
@@ -150,10 +146,8 @@ for (const [form, loading] of forms) {
       return fake;
     });
 
-  // An item that takes the parked wait up: the recipe's carries the wait,
-  // the document's where it resumes.
-  const takesUp = (found: WorkItem) =>
-    Option.isSome(Implement.resumingCi(found)) || Option.isSome(Resume.resumedAt(found));
+  // An item that takes the parked wait up, carrying the wait.
+  const takesUp = (found: WorkItem) => Option.isSome(Implement.resumingCi(found));
 
   const offeredWait = (fake: Fake) =>
     Effect.flatMap(offeredItems(fake), (items) =>

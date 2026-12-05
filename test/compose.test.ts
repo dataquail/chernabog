@@ -419,7 +419,7 @@ describe("Compose.check", () => {
             {
               id: "handedOver",
               use: "issue.handOff",
-              in: { issue: "trigger.issue", pr: "adopted", outcome: "adopted" },
+              in: { issue: "trigger.issue", pr: "adopted", summary: "adopted.url" },
             },
           ],
         },
@@ -439,7 +439,7 @@ describe("Compose.check", () => {
             {
               id: "handedOver",
               use: "issue.handOff",
-              in: { issue: "trigger.issue", pr: "adopted", outcome: "adopted" },
+              in: { issue: "trigger.issue", pr: "adopted", summary: "adopted.url" },
             },
             { end: "done" },
           ],
@@ -1064,12 +1064,6 @@ describe("Compose.check", () => {
         message:
           "pr.land waits for the flow's trigger to wake it, and a flow a person starts has no trigger",
       },
-      // And a run that ends at its park is taken up by none.
-      {
-        path: "steps[1].on.approve.steps[0]",
-        message:
-          "pr.land parks, and can't wait inside the run, so it must be where a run can take it up: on the document's path or a branch of it, or in a repeat's round that never reads its state after it, in a flow a trigger starts, and with no if",
-      },
     ]);
   });
 
@@ -1101,151 +1095,24 @@ describe("Compose.check", () => {
 
 // A park is a phase boundary (ADR 0021, decision 4): a run that takes a park
 // up has the record and the world, and nothing the run before it gave.
-describe("a document's parks", () => {
-  test("refuses a step after a park that reads an output from before it", () => {
-    const crossing = changing(implement, "done", (step) => ({
-      ...step,
-      in: { issue: "trigger.issue", pr: "opened", outcome: "agent.outcome" },
-    }));
-
-    expect(Compose.check(crossing)).toEqual([
-      {
-        path: "steps[7]",
-        message:
-          "done reads opened, from before ci parks: a step after a park may read only the trigger, what ci records (its output) and the steps after it",
-      },
-      {
-        path: "steps[7]",
-        message:
-          "done reads agent, from before ci parks: a step after a park may read only the trigger, what ci records (its output) and the steps after it",
-      },
-    ]);
-  });
-
-  test("refuses one deep in a park's branches, and in the branches after it", () => {
-    const reading = postMergeWith(
-      "            in: { ci: red }",
-      "            in: { ci: watching }",
-    );
-
-    expect(messages(reading)).toContain(
-      "failed reads watching, from before ci parks: a step after a park may read only the trigger, what ci records (its output) and the steps after it",
-    );
-  });
-
-  test("takes the trigger, the park's output and what it binds, and what comes after it", () => {
+// No block parks (ADR 25, decision 11): an organism parks, on a park step of
+// its own. The documents whose blocks once parked wait in their runs, and
+// generate nothing that takes a run up.
+describe("a document whose blocks once parked", () => {
+  test("checks, and starts every run at its first step", () => {
     for (const doc of [implement, addressReview, resolveConflicts, postMerge, review, reReview]) {
       expect(Compose.check(doc)).toEqual([]);
+
+      const flow = generated(doc);
+
+      expect(flow).not.toContain("$resumed");
+      expect(flow).not.toContain("Resume.");
     }
   });
 
-  test("refuses the rounds of a repeat reading what came before it, where a run takes a round up", () => {
-    const plan = documentOf(PLAN_DOCUMENT);
-
-    const reading = documentOf(
-      PLAN_DOCUMENT.replace(
-        "in: { issue: trigger.issue, round: round, changes: state.changes }",
-        "in: { issue: claim.branch, round: round, changes: state.changes }",
-      ),
-    );
-
-    expect(Compose.check(plan)).toEqual([]);
-    expect(messages(reading)).toContain(
-      "rounds's rounds, or what runs after it, read claim, from before the repeat, and a run that takes up answer's park starts the rounds after it without it: a step after a park may read only the trigger, what answer records (its output) and the steps after it",
-    );
-  });
-
-  test("takes two parks on one phase that go on alike, as re-review's two merges do", () => {
-    const flow = generated(reReview);
-
-    expect(flow).toContain('if (Option.contains($resumed, "merge-held")) {');
-    expect(flow.match(/Option\.contains\(\$resumed/g)).toHaveLength(1);
-  });
-
-  test("refuses two parks on one phase that go on differently", () => {
-    const apart = reReviewWith(
-      `                  - id: landed
-                    use: pr.land
-                    in: { pr: trigger.pr, approved: approval.approved }
-                    with: { method: squash }
-                  - end: done
-                    summary: landed`,
-      `                  - id: landed
-                    use: pr.land
-                    in: { pr: trigger.pr, approved: approval.approved }
-                    with: { method: merge }
-                  - end: done
-                    summary: landed`,
-    );
-
-    expect(messages(apart)).toEqual([
-      "landed parks on merge-held, as land does, but goes on differently: a run that takes the phase up couldn't tell which to start at",
-    ]);
-  });
-
-  test("refuses a park that can't wait inside the run where no run can take it up", () => {
-    const iffed = changing(review, "review", (step) => ({
-      ...step,
-      on: {
-        ...step.on,
-        approve: {
-          as: "verdict",
-          steps: [
-            {
-              id: "land",
-              use: "pr.land",
-              if: "verdict.approved",
-              in: { pr: "trigger.pr", approved: "verdict.approved" },
-              with: { method: "squash" },
-            },
-            { end: "done" },
-          ],
-        },
-      },
-    }));
-
-    expect(messages(iffed)).toContain(
-      "pr.land parks, and can't wait inside the run, so it must be where a run can take it up: on the document's path or a branch of it, or in a repeat's round that never reads its state after it, in a flow a trigger starts, and with no if",
-    );
-  });
-
-  test("starts a run that takes a park up at the node that parks on its phase", () => {
-    const flow = generated(implement);
-
-    expect(flow).toContain(
-      'resumes: { flow: "implement", blocks: ["ci.waitPreparing","ci.waitAndFix"] },',
-    );
-    expect(flow).toContain('if (Option.contains($resumed, "awaiting-ci")) {');
-    // Settled at the step, as the document says, like any of its steps.
-    expect(flow).toContain(
-      'const ci = yield* settle("ci.waitAndFix", Resume.takeUp(catalogue["ci.waitAndFix"], item, {  }), {',
-    );
-    expect(flow).toContain('}).pipe(Resume.parkable, PlanNodes.at("ci", Option.none()));');
-    expect(flow).toContain(
-      'failureContext.pr = Resume.pullRequestOf(catalogue["ci.waitAndFix"], item);',
-    );
-    expect(flow).not.toContain("kept");
-  });
-
-  // ADR 25, decision 13: the claiming atom's contract says what it claims and
-  // how a run takes the claim again, and the compiler reads nothing else.
-  test("takes the claim again, as the claiming block's contract says, before the node", () => {
-    const flow = generated(implement);
-    const resumed = flow.indexOf('if (Option.contains($resumed, "awaiting-ci")) {');
-
-    expect(flow).toContain("{ claims: true }");
-    expect(flow.indexOf("yield* Resume.claimAgainKeeping([]);", resumed)).toBeGreaterThan(resumed);
-    expect(flow.indexOf("yield* Resume.claimAgainKeeping([]);", resumed)).toBeLessThan(
-      flow.indexOf('Resume.takeUp(catalogue["ci.waitAndFix"]', resumed),
-    );
-  });
-
-  test("takes no claim again, and lets none go, where nothing claimed the item", () => {
-    const flow = generated(reReview);
-
-    expect(flow).toContain("if (Option.contains($resumed, ");
-    expect(flow).not.toContain("claimAgainKeeping");
-    expect(flow).toContain("{ claims: false }");
+  test("claims as its claiming block's contract says", () => {
+    expect(generated(implement)).toContain("{ claims: true }");
+    expect(generated(reReview)).toContain("{ claims: false }");
   });
 });
 
@@ -1510,7 +1377,7 @@ describe("tsc on a document's flow file", () => {
   const withoutCi = without(
     changing(implement, "done", (step) => ({
       ...step,
-      in: { issue: "trigger.issue", pr: "opened", outcome: "agent.outcome" },
+      in: { issue: "trigger.issue", pr: "opened", summary: "agent.outcome.summary" },
     })),
     "ci",
   );
@@ -1787,12 +1654,25 @@ describe("a document with a loop and lanes", () => {
         "epic.atOnce names its steps the same in every round, so it can't run in a repeat",
       ]);
 
+      const pushed = leading("round", [
+        {
+          id: "pushedEarly",
+          use: "branch.push",
+          in: { worktree: "progress", branch: "progress", base: "progress", committed: "progress" },
+        },
+      ]);
+
+      expect(messages(pushed)).toContain(
+        "branch.push names its steps the same in every round, so it can't run in a repeat",
+      );
+
+      // A worktree a round's fix needs names the round it is made in.
       const prepared = leading("round", [
         { id: "early", use: "worktree.prepare", in: { branch: "progress", base: "progress" } },
       ]);
 
       expect(messages(prepared)).toContain(
-        "worktree.prepare names its steps the same in every round, so it can't run in a repeat",
+        "worktree.prepare runs in every round here, and must take round",
       );
     });
 
@@ -2322,7 +2202,7 @@ describe("the order a document's blocks run in", () => {
       {
         id: "done",
         use: "issue.handOff",
-        in: { issue: "trigger.issue", pr: "opened", outcome: "agent.outcome" },
+        in: { issue: "trigger.issue", pr: "opened", summary: "agent.outcome.summary" },
       },
       { end: "done" },
     ]);
@@ -2381,7 +2261,7 @@ describe("the order a document's blocks run in", () => {
         without(
           changing(implement, "done", (step) => ({
             ...step,
-            in: { issue: "trigger.issue", pr: "opened", outcome: "agent.outcome" },
+            in: { issue: "trigger.issue", pr: "opened", summary: "agent.outcome.summary" },
           })),
           "ci",
         ),

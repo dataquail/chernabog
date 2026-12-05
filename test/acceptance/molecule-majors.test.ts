@@ -20,18 +20,22 @@ const ORGANISM = readFileSync(
   "utf8",
 );
 
+// Under another flow's name, it parks on phases of its own: implement's
+// source would offer its awaiting-ci as implement's.
 const overMajor = (flow: string, major: number) =>
-  ORGANISM.replace("flow: implement", `flow: ${flow}`).replace(
-    'use: "@chernabog/recipes/implement.attempt@0"',
-    `use: acme-ci/implement.attempt@${major}`,
-  );
+  ORGANISM.replace("flow: implement", `flow: ${flow}`)
+    .replaceAll("park: awaiting-", `park: ${flow}-`)
+    .replace(
+      'use: "@chernabog/recipes/implement.attempt@0"',
+      `use: acme-ci/implement.attempt@${major}`,
+    );
 
 // Where the claim adopts a pull request, a branch of its own on
 // implement.attempt@2; the main path on @3.
-// The adopted branch's CI is the main path's, so it no longer says what CI
-// that never settles means.
+// The adopted branch has its own CI loop, which this replaces with the
+// earlier attempt.
 const ADOPTED_STEPS =
-  /( {6}adopted:\n {8}as: adopted\n) {8}failure: \{ CiTimedOut: person \}\n( {8}steps:\n)[\s\S]*?( {2}- id: attempt\n)/;
+  /( {6}adopted:\n {8}as: adopted\n)( {8}steps:\n)[\s\S]*?( {2}- id: attempt\n)/;
 
 const BOTH = overMajor("acme-both", 3).replace(
   ADOPTED_STEPS,
@@ -53,7 +57,7 @@ const BOTH = overMajor("acme-both", 3).replace(
                 steps:
                   - id: handedEarlier
                     use: issue.handOff
-                    in: { issue: trigger.issue, pr: earlierWork.pr, outcome: earlierWork.outcome }
+                    in: { issue: trigger.issue, pr: earlierWork.pr, summary: earlierWork.outcome.summary }
                   - end: done
                     summary: handedEarlier
 $3`,

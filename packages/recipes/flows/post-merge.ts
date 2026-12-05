@@ -473,7 +473,7 @@ const trigger = Effect.gen(function* () {
   return items;
 }).pipe(
   // Every record it reads is checked first, as its document's are (ADR 21, decision 5).
-  Blocks.checked("pr.mergedRecently", "merged.awaitCi"),
+  Blocks.checked("pr.mergedRecently", "merged.awaitCi", ...Phases.parkReadings("post-merge")),
   reportAs("trigger"),
 );
 

@@ -6,17 +6,10 @@
 // pending with time left, and offers it as work a run may start once CI is
 // green or red, or ciTimeout passes, counted from when the wait began. The
 // run that takes it up waits on, ends as a run that never parked would, and
-// records the review phase again. The recipe and its document park and
-// resume alike.
+// records the review phase again. The recipe parks so; a document's
+// conflict.waitForCi waits in its run.
 
-import {
-  DEFAULT_LABELS,
-  Implement,
-  type Json,
-  Phases,
-  Resume,
-  type WorkItem,
-} from "@chernabog/sdk";
+import { DEFAULT_LABELS, Implement, type Json, Phases, type WorkItem } from "@chernabog/sdk";
 import { describe, expect } from "bun:test";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
@@ -28,7 +21,6 @@ import resolveConflicts from "../packages/recipes/flows/resolve-conflicts.ts";
 import { mayStart } from "../src/modules/runs/domain/run/work-item.value-object.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { listRunWaitsHandler } from "../src/modules/runs/queries/list-run-waits.handler.ts";
-import { documentOf, loadFlow, RESOLVE_CONFLICTS_DOCUMENT } from "./compose-harness.ts";
 import { effect } from "./effect-test.ts";
 import {
   type EngineRun,
@@ -53,10 +45,7 @@ const KEY = `pr-${PULL}-${HEAD.slice(0, 7)}`;
 
 const work = item(KEY, { pullRequest: PULL, headRef: "auto/issue-3", baseRef: "main" });
 
-const forms = [
-  ["the recipe", Effect.succeed(resolveConflicts)],
-  ["the document", loadFlow(documentOf(RESOLVE_CONFLICTS_DOCUMENT))],
-] as const;
+const forms = [["the recipe", Effect.succeed(resolveConflicts)]] as const;
 
 // The persona's own pull request, which GitHub says conflicts with its base,
 // with its record at `phase`, as review left it.
@@ -130,11 +119,8 @@ for (const [form, loading] of forms) {
       return fake;
     });
 
-  // An item that takes a parked wait up: the recipe's, keyed by the record,
-  // or the document's, which carries where it resumes.
-  const takesUp = (found: WorkItem) =>
-    found.key.startsWith(`${PR_ITEM}-awaiting-conflict-ci`) ||
-    Option.isSome(Resume.resumedAt(found));
+  // An item that takes a parked wait up, keyed by the record.
+  const takesUp = (found: WorkItem) => found.key.startsWith(`${PR_ITEM}-awaiting-conflict-ci`);
 
   // The one item the trigger offers to take the parked wait up.
   const offeredWait = (fake: Fake) =>
