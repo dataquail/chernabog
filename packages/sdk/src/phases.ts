@@ -153,61 +153,83 @@ export const misplacedOn = (kind: ItemKind, phase: string): Option.Option<string
 // its record is kept for, and the phase it records there, a phase of its own.
 // A park is a phase boundary, so the phase alone says where the run that
 // takes the item up starts, and `data` keeps only the facts it needs. No two
-// sites share a phase, across recipes and documents: a recipe's wait and the
-// block that is its document's form are one site.
+// sites share a phase, across recipes and documents: a recipe's wait and its
+// organism's park (ADR 25, decision 11) are one site, so an organism of one of
+// the site's `flows` may park on its phase, and no other flow's may.
 export type ParkSite = {
   readonly site: string;
   readonly item: ItemKind;
   readonly phase: Phase;
+  readonly flows: ReadonlyArray<string>;
 };
 
 export const PARKS: ReadonlyArray<ParkSite> = [
   {
-    site: "implement: CI on the pull request its run opened (ci.waitAndFix)",
+    site: "implement: CI on the pull request its run opened (Implement.waitForCi; the implement organism's park)",
     item: "issue",
     phase: PHASES.issue.awaitingCi,
+    flows: ["implement"],
   },
   {
-    site: "implement: CI on a pull request it adopted (ci.waitPreparing)",
+    site: "implement: CI on a pull request it adopted (Implement.waitForCiMaking; the implement organism's park)",
     item: "issue",
     phase: PHASES.issue.awaitingAdoptedCi,
+    flows: ["implement"],
   },
   {
     site: "implement: an adopted draft its author marks ready (pr.awaitReady)",
     item: "issue",
     phase: PHASES.issue.awaitingReady,
+    flows: ["implement"],
   },
   {
-    site: "plan: a person's answer to the plan (plan.awaitAnswer)",
+    site: "plan: a person's answer to the plan (Plan.awaitAnswer)",
     item: "issue",
     phase: PHASES.issue.proposed,
+    flows: ["plan"],
   },
   {
-    site: "address-review: CI on the fix it pushed (author.waitForCi)",
+    site: "address-review: CI on the fix it pushed (Review.parkOnPullRequest)",
     item: "pull-request",
     phase: PHASES.pullRequest.awaitingFixCi,
+    flows: ["address-review"],
   },
   {
-    site: "resolve-conflicts: CI on the merge it pushed (conflict.waitForCi)",
+    site: "resolve-conflicts: CI on the merge it pushed (Conflict.waitForCi)",
     item: "pull-request",
     phase: PHASES.pullRequest.awaitingConflictCi,
+    flows: ["resolve-conflicts"],
   },
   {
-    site: "post-merge: push CI on the merge commit (merged.awaitCi)",
+    site: "post-merge: push CI on the merge commit (the post-merge recipe's watch)",
     item: "pull-request",
     phase: PHASES.pullRequest.awaitingMergeCi,
+    flows: ["post-merge"],
   },
   {
-    site: "review, re-review: a merge held for a red base (pr.land)",
+    site: "review, re-review: a merge held for a red base (PullRequest.holdWhileBaseRed)",
     item: "pull-request",
     phase: PHASES.pullRequest.mergeHeld,
+    flows: ["review", "re-review"],
   },
   {
     site: "epic: the epic between rounds (epic.park)",
     item: "epic",
     phase: PHASES.epic.waiting,
+    flows: ["epic"],
   },
 ];
+
+// What a flow reads to take up the parks its own waits record, for a recipe
+// whose waits park (Blocks.checked): each of its sites' phases.
+export const parkReadings = (flow: string): ReadonlyArray<Reading> =>
+  PARKS.flatMap((site) => {
+    if (!site.flows.includes(flow)) {
+      return [];
+    }
+
+    return [{ item: site.item, phases: [site.phase] }];
+  });
 
 // The item a run on each subject works on, which a team's own
 // progress.advance step records its phase on. Four subjects are one pull

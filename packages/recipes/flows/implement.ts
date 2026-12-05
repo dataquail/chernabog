@@ -32,6 +32,7 @@ import {
   Implement,
   NeedsHuman,
   type NothingCommitted,
+  Phases,
   type PullRequestClosed,
   type PushRejected,
   reportAs,
@@ -75,7 +76,13 @@ const trigger = Effect.gen(function* () {
   ];
 }).pipe(
   // Every record it reads is checked first, as its document's are (ADR 21, decision 5).
-  Blocks.checked("issues.queued", "ci.waitAndFix", "ci.waitPreparing", "pr.awaitReady"),
+  Blocks.checked(
+    "issues.queued",
+    "ci.waitAndFix",
+    "ci.waitPreparing",
+    "pr.awaitReady",
+    ...Phases.parkReadings("implement"),
+  ),
   reportAs("trigger"),
 );
 

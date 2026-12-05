@@ -17,6 +17,7 @@ import {
   Events,
   Implement,
   NeedsHuman,
+  Phases,
   PullRequest,
   reportAs,
   Review,
@@ -40,7 +41,11 @@ const trigger = Effect.gen(function* () {
   return [...(yield* Review.changesToAddress), ...(yield* Review.fixesAwaitingCi)];
 }).pipe(
   // Every record it reads is checked first, as its document's are (ADR 21, decision 5).
-  Blocks.checked("review.changesRequested", "author.waitForCi"),
+  Blocks.checked(
+    "review.changesRequested",
+    "author.waitForCi",
+    ...Phases.parkReadings("address-review"),
+  ),
   reportAs("trigger"),
 );
 

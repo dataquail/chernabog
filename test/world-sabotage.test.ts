@@ -1,5 +1,5 @@
-// The world is input, never record (ADR 21, epic #557). Each bundled recipe
-// and its document twin runs an item to each of its parks; then everything
+// The world is input, never record (ADR 21, epic #557). Each bundled recipe,
+// and a document that parks there too, runs an item to each of its parks; then everything
 // chernabog wrote on GitHub, every status label and every comment of its own,
 // is deleted, or separately edited, and the item is taken up again, to the
 // end of its run, or an epic's to its next park. The records and
@@ -42,19 +42,9 @@ import review from "../packages/recipes/flows/review.ts";
 import { mayStart } from "../src/modules/runs/domain/run/work-item.value-object.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { listRunWaitsHandler } from "../src/modules/runs/queries/list-run-waits.handler.ts";
-import {
-  ADDRESS_REVIEW_DOCUMENT,
-  documentOf,
-  EPIC_DOCUMENT,
-  IMPLEMENT_DOCUMENT,
-  loadFlow,
-  PLAN_DOCUMENT,
-  POST_MERGE_DOCUMENT,
-  RE_REVIEW_DOCUMENT,
-  RESOLVE_CONFLICTS_DOCUMENT,
-  REVIEW_DOCUMENT,
-} from "./compose-harness.ts";
+import { documentOf, EPIC_DOCUMENT, IMPLEMENT_DOCUMENT, loadFlow } from "./compose-harness.ts";
 import { effect } from "./effect-test.ts";
+import { PARKING_DOCUMENT } from "./organism-park-harness.ts";
 import {
   type EngineRun,
   type Fake,
@@ -103,14 +93,19 @@ const waitsOn =
       ),
     );
 
-// One park of one recipe, and of its document: the world a run starts in,
-// the item it runs on, when it has parked, and what changes in the world so
-// that a later run takes the item up again.
+// One park of one recipe, and of a document that parks there too: the world
+// a run starts in, the item it runs on, when it has parked, and what changes
+// in the world so that a later run takes the item up again. A document whose
+// block waits in its run (ADR 25, decision 11) has no park to sabotage; an
+// organism that parks on a step of its own names when it has parked.
 type Park = {
   readonly site: string;
   readonly flow: string;
   readonly recipe: Flow;
-  readonly document: string;
+  readonly document: Option.Option<{
+    readonly source: string;
+    readonly parked?: Park["parked"];
+  }>;
   readonly world: () => Fake;
   readonly work: WorkItem;
   readonly parked: (
@@ -220,7 +215,7 @@ const PARKS: ReadonlyArray<Park> = [
     agent: true,
     flow: "implement",
     recipe: implement,
-    document: IMPLEMENT_DOCUMENT,
+    document: Option.some({ source: PARKING_DOCUMENT, parked: waitsOn("checks-pending") }),
     world: () => {
       const fake = makeFake("approve", { ...POOL, ciJob: true });
       fake.setLabels(ISSUE, [DEFAULT_LABELS.eligible]);
@@ -238,7 +233,7 @@ const PARKS: ReadonlyArray<Park> = [
     agent: false,
     flow: "implement",
     recipe: implement,
-    document: IMPLEMENT_DOCUMENT,
+    document: Option.none(),
     world: () => {
       const fake = withPull(makeFake("approve", { ...POOL, ciJob: true }), false);
       fake.setLabels(ISSUE, [DEFAULT_LABELS.eligible]);
@@ -256,7 +251,7 @@ const PARKS: ReadonlyArray<Park> = [
     agent: false,
     flow: "implement",
     recipe: implement,
-    document: IMPLEMENT_DOCUMENT,
+    document: Option.some({ source: IMPLEMENT_DOCUMENT }),
     world: () => {
       const fake = withPull(makeFake("approve", { ...POOL, ciJob: true }), true);
       fake.setLabels(ISSUE, [DEFAULT_LABELS.eligible]);
@@ -284,7 +279,7 @@ const PARKS: ReadonlyArray<Park> = [
     agent: true,
     flow: "plan",
     recipe: plan,
-    document: PLAN_DOCUMENT,
+    document: Option.none(),
     world: () => {
       const fake = makeFake("approve", { ciJob: true });
       fake.setLabels(ISSUE, [Plan.LABELS.plan]);
@@ -304,7 +299,7 @@ const PARKS: ReadonlyArray<Park> = [
     agent: true,
     flow: "address-review",
     recipe: addressReview,
-    document: ADDRESS_REVIEW_DOCUMENT,
+    document: Option.none(),
     world: () => {
       const fake = changesAsked();
       fake.merge.afterPush = Option.some(PENDING);
@@ -327,7 +322,7 @@ const PARKS: ReadonlyArray<Park> = [
     agent: true,
     flow: "resolve-conflicts",
     recipe: resolveConflicts,
-    document: RESOLVE_CONFLICTS_DOCUMENT,
+    document: Option.none(),
     world: () => {
       const fake = makeFake("approve");
       fake.setLabels(PULL, []);
@@ -351,7 +346,7 @@ const PARKS: ReadonlyArray<Park> = [
     agent: false,
     flow: "post-merge",
     recipe: postMerge,
-    document: POST_MERGE_DOCUMENT,
+    document: Option.none(),
     world: () => {
       const fake = makeFake("approve", { ciJob: true });
       fake.states.pull = "merged";
@@ -378,7 +373,7 @@ const PARKS: ReadonlyArray<Park> = [
     agent: true,
     flow: "review",
     recipe: review,
-    document: REVIEW_DOCUMENT,
+    document: Option.none(),
     world: () => {
       const fake = makeFake("approve", { ciJob: true });
       fake.setLabels(PULL, [DEFAULT_LABELS.needsReview, SHIP]);
@@ -406,7 +401,7 @@ const PARKS: ReadonlyArray<Park> = [
     agent: false,
     flow: "re-review",
     recipe: reReview,
-    document: RE_REVIEW_DOCUMENT,
+    document: Option.none(),
     world: () => {
       const fake = makeFake("approve", { ciJob: true });
       fake.people.me = "data-quail";
@@ -448,7 +443,7 @@ const PARKS: ReadonlyArray<Park> = [
     agent: true,
     flow: "epic",
     recipe: epic,
-    document: EPIC_DOCUMENT,
+    document: Option.some({ source: EPIC_DOCUMENT }),
     world: () => {
       const fake = makeFake("approve", { ciJob: true });
       fake.graph.made.set(EPIC, madeIssue(EPIC, "An epic"));
@@ -690,11 +685,21 @@ const SABOTAGES: ReadonlyArray<Sabotage> = [
 
 for (const park of PARKS) {
   const forms = [
-    ["recipe", Effect.succeed(park.recipe)],
-    ["document", loadFlow(documentOf(park.document))],
-  ] as const;
+    ["recipe", Effect.succeed(park.recipe), park] as const,
+    ...Option.toArray(
+      Option.map(
+        park.document,
+        (document) =>
+          [
+            "document",
+            loadFlow(documentOf(document.source)),
+            { ...park, parked: document.parked ?? park.parked },
+          ] as const,
+      ),
+    ),
+  ];
 
-  for (const [form, loading] of forms) {
+  for (const [form, loading, parking] of forms) {
     describe(`${park.flow}'s ${form}, parked on ${park.site}`, () => {
       for (const done of SABOTAGES.filter((one) => park.agent || one.when === "at the park")) {
         effect(
@@ -702,8 +707,8 @@ for (const park of PARKS) {
           () =>
             Effect.gen(function* () {
               const flow = yield* loading;
-              const untouched = yield* journey(park, flow, Option.none());
-              const sabotaged = yield* journey(park, flow, Option.some(done));
+              const untouched = yield* journey(parking, flow, Option.none());
+              const sabotaged = yield* journey(parking, flow, Option.some(done));
 
               expect(sabotaged).toEqual(untouched);
             }),

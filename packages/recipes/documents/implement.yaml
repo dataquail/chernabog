@@ -2,10 +2,11 @@
 # has implement.attempt make and open the change, and decides what each
 # outcome means: questions go to the issue's author, and an opened pull
 # request waits on CI, which the agent fixes for a few rounds before a
-# person is asked. The CI loop is copied in, not a molecule, until the
-# organisms that have one agree on it (decision 5). A repo copies it into
-# .chernabog/documents/, and its molecules come from this package; it
-# becomes the implement recipe in #825.
+# person is asked. While CI runs the run parks, and ends; a new run takes the
+# issue up at the reading once CI settles (decision 11). The CI loop is
+# copied in, not a molecule, until the organisms that have one agree on it
+# (decision 5). A repo copies it into .chernabog/documents/, and its
+# molecules come from this package; it becomes the implement recipe in #825.
 flow: implement
 subject: issue
 gate: usage
@@ -18,7 +19,7 @@ failureContext:
 # What each error the steps raise means for this flow (ADR 25, decision 2): a
 # person is told why, unless a step already told them, and a run with nothing
 # left to do ends skipped. A step or a scope of steps says otherwise where it
-# means otherwise, and CI that never settles is said where the flow waits on CI.
+# means otherwise.
 failure:
   NeedsHuman: person
   NotFound: skip
@@ -36,20 +37,70 @@ steps:
     on:
       adopted:
         as: adopted
-        failure: { CiTimedOut: person }
         steps:
           - id: ready
             use: pr.awaitReady
             in: { issue: trigger.issue, adopted: adopted }
             with: { within: 14 days }
+          # The adopted pull request's CI, as the opened one's below: read
+          # each round, parked on while it pends, fixed on red in a worktree
+          # made for the fix.
           - id: adoptedCi
-            use: ci.waitPreparing
-            in: { adopted: adopted, branch: claim.branch, base: claim.base }
-          - id: handedOver
-            use: issue.handOffAdopted
-            in: { issue: trigger.issue, adopted: adoptedCi.adopted, branch: adoptedCi.branch }
-          - end: done
-            summary: handedOver
+            repeat:
+              state: {}
+              steps:
+                - id: adoptedChecks
+                  use: ci.read
+                  in: { pr: adopted.number, round: round }
+                  on:
+                    clear:
+                      steps:
+                        - exit: clear
+                    pending:
+                      steps:
+                        - park: awaiting-adopted-ci
+                          until: { use: ci.settled, in: { pr: adopted.number } }
+                          within: 2 hours
+                          carry: [round, adopted.number, claim.branch, claim.base]
+                          resume: adoptedChecks
+                          expired:
+                            - id: adoptedLate
+                              use: pr.handToPerson
+                              in: { pr: adopted.number }
+                              with: { reason: "CI didn't settle within 2 hours." }
+                            - end: needs-human
+                              reason: adoptedLate
+                    red:
+                      as: adoptedFailing
+                      steps:
+                        - id: adoptedLimit
+                          use: ci.withinRounds
+                          in: { round: round, failedChecks: adoptedFailing }
+                          failure: { CiRoundsSpent: person }
+                        - id: adoptedTree
+                          use: worktree.prepare
+                          in: { branch: claim.branch, base: claim.base, round: round }
+                        - id: adoptedFixed
+                          use: ci.fix
+                          in:
+                            pr: adopted.number
+                            round: round
+                            failedChecks: adoptedFailing
+                            worktree: adoptedTree
+                            branch: claim.branch
+                            base: claim.base
+                        - next: {}
+            on:
+              clear:
+                steps:
+                  - id: adoptedRead
+                    use: pr.read
+                    in: { pr: adopted.number }
+                  - id: handedOver
+                    use: issue.handOffAdopted
+                    in: { issue: trigger.issue, adopted: adoptedRead, branch: claim.branch }
+                  - end: done
+                    summary: handedOver
   # Once questions have gone to the issue's author, which ends the run, the
   # attempt can only have opened its pull request: the steps after it read
   # that outcome's fields from attempt itself (#822).
@@ -66,40 +117,65 @@ steps:
             failure: { NeedsHuman: told }
           - end: needs-human
             reason: told
-  # Each round reads CI, and on red has the agent fix it, until CI is
-  # clear, which leaves the loop, or red has had every round the settings
-  # allow, which goes to a person.
+  # Each round reads CI once. Pending parks the run until CI settles, and the
+  # run that takes the issue up reads it again; red has the agent fix it, in
+  # a worktree made again for the fix, until red has had every round the
+  # settings allow, which goes to a person; clear leaves the loop.
   - id: ci
-    failure: { CiTimedOut: person }
     repeat:
       state: {}
       steps:
         - id: checks
-          use: ci.await
+          use: ci.read
           in: { pr: attempt.pr.number, round: round }
           on:
             clear:
               steps:
                 - exit: clear
-        - id: limit
-          use: ci.withinRounds
-          in: { round: round, failedChecks: checks.failedChecks }
-          failure: { CiRoundsSpent: person }
-        - id: fixed
-          use: ci.fix
-          in:
-            pr: attempt.pr.number
-            round: round
-            failedChecks: checks.failedChecks
-            worktree: attempt.worktree
-            branch: claim.branch
-            base: claim.base
-        - next: {}
+            pending:
+              steps:
+                - park: awaiting-ci
+                  until: { use: ci.settled, in: { pr: attempt.pr.number } }
+                  within: 2 hours
+                  carry: [round, attempt.pr.number, claim.branch, claim.base]
+                  resume: checks
+                  expired:
+                    - id: late
+                      use: pr.handToPerson
+                      in: { pr: attempt.pr.number }
+                      with: { reason: "CI didn't settle within 2 hours." }
+                    - end: needs-human
+                      reason: late
+            red:
+              as: failing
+              steps:
+                - id: limit
+                  use: ci.withinRounds
+                  in: { round: round, failedChecks: failing }
+                  failure: { CiRoundsSpent: person }
+                - id: tree
+                  use: worktree.prepare
+                  in: { branch: claim.branch, base: claim.base, round: round }
+                - id: fixed
+                  use: ci.fix
+                  in:
+                    pr: attempt.pr.number
+                    round: round
+                    failedChecks: failing
+                    worktree: tree
+                    branch: claim.branch
+                    base: claim.base
+                - next: {}
+    # The hand-off tells the issue the pull request's body, read back the
+    # same whether or not the run parked.
     on:
       clear:
         steps:
+          - id: opened
+            use: pr.read
+            in: { pr: attempt.pr.number }
           - id: handedOff
             use: issue.handOff
-            in: { issue: trigger.issue, pr: attempt.pr, outcome: attempt.outcome }
+            in: { issue: trigger.issue, pr: opened, summary: opened.body }
           - end: done
             summary: handedOff

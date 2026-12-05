@@ -106,7 +106,7 @@ steps:
     with: { draft: true }
   - id: done
     use: issue.handOff
-    in: { issue: trigger.issue, pr: opened, outcome: agent.outcome }
+    in: { issue: trigger.issue, pr: opened, summary: agent.outcome.summary }
   - end: done
     summary: done
   ```
@@ -178,7 +178,7 @@ A flow's `subject` is what each run works on. It decides what `trigger` gives th
 
 Each block suits only some subjects, and `chernabog recipes blocks` lists them after `suits:`. A flow may use only the blocks that suit its subject: compile refuses any other, naming the subjects it does suit, as in `epic.claim suits a flow on epic, and this is a flow on pull-request`. What a block suits comes from what it needs. A block that needs an epic's number suits only `epic`, whose trigger gives one, and one that needs `trigger.reviewer` suits only `changes-asked`. A block that needs a pull request's number suits `issue` too, since `pr.open` gives one there. A few blocks lean on what only one subject's scope does, such as the `plan.*` blocks on `spec`'s, and say so themselves.
 
-On `changes-asked`, the `author.*` blocks answer the review in the session that wrote the code. `author.session` finds it from the session marker the run that opened the pull request left: on a layer of an epic's stack, that is the task's own session, and on one a person worked on with the agent, theirs, reopened in front of them. `review.askAgain` asks `trigger.reviewer` to review again, not a reviewer from the pool. It comes after `author.waitForCi`, a [park](#parks), so it reads the review, what changed and the push from the wait's output:
+On `changes-asked`, the `author.*` blocks answer the review in the session that wrote the code. `author.session` finds it from the session marker the run that opened the pull request left: on a layer of an epic's stack, that is the task's own session, and on one a person worked on with the agent, theirs, reopened in front of them. `review.askAgain` asks `trigger.reviewer` to review again, not a reviewer from the pool. It comes after `author.waitForCi`, which [waits](#waits) for CI in the run, and reads the review, what changed and the push from the wait's output:
 
 ```yaml
 - id: again
@@ -212,7 +212,7 @@ On `conflict`, `conflict.resolve` merges `trigger.base` into the branch, never b
 
 `conflict.askApproverAgain` asks the reviewer whose latest decisive review approved the pull request to review again, since they approved the code before the merge, and asks no one otherwise.
 
-On `merged`, `merged.markWatched` records the pull request's `watched` phase, which `pr.mergedRecently` reads, so each merge is watched once. It also comments that the merge is being watched; a merge watched before runs recorded the phase is known by that comment's marker. `merged.awaitCi` waits for push CI on the merge commit and comes to `none`, `green` or `red`, each of which a document must route; CI still pending after `ciTimeout` ends the run needing a person. A first reading still pending parks: it records `awaiting-merge-ci` on the pull request with the merge commit and when the watch began, and the run ends. The document offers the merge again once CI settles or its time is up, and the run that takes it up starts at `merged.awaitCi`, reads CI once, and records `watched` again. `noCiGrace` and `ciTimeout` count from when the watch began. `merged.redBefore` comes to `already-red` when CI was red before the merge too. On red, `merged.fileFollowUp` files a follow-up for `implement`, or for a person when the merged pull request was a follow-up's own fix, as `merged.closesFollowUp` finds:
+On `merged`, `merged.markWatched` records the pull request's `watched` phase, which `pr.mergedRecently` reads, so each merge is watched once. It also comments that the merge is being watched; a merge watched before runs recorded the phase is known by that comment's marker. `merged.awaitCi` waits for push CI on the merge commit and comes to `none`, `green` or `red`, each of which a document must route; CI still pending after `ciTimeout` ends the run needing a person. It [waits](#waits) in the run while CI pends; the recipe parks there instead. `noCiGrace` and `ciTimeout` count from when the watch began. `merged.redBefore` comes to `already-red` when CI was red before the merge too. On red, `merged.fileFollowUp` files a follow-up for `implement`, or for a person when the merged pull request was a follow-up's own fix, as `merged.closesFollowUp` finds:
 
 ```yaml
 - id: ci
@@ -270,7 +270,7 @@ On `merged`, `merged.markWatched` records the pull request's `watched` phase, wh
           summary: linked
 ```
 
-On `spec`, the `plan.*` blocks plan the work: the `plan` recipe composes them. `plan.draft` has the agent propose the tasks the spec splits into, in a read-only checkout, and checks the plan in code. A plan that fails its checks goes back to the agent with what's wrong, in steps named `fix-plan-<round>-<attempt>`, up to `planRounds` times, and then to a person, all inside the block. It comes to `needs-clarification` when the agent answers with questions. `plan.propose` posts the plan and `plan.awaitAnswer` parks until a person answers. It comes to `approved` or `changes`, each of which a document must route, and nobody answering within `within` goes to a person. Only `approved` gives the `PlanApproved` that `plan.create` takes. `plan.changesAsked` gives the next round what to change, through the `plan.changes` loop state:
+On `spec`, the `plan.*` blocks plan the work: the `plan` recipe composes them. `plan.draft` has the agent propose the tasks the spec splits into, in a read-only checkout, and checks the plan in code. A plan that fails its checks goes back to the agent with what's wrong, in steps named `fix-plan-<round>-<attempt>`, up to `planRounds` times, and then to a person, all inside the block. It comes to `needs-clarification` when the agent answers with questions. `plan.propose` posts the plan and `plan.awaitAnswer` [waits](#waits) in the run until a person answers. It comes to `approved` or `changes`, each of which a document must route, and nobody answering within `within` goes to a person. Only `approved` gives the `PlanApproved` that `plan.create` takes. `plan.changesAsked` gives the next round what to change, through the `plan.changes` loop state:
 
 ```yaml
 - id: rounds
@@ -338,7 +338,7 @@ On `spec`, the `plan.*` blocks plan the work: the `plan` recipe composes them. `
           summary: epic
 ```
 
-`plan.awaitAnswer` is a [park](#parks), so what comes after it reads the plan from its `approval`, not from `proposed`. `plan.create`, `plan.becomeEpic`, `plan.doneDrafting` and `plan.askClarification` run once, after the repeat's [exits](#leaving-a-loop), so they take no `round`. `rounds.within` bounds the rounds: a sixth is `RoundsSpent`, which the repeat sends to a person. `plan.draft` leaves the checkout to remove, so a way that ends `done` must go through `plan.doneDrafting`. The run claims the spec with `issue.claim`, whose `StepFailed` the recipe has fail the run, as `failure: { StepFailed: fail }` on its step says.
+What comes after `plan.awaitAnswer` reads the plan from its `approval`, not from `proposed`. `plan.create`, `plan.becomeEpic`, `plan.doneDrafting` and `plan.askClarification` run once, after the repeat's [exits](#leaving-a-loop), so they take no `round`. `rounds.within` bounds the rounds: a sixth is `RoundsSpent`, which the repeat sends to a person. `plan.draft` leaves the checkout to remove, so a way that ends `done` must go through `plan.doneDrafting`. The run claims the spec with `issue.claim`, whose `StepFailed` the recipe has fail the run, as `failure: { StepFailed: fail }` on its step says.
 
 ## A flow a person starts
 
@@ -346,7 +346,7 @@ A flow that a person starts by naming an issue, with `chernabog start <issue>` (
 
 - Only a flow on `issue` can be started. `chernabog recipes blocks` says which subjects can.
 - A document with both `start: true` and a trigger is refused, and so is one with neither.
-- A block that parks until the flow's trigger wakes it, such as `pr.awaitReady` or `pr.land`, is refused, because nothing would wake it.
+- A block that waits for the flow's trigger to wake it, such as `pr.awaitReady`, `pr.land` or `plan.awaitAnswer`, is refused, because nothing would wake it.
 
 The `hybrid.*` blocks are the [hybrid path](/chernabog/work/flows/#the-hybrid-path), which the `human-initiated` recipe composes. `hybrid.claim` claims the issue for a person's run, and `hybrid.workWithPerson` opens the session with them that `chernabog open-pr` ends. A failure up to then fails the run, or ends it as it is, rather than going to a person, as the recipe's does: those three steps say `StepFailed: fail` and `NeedsHuman: told`. A session the person closes fails the run and keeps the issue in progress for their next start. After the session, `hybrid.localGate` and `hybrid.waitForCi` send their fixes back to the person's session. `hybrid.push` pushes a change to `humanOnlyPaths` too, because the person watched it written. `hybrid.openPullRequest` labels the pull request `hybrid`, so a person merges it:
 
@@ -477,7 +477,6 @@ A molecule is a document that composes blocks, and other molecules, into a widge
   use: ci.waitAndFix
   in:
     pr: attempt.pr
-    outcome: attempt.outcome
     worktree: attempt.worktree
     branch: claim.branch
     base: claim.base
@@ -561,16 +560,11 @@ A document with problems gets a warning of its own instead. It's only a warning,
 
 `forEach` runs its steps once per item, as lanes beside each other. Each lane ends for itself. Blocks that run in a lane must be wired to its `lane`, because a run resumes by its step names.
 
-### Parks
+### Waits
 
-A block that waits on CI, on a person's answer to a plan, or on a red base branch to turn green parks: it records its own phase on the run's item, with only the facts the next run needs, and the run ends there. The document's trigger offers the item again by that phase once the wait settles, and the run that takes it up starts at the block, which takes the wait up from the record and what GitHub says now. `chernabog recipes blocks` lists the phase each parks on after `parks:`.
+A block never parks a document's run where the run would have to be taken up at the block (ADR 25, decision 11). One that waits on CI, on a person's answer to a plan or on a red base branch to turn green waits inside its run, reading again durably, so a restarted process goes on from its last reading, until the wait settles or its time runs out. A wait that runs out ends with what it means, which the document routes: CI still pending after `ciTimeout` is `CiTimedOut`, nobody answering a plan within `within` goes to a person, and a base still red after `mergeHoldTimeout` (or `ciTimeout`) is `MergeRefused`. These are `ci.waitPreparing`, `ci.waitAndFix`, `author.waitForCi`, `conflict.waitForCi`, `merged.awaitCi`, `plan.awaitAnswer` and `pr.land`. `plan.awaitAnswer` and `pr.land` wait in their run only for now: the plan, review and re-review organisms will park on those waits instead.
 
-A park is a phase boundary: nothing a step gave before it reaches the run after it. So a step after a park may read only the trigger, the park block's output (and what its outcomes bind), and the steps after it, and compile refuses anything else, naming the step and what it reads: `done reads opened, from before ci parks`. A park block's output is what it records, which it gives alike whether the run went straight through or took the wait up: `ci.waitAndFix` gives `ci.pr` and `ci.outcome` for `issue.handOff`, which on a run that took the wait up tells the issue that CI passed rather than what the agent said.
-
-- In a `repeat`, a run takes the wait up in the round it parked in, and the rounds after it run whole, so they may read nothing from before the repeat but the trigger. Nothing from the park on may read the loop's `state`, and each `next` after it must set all of it.
-- A claim lasts a run, so a run that takes a park up after a claim takes it again first, as the claiming block says: `chernabog recipes blocks` lists `claims:` on `issue.claim`, `hybrid.claim` and `epic.claim`, with the run's item each claims and the endings whose markers it keeps. It re-takes the claim ref and what the claim put on the item, and binds nothing: as for any step before the park, the steps after it don't read the claiming step's output. If another run holds the claim, the run ends skipped, naming it. A document writes no step for it, and a block that claims an item other than its flow's is refused.
-- Two blocks that park on one phase, as re-review's two `pr.land`s do, must go on alike, since the phase alone says where a run starts.
-- A wait for CI where a run can't take it up, as in a `forEach`'s lanes or under an `if`, waits inside the run instead. `pr.land` and `plan.awaitAnswer` can't, so compile refuses them there.
+A wait that should end the run while it lasts is the organism's own [park](#an-organisms-park), as the implement organism's on CI is. `pr.awaitReady` and `epic.park` still end the run where they wait; a run that takes the item up runs the document from its start, and the block reads the wait from its record.
 
 `if` runs a step only when a boolean output is true. The step's output is then optional, and `first` joins it with what stands in for it. `first: [landed, carried]` is the first of those that ran.
 
@@ -603,7 +597,7 @@ An organism can park itself, where a block can't take the wait up (ADR 25, decis
 - The run that takes it up takes the claim again, as the claiming block says, and starts at `resume`: a step at or before the one that leads to the park in its own sequence, one around it, or its repeat's round, which goes on in the round it carried. The steps before `resume` don't run again; each stands for what was carried of it. A `forEach` can't come before `resume`, since its lanes would all run again. Compile names any step from `resume` on that reads something from before it the park doesn't carry.
 - A park carries ids and scalars, lists of them and options of those, in its record's 4 KB. A worktree is the run's own, and a run that takes the park up makes its own: compile refuses to carry one.
 - `within` is a duration, such as `1 day`, from the first park on the phase: a run that parks again on it keeps that time. Past it, the trigger offers the item expired, and the run records the park's expired phase (`checks-pending-expired`) before anything else, then runs `expired` at the park, with what was carried. Its steps must end; however they end, no source offers the item again.
-- One park records each phase, in its round past the first (`checks-pending-2`). A park's phase is checked as a recorded phase is: its item's kind's, no slip away from one of the SDK's, at most 56 characters, and not the phase a block parks on, such as `awaiting-ci`. Only an organism parks, never in a molecule, a lane, a repeat within a repeat or a flow a person starts, and only on an issue for now.
+- One park records each phase, in its round past the first (`checks-pending-2`). A park's phase is checked as a recorded phase is: its item's kind's, no slip away from one of the SDK's, at most 56 characters, and not the phase another flow's park site records, such as plan's `proposed`, whose source would offer the item as its own. Only an organism parks, never in a molecule, a lane, a repeat within a repeat or a flow a person starts, and only on an issue for now.
 - The chart draws a dashed arrow from the park to `resume`, labelled with the phase, through a `claim again` node when the organism claims, and the steps a run past `within` runs.
 
 ### Leaving a loop

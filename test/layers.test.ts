@@ -15,7 +15,13 @@ import YAML from "yaml";
 
 import implement from "../packages/recipes/flows/implement.ts";
 import { readRunHistoryHandler } from "../src/modules/runs/queries/read-run-history.handler.ts";
-import { IMPLEMENT_SCENARIOS, IMPLEMENT_WORK_ITEM, observe, queued } from "./compose-scenarios.ts";
+import {
+  IMPLEMENT_PARKING_SCENARIOS,
+  IMPLEMENT_SCENARIOS,
+  IMPLEMENT_WORK_ITEM,
+  observe,
+  queued,
+} from "./compose-scenarios.ts";
 import { effect } from "./effect-test.ts";
 
 const documentOf = (source: string) =>
@@ -183,20 +189,40 @@ steps:
     with: { failedChecks: checks.failedChecks }
 `;
 
+// The organism with its CI loop reading by `use`, a reading that waits for
+// CI to settle, in place of ci.read and the park while it pends: `failure`
+// is what that step says of its errors, and with `scoped` the loop says CI
+// that never settles goes to a person.
+const awaitingCi = (organism: string, use: string, failure: string, scoped: boolean) => {
+  const waiting = organism.replace(
+    /( {8}- id: checks\n) {10}use: ci\.read\n( {10}in: [^\n]*\n)( {10}on:\n {12}clear:\n {14}steps:\n {16}- exit: clear\n) {12}pending:\n[\s\S]*?(?= {12}red:\n)/,
+    `$1          use: ${use}\n$2${failure}$3`,
+  );
+
+  return Option.match(Option.liftPredicate(scoped, Boolean), {
+    onNone: () => waiting,
+    onSome: () =>
+      waiting.replace(
+        "  - id: ci\n    repeat:",
+        "  - id: ci\n    failure: { CiTimedOut: person }\n    repeat:",
+      ),
+  });
+};
+
 // The organism with its CI loop reading through ci.round, saying at that step
-// what CI that never settles means there.
+// what CI that never settles means there. ci.round's red carries the checks
+// that failed as a field of its own.
 const overCiRound = (sources: Layers, failure: string) => ({
   molecules: [...sources.molecules, CI_ROUND],
-  organism: sources.organism.replace(
-    `        - id: checks
-          use: ci.await
-          in: { pr: attempt.pr.number, round: round }
-`,
-    `        - id: checks
-          use: "@chernabog/recipes/ci.round@0"
-          in: { pr: attempt.pr.number, round: round }
-${failure.replace(/^ {10}/gm, "  ")}`,
-  ),
+  organism: awaitingCi(sources.organism, '"@chernabog/recipes/ci.round@0"', failure, true)
+    .replace(
+      "in: { round: round, failedChecks: failing }",
+      "in: { round: round, failedChecks: failing.failedChecks }",
+    )
+    .replace(
+      "                    failedChecks: failing\n",
+      "                    failedChecks: failing.failedChecks\n",
+    ),
 });
 
 // A run whose pull request's CI never settles.
@@ -206,6 +232,49 @@ const ciNeverSettles = () => {
 
   return fake;
 };
+
+// The organism tells the issue the pull request's body, which it reads back
+// with pr.read whether or not its run parked, where the recipe tells it the
+// agent's summary, or, in a run that took the issue up after CI, a summary
+// of its own: the recipe's run with that summary told as the body.
+const RECIPE_SUMMARIES = [
+  "Mentioned the change.",
+  "CI passed after the job that opened it ended. The pull request says what changed and how it was tested.",
+];
+
+const toldTheBody = <A extends { readonly comments: ReadonlyArray<string> }>(
+  run: A,
+  body: string,
+): A => ({
+  ...run,
+  comments: run.comments.map((comment) =>
+    RECIPE_SUMMARIES.reduce((told, summary) => told.replace(summary, body), comment),
+  ),
+});
+
+// The steps that park and take the claim again, named apart in each form.
+const PARKING_STEP = /^(awaiting-(adopted-)?ci-\d+|await-[^:]+:.+|park-.+|claim-again)$/;
+
+// A claim's comment, which carries its marker.
+const CLAIM_COMMENT = "<!-- chernabog-claim ";
+
+// What a run that parks does apart from how: the steps that park and take
+// the claim again by name, and the claim comment the recipe's later run
+// posts again, where the organism's takes back only the claim's ref and
+// markers (ADR 25, decision 13).
+const parkingApart = <
+  A extends { readonly steps: ReadonlyArray<string>; readonly comments: ReadonlyArray<string> },
+>(
+  run: A,
+): A => ({
+  ...run,
+  steps: run.steps.filter((step) => !PARKING_STEP.test(step)),
+  comments: run.comments.filter(
+    (comment, at, all) =>
+      !comment.includes(CLAIM_COMMENT) ||
+      all.findIndex((each) => each.includes(CLAIM_COMMENT)) === at,
+  ),
+});
 
 describe("the implement organism over molecules", () => {
   effect("compiles", () =>
@@ -449,7 +518,7 @@ steps:
         steps:
           - id: handedOff
             use: issue.handOff
-            in: { issue: input.issue, pr: work.pr, outcome: work.outcome }
+            in: { issue: input.issue, pr: work.pr, summary: work.outcome.summary }
   - return: handed
 `;
 
@@ -494,7 +563,7 @@ steps:
           - id: handedOff
             use: issue.handOff
             if: work.pr.draft
-            in: { issue: input.issue, pr: work.pr, outcome: work.outcome }
+            in: { issue: input.issue, pr: work.pr, summary: work.outcome.summary }
   - return: opened
 `;
 
@@ -539,7 +608,7 @@ steps:
         steps:
           - id: handedOff
             use: issue.handOff
-            in: { issue: input.issue, pr: work.pr, outcome: work.outcome }
+            in: { issue: input.issue, pr: work.pr, summary: work.outcome.summary }
   - return: handed
 `;
 
@@ -702,7 +771,7 @@ steps:
       // CI clear, the run ends without handing the pull request off.
       const handOff = `          - id: handedOff
             use: issue.handOff
-            in: { issue: trigger.issue, pr: attempt.pr, outcome: attempt.outcome }
+            in: { issue: trigger.issue, pr: opened, summary: opened.body }
           - end: done
             summary: handedOff`;
 
@@ -711,7 +780,7 @@ steps:
       const noHandOff = sources.organism.replace(
         handOff,
         `          - end: done
-            summary: attempt.outcome.summary`,
+            summary: opened.body`,
       );
 
       expect(problemsOf(sources, [], noHandOff)).toContain("with hand-off not done");
@@ -724,8 +793,9 @@ steps:
       const guard = flow.indexOf('if (attempt.$outcome !== "opened")');
 
       expect(guard).toBeGreaterThan(-1);
-      // Nothing reads attempt.pr before the guard has narrowed attempt to it.
-      expect(flow.indexOf("attempt.pr")).toBeGreaterThan(guard);
+      // Nothing reads attempt.pr before the guard has narrowed attempt to it:
+      // a park's source names what it carried only as text.
+      expect(flow.search(/[^"]attempt\.pr/)).toBeGreaterThan(guard);
     }),
   );
 
@@ -772,7 +842,7 @@ steps:
         steps:
           - id: handedEarly
             use: issue.handOff
-            in: { issue: trigger.issue, pr: attempt.pr, outcome: attempt.outcome }
+            in: { issue: trigger.issue, pr: attempt.pr, summary: attempt.outcome.summary }
           - end: done
             summary: handedEarly
   - id: ci\n`,
@@ -783,7 +853,9 @@ steps:
       );
 
       const call = flow.indexOf("const checked = ");
-      const context = flow.indexOf("failureContext.pr = Option.some(checked.pr);", call);
+      // Before the CI loop's park, a run that takes the issue up there has
+      // passed it, with only what it carried.
+      const context = flow.indexOf("failureContext.pr = Option.fromUndefinedOr(checked.pr);", call);
       const branch = flow.indexOf('PlanNodes.branched("checked"', call);
 
       expect(call).toBeGreaterThan(-1);
@@ -815,7 +887,7 @@ steps:
             with: { outcome: asked.outcome }
   - id: handedOff
     use: issue.handOff
-    in: { issue: input.issue, pr: attempt.pr, outcome: attempt.outcome }
+    in: { issue: input.issue, pr: attempt.pr, summary: attempt.outcome.summary }
   - return: handed
 `;
 
@@ -931,10 +1003,11 @@ steps:
     Effect.gen(function* () {
       const sources = yield* layers;
 
-      const unsaid = sources.organism.replace(
-        "  - id: ci\n    failure: { CiTimedOut: person }\n",
-        "  - id: ci\n",
-      );
+      // Read by ci.await, which waits for CI in the run, where nothing says
+      // what CI that never settles means.
+      const unsaid = awaitingCi(sources.organism, "ci.await", "", false);
+
+      expect(unsaid).toContain("use: ci.await");
 
       expect(problemsOf(sources, [], unsaid)).toContain(
         "steps[2].repeat.steps[0]: ci.await can raise CiTimedOut, and nothing says what that means: give failure.CiTimedOut as person, told, skip or fail on this step, on the repeat ci or at the top of the flow",
@@ -1060,7 +1133,7 @@ steps:
         const settings = { ciTimeout: "0 millis" };
 
         const skipping = (yield* loadedFrom(
-          overCiRound(sources, "                  failure: { CiTimedOut: skip }\n"),
+          overCiRound(sources, "          failure: { CiTimedOut: skip }\n"),
         )).default;
 
         // The same molecule, where the organism's CI loop still says person.
@@ -1170,7 +1243,7 @@ steps:
 
         const recorded = new Set<string>();
 
-        for (const scenario of IMPLEMENT_SCENARIOS) {
+        for (const scenario of [...IMPLEMENT_SCENARIOS, ...IMPLEMENT_PARKING_SCENARIOS]) {
           yield* observe(
             flow,
             "implement",
@@ -1197,7 +1270,7 @@ steps:
     120_000,
   );
 
-  for (const scenario of IMPLEMENT_SCENARIOS) {
+  for (const scenario of [...IMPLEMENT_SCENARIOS, ...IMPLEMENT_PARKING_SCENARIOS]) {
     effect(
       `runs as the recipe does ${scenario.title}`,
       () =>
@@ -1224,8 +1297,28 @@ steps:
           );
 
           expect(fromRecipe.status).toBe(ends);
-          expect(fromOrganism).toEqual(fromRecipe);
           did(fromRecipe);
+
+          const told = toldTheBody(fromRecipe, fromOrganism.pullBody);
+
+          if (Option.isNone(Option.fromUndefinedOr(wake))) {
+            expect(fromOrganism).toEqual(told);
+
+            return;
+          }
+
+          expect(parkingApart(fromOrganism)).toEqual(parkingApart(told));
+
+          // Where the recipe parks on CI, the organism parks on its phase
+          // (which phases, compared above, names) and takes the claim again,
+          // posting no claim comment of its own.
+          if (fromRecipe.steps.some((step) => /^awaiting-ci-\d+$/.test(step))) {
+            expect(fromOrganism.steps.filter((step) => step.startsWith("park-"))).toHaveLength(1);
+            expect(fromOrganism.steps).toContain("claim-again");
+            expect(
+              fromOrganism.comments.filter((comment) => comment.includes(CLAIM_COMMENT)),
+            ).toHaveLength(1);
+          }
         }),
       60_000,
     );
@@ -1252,10 +1345,9 @@ const attemptAt = (organism: string, major: number) =>
 
 // The organism with its main path on implement.attempt@3 and, where the claim
 // adopts a pull request, a branch of its own on implement.attempt@2 instead.
-// Its CI is the main path's, so the adopted branch no longer says what
-// CI that never settles means.
+// Its CI is the main path's.
 const ADOPTED_STEPS =
-  /( {6}adopted:\n {8}as: adopted\n) {8}failure: \{ CiTimedOut: person \}\n( {8}steps:\n)[\s\S]*?( {2}- id: attempt\n)/;
+  /( {6}adopted:\n {8}as: adopted\n)( {8}steps:\n)[\s\S]*?( {2}- id: attempt\n)/;
 
 const onTwoMajors = (organism: string) =>
   attemptAt(organism, 3).replace(
@@ -1278,7 +1370,7 @@ const onTwoMajors = (organism: string) =>
                 steps:
                   - id: handedEarlier
                     use: issue.handOff
-                    in: { issue: trigger.issue, pr: earlierWork.pr, outcome: earlierWork.outcome }
+                    in: { issue: trigger.issue, pr: earlierWork.pr, summary: earlierWork.outcome.summary }
                   - end: done
                     summary: handedEarlier
 $3`,

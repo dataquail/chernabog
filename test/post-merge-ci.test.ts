@@ -5,7 +5,8 @@
 // counts until backfill writes its record. The recipe and its document read
 // and write alike.
 //
-// And a watch whose push CI is still pending parks (audit W9, decision 4):
+// And the recipe's watch whose push CI is still pending parks (audit W9,
+// decision 4):
 // the run records awaiting-merge-ci with the merge commit and when the watch
 // began, and ends there. The trigger holds it while CI pends with time left
 // and offers it as work a run may start once CI settles or the time is up,
@@ -164,134 +165,138 @@ for (const [form, loading] of forms) {
       expect(yield* offered(fake)).toEqual([]);
     });
 
-  describe(`post-merge's ${form}, on a merge whose push CI is pending`, () => {
-    effect(
-      "records awaiting-merge-ci with the merge commit and when the watch began, and ends at the park",
-      () =>
-        Effect.gen(function* () {
-          const before = yield* DateTime.now;
-          const fake = mergedPull();
-          fake.commitCi.set(MERGE, pendingOn(["test"]));
-          let parked = false;
+  // The recipe's watch parks on pending push CI; the document's waits for it
+  // in its run (ADR 25, decision 11), as a watch that never parked does.
+  if (form === "the recipe") {
+    describe(`post-merge's ${form}, on a merge whose push CI is pending`, () => {
+      effect(
+        "records awaiting-merge-ci with the merge commit and when the watch began, and ends at the park",
+        () =>
+          Effect.gen(function* () {
+            const before = yield* DateTime.now;
+            const fake = mergedPull();
+            fake.commitCi.set(MERGE, pendingOn(["test"]));
+            let parked = false;
 
-          const run = yield* runUntil(yield* handle, fake, work, (polled) =>
-            Effect.map(parkedOnCi(polled), (found) => {
-              parked = found;
+            const run = yield* runUntil(yield* handle, fake, work, (polled) =>
+              Effect.map(parkedOnCi(polled), (found) => {
+                parked = found;
 
-              return found;
-            }),
-          );
+                return found;
+              }),
+            );
 
-          expect([run.status, parked]).toEqual(["ended-at-park", true]);
+            expect([run.status, parked]).toEqual(["ended-at-park", true]);
 
-          const recorded = Option.getOrThrow(recordNow(fake));
-          expect(recorded.phase).toBe("awaiting-merge-ci");
-          expect(recorded.data.sha).toBe(MERGE);
+            const recorded = Option.getOrThrow(recordNow(fake));
+            expect(recorded.phase).toBe("awaiting-merge-ci");
+            expect(recorded.data.sha).toBe(MERGE);
 
-          const since = Option.flatMap(
-            Schema.decodeUnknownOption(Schema.Struct({ since: Schema.String }))(recorded.data),
-            (found) => DateTime.make(found.since),
-          );
+            const since = Option.flatMap(
+              Schema.decodeUnknownOption(Schema.Struct({ since: Schema.String }))(recorded.data),
+              (found) => DateTime.make(found.since),
+            );
 
-          expect(
-            Option.exists(since, (began) => DateTime.isGreaterThanOrEqualTo(began, before)),
-          ).toBe(true);
+            expect(
+              Option.exists(since, (began) => DateTime.isGreaterThanOrEqualTo(began, before)),
+            ).toBe(true);
 
-          // Neither record says where to resume: its phase does.
-          expect("resume" in recorded.data).toBe(false);
-          expect(watchingComments(fake)).toBe(1);
-        }),
-      ENGINE_TIMEOUT,
-    );
+            // Neither record says where to resume: its phase does.
+            expect("resume" in recorded.data).toBe(false);
+            expect(watchingComments(fake)).toBe(1);
+          }),
+        ENGINE_TIMEOUT,
+      );
 
-    effect(
-      "is held, with why, while CI is still pending and the watch has time left",
-      () =>
-        Effect.gen(function* () {
-          const fake = yield* parkedEarlier(pendingOn(["test"]), Duration.minutes(1));
-          const held = yield* offeredWatch(fake);
+      effect(
+        "is held, with why, while CI is still pending and the watch has time left",
+        () =>
+          Effect.gen(function* () {
+            const fake = yield* parkedEarlier(pendingOn(["test"]), Duration.minutes(1));
+            const held = yield* offeredWatch(fake);
 
-          expect(mayStart(held)).toBe(false);
-          expect(held.held).toBe("waits on push CI on merge56: test");
+            expect(mayStart(held)).toBe(false);
+            expect(held.held).toBe("waits on push CI on merge56: test");
 
-          // No CI yet, within noCiGrace, is held too.
-          fake.commitCi.set(MERGE, pendingOn([]));
-          expect((yield* offeredWatch(fake)).held).toBe("waits for push CI to start on merge56");
-        }),
-      ENGINE_TIMEOUT,
-    );
+            // No CI yet, within noCiGrace, is held too.
+            fake.commitCi.set(MERGE, pendingOn([]));
+            expect((yield* offeredWatch(fake)).held).toBe("waits for push CI to start on merge56");
+          }),
+        ENGINE_TIMEOUT,
+      );
 
-    effect(
-      "once CI went green, is offered, and the run that takes it up ends done",
-      () =>
-        Effect.gen(function* () {
-          const fake = yield* parkedEarlier(
-            { state: "green", failedRuns: [] },
-            Duration.minutes(5),
-          );
+      effect(
+        "once CI went green, is offered, and the run that takes it up ends done",
+        () =>
+          Effect.gen(function* () {
+            const fake = yield* parkedEarlier(
+              { state: "green", failedRuns: [] },
+              Duration.minutes(5),
+            );
 
-          const run = yield* resumed(fake);
+            const run = yield* resumed(fake);
 
-          expect(run.status).toBe("done");
-          expect(summaryOf(run)).toBe(`#${PULL}: CI on merge56 is green`);
-          // It marked nothing and commented nothing again.
-          expect(watchingComments(fake)).toBe(1);
-          yield* watchFinished(fake);
-        }),
-      ENGINE_TIMEOUT,
-    );
+            expect(run.status).toBe("done");
+            expect(summaryOf(run)).toBe(`#${PULL}: CI on merge56 is green`);
+            // It marked nothing and commented nothing again.
+            expect(watchingComments(fake)).toBe(1);
+            yield* watchFinished(fake);
+          }),
+        ENGINE_TIMEOUT,
+      );
 
-    effect(
-      "once CI went red, is offered, and the run that takes it up files the follow-up once",
-      () =>
-        Effect.gen(function* () {
-          const fake = yield* parkedEarlier(RED, Duration.minutes(5));
-          fake.logTails.set(RUN, "error: expected 2, got 3");
-          const run = yield* resumed(fake);
+      effect(
+        "once CI went red, is offered, and the run that takes it up files the follow-up once",
+        () =>
+          Effect.gen(function* () {
+            const fake = yield* parkedEarlier(RED, Duration.minutes(5));
+            fake.logTails.set(RUN, "error: expected 2, got 3");
+            const run = yield* resumed(fake);
 
-          expect(run.status).toBe("done");
+            expect(run.status).toBe("done");
 
-          const filed = [...fake.graph.made.values()];
-          expect(filed).toHaveLength(1);
-          expect(fake.labelsOf(filed[0]?.number ?? 0)).toEqual([DEFAULT_LABELS.eligible]);
-          expect(summaryOf(run)).toBe(
-            `#${PULL}: CI on merge56 is red; filed #${filed[0]?.number} to fix it`,
-          );
-          yield* watchFinished(fake);
-        }),
-      ENGINE_TIMEOUT,
-    );
+            const filed = [...fake.graph.made.values()];
+            expect(filed).toHaveLength(1);
+            expect(fake.labelsOf(filed[0]?.number ?? 0)).toEqual([DEFAULT_LABELS.eligible]);
+            expect(summaryOf(run)).toBe(
+              `#${PULL}: CI on merge56 is red; filed #${filed[0]?.number} to fix it`,
+            );
+            yield* watchFinished(fake);
+          }),
+        ENGINE_TIMEOUT,
+      );
 
-    effect(
-      "with no CI past noCiGrace, counted from when the watch began, is offered and ends done",
-      () =>
-        Effect.gen(function* () {
-          const fake = yield* parkedEarlier(pendingOn([]), Duration.minutes(11));
-          const run = yield* resumed(fake);
+      effect(
+        "with no CI past noCiGrace, counted from when the watch began, is offered and ends done",
+        () =>
+          Effect.gen(function* () {
+            const fake = yield* parkedEarlier(pendingOn([]), Duration.minutes(11));
+            const run = yield* resumed(fake);
 
-          expect(run.status).toBe("done");
-          expect(summaryOf(run)).toBe(
-            `#${PULL}: no CI ran on merge56 within 10m; taken as none for this push`,
-          );
-          yield* watchFinished(fake);
-        }),
-      ENGINE_TIMEOUT,
-    );
+            expect(run.status).toBe("done");
+            expect(summaryOf(run)).toBe(
+              `#${PULL}: no CI ran on merge56 within 10m; taken as none for this push`,
+            );
+            yield* watchFinished(fake);
+          }),
+        ENGINE_TIMEOUT,
+      );
 
-    effect(
-      "still pending past ciTimeout, counted from when the watch began, ends needing a person",
-      () =>
-        Effect.gen(function* () {
-          const fake = yield* parkedEarlier(pendingOn(["test"]), Duration.days(2));
-          const run = yield* resumed(fake);
+      effect(
+        "still pending past ciTimeout, counted from when the watch began, ends needing a person",
+        () =>
+          Effect.gen(function* () {
+            const fake = yield* parkedEarlier(pendingOn(["test"]), Duration.days(2));
+            const run = yield* resumed(fake);
 
-          expect(run.status).toBe("needs-human");
-          expect(summaryOf(run)).toContain("stayed pending for");
-          yield* watchFinished(fake);
-        }),
-      ENGINE_TIMEOUT,
-    );
-  });
+            expect(run.status).toBe("needs-human");
+            expect(summaryOf(run)).toContain("stayed pending for");
+            yield* watchFinished(fake);
+          }),
+        ENGINE_TIMEOUT,
+      );
+    });
+  }
 
   describe(`post-merge's ${form}, on a merge`, () => {
     effect("recorded watched, isn't watched again, though no marker says so", () =>

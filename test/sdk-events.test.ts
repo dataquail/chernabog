@@ -20,11 +20,11 @@ import reviewRecipe from "../packages/recipes/flows/review.ts";
 import {
   ADDRESS_REVIEW_DOCUMENT,
   documentOf,
-  IMPLEMENT_DOCUMENT,
   PLAN_DOCUMENT,
   RESOLVE_CONFLICTS_DOCUMENT,
   REVIEW_DOCUMENT,
 } from "./compose-harness.ts";
+import { PARKING_DOCUMENT } from "./organism-park-harness.ts";
 
 const Declared = Schema.Array(
   Schema.Struct({
@@ -53,13 +53,6 @@ const blockNamed = (name: string) => catalogue.blocks.find((block) => block.name
 const kinds = (
   declared: ReadonlyArray<{ readonly event: string; readonly types: ReadonlyArray<string> }>,
 ) => declared.map((each) => `${each.event}: ${each.types.join(", ")}`);
-
-// resolve-conflicts' document without its wait for CI, which parks: its
-// sources read no phase.
-const NO_PARK_DOCUMENT = RESOLVE_CONFLICTS_DOCUMENT.replace(
-  / {2}- id: ci\n[\s\S]*?(?= {2}- id: again)/,
-  "",
-);
 
 describe("the catalogue's events", () => {
   test("every source names the events it depends on", () => {
@@ -124,17 +117,18 @@ describe("the catalogue's events", () => {
   });
 
   test("a block whose wakes find parked runs names the events that settle the wait", () => {
-    expect(kinds(blockNamed("pr.land")?.wakeEvents ?? [])).toEqual(["workflow_run: completed"]);
-    expect(kinds(blockNamed("pr.awaitReady")?.wakeEvents ?? [])).toEqual([
-      "pull_request: ready_for_review",
-    ]);
-    expect(kinds(blockNamed("plan.awaitAnswer")?.wakeEvents ?? [])).toEqual([
-      "issue_comment: created",
-    ]);
-    expect(blockNamed("pr.land")?.wakeEvents?.[0]?.item).toEqual({
+    // A park's until: CI finished on the branch.
+    expect(kinds(blockNamed("ci.settled")?.wakeEvents ?? [])).toEqual(["workflow_run: completed"]);
+    expect(blockNamed("ci.settled")?.wakeEvents?.[0]?.item).toEqual({
       kind: "branch",
       path: "workflow_run.head_branch",
     });
+    expect(kinds(blockNamed("pr.awaitReady")?.wakeEvents ?? [])).toEqual([
+      "pull_request: ready_for_review",
+    ]);
+    // These wait in their run, polling, until #824/#825 park their organisms.
+    expect(blockNamed("pr.land")?.wakeEvents ?? []).toEqual([]);
+    expect(blockNamed("plan.awaitAnswer")?.wakeEvents ?? []).toEqual([]);
   });
 
   test("nothing declares check_suite, pull_request_target or a phase event", () => {
@@ -182,19 +176,23 @@ describe("a flow's events", () => {
   test("a document's are its sources' and its blocks' wakes'", () => {
     const review = Compose.eventsOf(documentOf(REVIEW_DOCUMENT));
 
+    // pr.land holds a merge on a red base in its run, so nothing wakes it.
     expect(kinds(review.events)).toEqual([
       "pull_request: review_requested, ready_for_review",
       "pull_request: labeled",
-      "workflow_run: completed",
     ]);
     expect(review.readsPhases).toBe(true);
   });
 
   test("a document whose sources read no phase isn't woken by a phase event", () => {
-    expect(Compose.eventsOf(documentOf(NO_PARK_DOCUMENT)).readsPhases).toBe(false);
-    // Its wait for CI parks, and the record it parks on wakes it.
-    expect(Compose.eventsOf(documentOf(RESOLVE_CONFLICTS_DOCUMENT)).readsPhases).toBe(true);
+    // Its wait for CI is in its run, and parks on no record.
+    expect(Compose.eventsOf(documentOf(RESOLVE_CONFLICTS_DOCUMENT)).readsPhases).toBe(false);
     expect(Compose.eventsOf(documentOf(ADDRESS_REVIEW_DOCUMENT)).readsPhases).toBe(true);
+    // An organism that parks reads the phase it parks on, and CI settling wakes it.
+    const parking = Compose.eventsOf(documentOf(PARKING_DOCUMENT));
+
+    expect(parking.readsPhases).toBe(true);
+    expect(kinds(parking.events)).toContain("workflow_run: completed");
   });
 
   test("a flow assembled from a document carries them", () => {
@@ -206,11 +204,7 @@ describe("a flow's events", () => {
     });
 
     expect(Option.map(Events.of(flow), (declared) => kinds(declared.events))).toEqual(
-      Option.some([
-        "pull_request: review_requested, ready_for_review",
-        "pull_request: labeled",
-        "workflow_run: completed",
-      ]),
+      Option.some(["pull_request: review_requested, ready_for_review", "pull_request: labeled"]),
     );
     expect(Option.map(Events.of(flow), (declared) => declared.readsPhases)).toEqual(
       Option.some(true),
@@ -312,7 +306,7 @@ const ciFlow = (flow: string, source: string, personas: ReadonlyArray<string> = 
 });
 
 const repoFlows = [
-  ciFlow("implement", IMPLEMENT_DOCUMENT),
+  ciFlow("implement", PARKING_DOCUMENT),
   ciFlow("review", REVIEW_DOCUMENT, ["reviewer-a", "reviewer-b"]),
   ciFlow("address-review", ADDRESS_REVIEW_DOCUMENT),
   ciFlow("plan", PLAN_DOCUMENT),
@@ -323,7 +317,6 @@ describe("the workflow's on: block", () => {
     const wiring = Events.workflowOn(repoFlows, { ciWorkflows: ["CI"], own: "chernabog" });
 
     expect(wiring.on).toEqual({
-      issue_comment: { types: ["created"] },
       issues: { types: ["labeled"] },
       pull_request: { types: ["labeled", "ready_for_review", "review_requested"] },
       pull_request_review: { types: ["submitted"] },
@@ -331,7 +324,6 @@ describe("the workflow's on: block", () => {
       workflow_run: { workflows: ["CI"], types: ["completed"] },
     });
     expect(Object.keys(wiring.on)).toEqual([
-      "issue_comment",
       "issues",
       "pull_request",
       "pull_request_review",
@@ -356,14 +348,12 @@ describe("the workflow's on: block", () => {
     expect(wiring.on.workflow_run).toBeUndefined();
     expect(wiring.routes.some((route) => route.event === "workflow_run")).toBe(false);
     expect(wiring.notes).toEqual([
-      "address-review wakes on workflow_run, but the repo names no CI workflow to filter it to, so it waits for the schedule",
       "implement wakes on workflow_run, but the repo names no CI workflow to filter it to, so it waits for the schedule",
-      "review wakes on workflow_run, but the repo names no CI workflow to filter it to, so it waits for the schedule",
     ]);
   });
 
   test("wakes on phase events only when a flow's sources read phases", () => {
-    const wiring = Events.workflowOn([ciFlow("resolve-conflicts", NO_PARK_DOCUMENT)], {
+    const wiring = Events.workflowOn([ciFlow("resolve-conflicts", RESOLVE_CONFLICTS_DOCUMENT)], {
       ciWorkflows: ["CI"],
     });
 
@@ -446,11 +436,9 @@ describe("from an event to the items it concerns", () => {
         sender: { login: "reviewer-a" },
       }),
     ).toEqual([
-      // implement and address-review take up a wait for CI they parked on.
+      // implement's organism takes up the park it left while CI ran; the
+      // others wait for CI in their runs.
       { flow: "implement", persona: "bot", item: { kind: "branch", name: "main" } },
-      { flow: "review", persona: "reviewer-a", item: { kind: "branch", name: "main" } },
-      { flow: "review", persona: "reviewer-b", item: { kind: "branch", name: "main" } },
-      { flow: "address-review", persona: "bot", item: { kind: "branch", name: "main" } },
     ]);
   });
 
@@ -462,9 +450,10 @@ describe("from an event to the items it concerns", () => {
         sender: { login: "bot" },
       }),
     ).toEqual(
-      ["implement", "review", "review", "address-review", "plan"].map((flow, index) => ({
+      // plan's document waits for its answer in its run, reading no phase.
+      ["implement", "review", "review", "address-review"].map((flow, index) => ({
         flow,
-        persona: ["bot", "reviewer-a", "reviewer-b", "bot", "bot"][index] ?? "",
+        persona: ["bot", "reviewer-a", "reviewer-b", "bot"][index] ?? "",
         item: { kind: "item", name: "pr-12" },
       })),
     );

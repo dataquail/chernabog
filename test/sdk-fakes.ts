@@ -1072,6 +1072,7 @@ export const makeFake = (
 
           git.opened = true;
           authored.author = people.me;
+          pullText.body = request.body;
 
           return pull();
         }),

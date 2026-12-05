@@ -280,7 +280,8 @@ describe("chernabog recipes blocks", () => {
     const { code, output } = await sandbox.runCli([
       "recipes",
       "blocks",
-      "pr.land",
+      // A park's until: a finished CI run may settle it.
+      "ci.settled",
       "review.changesRequested",
       "pr.conflicting",
     ]);
@@ -416,11 +417,14 @@ describe("the recipes' own suites", () => {
 });
 
 // The implement organism @chernabog/recipes ships, under a name free in the
-// sandbox's repo, whose flows include `implement`.
+// sandbox's repo, whose flows include `implement`, and parking on phases of
+// its own: implement's source would offer its awaiting-ci as implement's.
 const ORGANISM = readFileSync(
   fileURLToPath(new URL("../../packages/recipes/documents/implement.yaml", import.meta.url)),
   "utf8",
-).replace("flow: implement", "flow: composed-implement");
+)
+  .replace("flow: implement", "flow: composed-implement")
+  .replaceAll("park: awaiting-", "park: composed-");
 
 describe("chernabog recipes compile, over molecules from a package", () => {
   let sandbox: Sandbox;

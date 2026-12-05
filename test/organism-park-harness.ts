@@ -61,7 +61,7 @@ steps:
       steps:
         - id: checks
           use: ci.read
-          in: { pr: opened.number }
+          in: { pr: opened.number, round: round }
           on:
             pending:
               steps:

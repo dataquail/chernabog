@@ -21,8 +21,6 @@ import {
   Repo,
   reportAs,
   type ReportedError,
-  Skip,
-  StepFailed,
   type StillValid,
   type TriggerServices,
   type WorkflowServices,
@@ -30,6 +28,7 @@ import {
 } from "@chernabog/core";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import {
@@ -54,7 +53,6 @@ import {
   type LaneId,
   laneSession,
   onBase,
-  type Parks,
   PersonTold,
   PullRequestNumber,
   pullRequestRef,
@@ -133,80 +131,22 @@ type OpenedPullRequest = {
   readonly draft?: boolean;
 };
 
-// The wait for CI implement parked on `waits` that a run takes up from
-// `item` (Implement.awaitingCiOn), with the pull request's branch and base
-// as GitHub has them now: a step that fails for an item that takes up no
-// such wait, and one that skips for a pull request gone since.
-const resumedCi = (item: WorkItem, waits: Implement.ResumingCi["phase"]) =>
-  Effect.gen(function* () {
-    const waited = Option.filter(Implement.resumingCi(item), (found) => found.phase === waits);
-
-    if (Option.isNone(waited)) {
-      return yield* new StepFailed({
-        step: `resume-${waits}`,
-        message: `the work item takes up no wait on ${waits}`,
-      });
-    }
-
-    const pullRequest = waited.value.pullRequest;
-
-    const pull = yield* activity(
-      `resumed-pr-${pullRequest}`,
-      Effect.gen(function* () {
-        const found = yield* (yield* GitHub).pullRequest(pullRequest);
-
-        return { headRef: found.headRef, baseRef: found.baseRef };
-      }).pipe(
-        Effect.catchTag("NotFound", () =>
-          Effect.fail(new Skip({ reason: `#${pullRequest} is gone` })),
-        ),
-      ),
-      Schema.Struct({ headRef: Schema.String, baseRef: Schema.String }),
-    );
-
-    return {
-      ...waited.value,
-      branch: BranchName(pull.headRef),
-      base: Option.some(BaseBranch(pull.baseRef)),
-    };
-  });
-
-// The pull request a wait for CI implement parked on `waits` waits on, by the
-// item that takes it up.
-const ciPullRequest = (item: WorkItem, waits: Implement.ResumingCi["phase"]) =>
-  Option.map(
-    Option.filter(Implement.resumingCi(item), (found) => found.phase === waits),
-    (found) => PullRequestNumber(found.pullRequest),
+// Waits for CI on an adopted pull request inside the run, making a worktree
+// only for a fix.
+const waitPreparing = (pullRequest: number, branch: BranchName, base: Option.Option<BaseBranch>) =>
+  Implement.waitForCiMaking(
+    pullRequest,
+    // The worktree is made only for a fix.
+    Implement.prepareWorktree(branch, onBase(base)),
+    { ...Implement.thisRunsSession, branch, ...onBase(base) },
+    {},
   );
-
-// Waits for CI on an adopted pull request, making a worktree only for a fix,
-// from `firstRound` for a run that took the wait up.
-const waitPreparing = (
-  pullRequest: number,
-  branch: BranchName,
-  base: Option.Option<BaseBranch>,
-  firstRound: Option.Option<number>,
-) =>
-  Effect.gen(function* () {
-    return yield* Implement.waitForCiMaking(
-      pullRequest,
-      // The worktree is made only for a fix.
-      Implement.prepareWorktree(branch, onBase(base)),
-      { ...Implement.thisRunsSession, branch, ...onBase(base) },
-      yield* Implement.documentCiWait(
-        PHASES.issue.awaitingAdoptedCi,
-        { pullRequest },
-        {},
-        firstRound,
-      ),
-    );
-  });
 
 type MergeMethod = "squash" | "merge" | "rebase";
 
 // Merges an approved pull request, for pr.land: only one on the automated
 // path, and only when that's safe. While CI on its base is red the merge
-// holds, parked on the pull request's record; one refused because it
+// holds, inside the run (PullRequest.holdInRun); one refused because it
 // conflicts with its base is left to resolve-conflicts.
 const land = (pr: PullRequestNumber, method: MergeMethod) =>
   Effect.gen(function* () {
@@ -220,7 +160,7 @@ const land = (pr: PullRequestNumber, method: MergeMethod) =>
       return `#${pr} approved; ${waiting.value}`;
     }
 
-    return yield* PullRequest.mergeHolding(pr, { method, data: { pullRequest: pr } }).pipe(
+    return yield* PullRequest.mergeHolding(pr, { method, inRun: true }).pipe(
       Effect.catchTag("MergeRefused", (refused) =>
         Effect.gen(function* () {
           if (yield* conflicts(pr)) {
@@ -240,6 +180,7 @@ const HAND_OFF_STEPS = "hand-off";
 const LOCAL_GATE_STEPS = "local-gate";
 const OPEN_STEPS = "open-pull-request";
 const PUSH_STEPS = "push";
+const READ_PR_STEPS = "read-pr";
 const WORKTREE_STEPS = "prepare-worktree";
 
 // The blocks of the files beside this one.
@@ -369,7 +310,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
   "ci.waitPreparing": defineAtom({
     name: "ci.waitPreparing",
     about:
-      "Waits for CI on an adopted pull request with no worktree yet, making one only if CI needs a fix. CI still pending records awaiting-adopted-ci on the issue, with the pull request, and the run ends at the park; a run that takes it up starts here, on the pull request's branch and base as GitHub has them. Its output, the adopted pull request and its branch, is what the steps after it read.",
+      "Waits for CI on an adopted pull request with no worktree yet, making one only if CI needs a fix. It waits inside the run and never parks; CI that stays pending past ciTimeout raises CiTimedOut. Its output, the adopted pull request and its branch, is what the steps after it read.",
     inputKinds: {
       adopted: "the adopted pull request, from issue.claim's adopted",
       branch: "BranchName",
@@ -388,37 +329,11 @@ export const catalogue = elsewhere.and("blocks.ts", {
       readonly branch: BranchName;
       readonly base: Option.Option<BaseBranch>;
     }) =>
-      waitPreparing(input.adopted.number, input.branch, input.base, Option.none()).pipe(
+      waitPreparing(input.adopted.number, input.branch, input.base).pipe(
         Effect.as({ adopted: input.adopted, branch: input.branch }),
       ),
     raises: ["CiTimedOut", "NeedsHuman", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
-    records: [{ item: "issue", phase: PHASES.issue.awaitingAdoptedCi }],
-    parks: {
-      site: PHASES.issue.awaitingAdoptedCi,
-      offers: () => Implement.awaitingCiOn(PHASES.issue.awaitingAdoptedCi),
-      takeUp: (item: WorkItem) =>
-        Effect.gen(function* () {
-          const waited = yield* resumedCi(item, PHASES.issue.awaitingAdoptedCi);
-          yield* waitPreparing(
-            waited.pullRequest,
-            waited.branch,
-            waited.base,
-            Option.some(waited.round),
-          );
-
-          return {
-            adopted: { number: waited.pullRequest, url: waited.url, draft: false },
-            branch: waited.branch,
-          };
-        }),
-      pullRequest: (item: WorkItem) => ciPullRequest(item, PHASES.issue.awaitingAdoptedCi),
-      polls: true,
-    },
-    contributes: {
-      settings: Settings.Ci.fields,
-      wakeEvents: [Events.ciCompleted],
-      wakeReads: [{ item: "issue", phases: [PHASES.issue.awaitingAdoptedCi] }],
-    },
+    contributes: { settings: Settings.Ci.fields },
     outcomes: {},
     mustRoute: [],
   }),
@@ -427,7 +342,11 @@ export const catalogue = elsewhere.and("blocks.ts", {
     name: "issue.handOffAdopted",
     about:
       "Hands an adopted pull request to review, marks it the persona's to answer reviews on, and tells the issue.",
-    inputKinds: { issue: "IssueNumber", adopted: "the adopted pull request", branch: "BranchName" },
+    inputKinds: {
+      issue: "IssueNumber",
+      adopted: "the adopted pull request: issue.claim's adopted, or pr.read's",
+      branch: "BranchName",
+    },
     outputKinds: "a summary of the hand-off, for `end`'s summary",
     outcomeKinds: {},
     closes: ["hand-off"],
@@ -435,7 +354,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
     inputs: { issue: "required", adopted: "required", branch: "required" },
     run: (input: {
       readonly issue: IssueNumber;
-      readonly adopted: Implement.Adopted;
+      readonly adopted: { readonly number: number; readonly url: string };
       readonly branch: BranchName;
     }) =>
       Implement.handOff(input.issue, input.adopted, Implement.adoptedOutcome(input.adopted), {
@@ -454,16 +373,23 @@ export const catalogue = elsewhere.and("blocks.ts", {
 
   "worktree.prepare": defineAtom({
     name: "worktree.prepare",
-    about: "Makes a worktree on the branch.",
-    inputKinds: { branch: "BranchName", base: "Option<BaseBranch>", lane: "LaneId" },
+    about:
+      "Makes a worktree on the branch. In a repeat's round, as a fix that follows a park needs one, it names the round; the branch's worktree is the same in every round, so a later round's step gives the first's.",
+    inputKinds: {
+      branch: "BranchName",
+      base: "Option<BaseBranch>",
+      lane: "LaneId",
+      round: "the round of the loop it makes the worktree in",
+    },
     outputKinds: "WorktreePath",
     outcomeKinds: {},
     stepNames: [WORKTREE_STEPS],
-    inputs: { branch: "required", base: "required", lane: "optional" },
+    inputs: { branch: "required", base: "required", lane: "optional", round: "optional" },
     run: (input: {
       readonly branch: BranchName;
       readonly base: Option.Option<BaseBranch>;
       readonly lane?: LaneId;
+      readonly round?: number;
     }) =>
       Implement.prepareWorktree(input.branch, {
         ...onBase(input.base),
@@ -593,6 +519,40 @@ export const catalogue = elsewhere.and("blocks.ts", {
     contributes: {},
   }),
 
+  // A pull request as GitHub has it now. A run reads it back rather than
+  // carry it across a park, which carries only ids and scalars (ADR 25,
+  // decision 11), so the steps after it read alike whether or not it parked.
+  "pr.read": defineAtom({
+    name: "pr.read",
+    about:
+      "Reads the pull request as GitHub has it now: its number, URL, title and body. A step after a park reads it back by the number the park carried, rather than carry its text, as issue.handOff's summary is its body.",
+    inputKinds: { pr: "PullRequestNumber" },
+    outputKinds: {
+      number: "PullRequestNumber",
+      url: "its URL",
+      title: "its title",
+      body: "its body: what changed and how it was tested, for issue.handOff's summary",
+    },
+    outcomeKinds: {},
+    stepNames: [],
+    inputs: { pr: "required" },
+    run: (input: { readonly pr: PullRequestNumber }) =>
+      Effect.gen(function* () {
+        const pull = yield* (yield* GitHub).pullRequest(input.pr);
+
+        return {
+          number: PullRequestNumber(pull.number),
+          url: pull.url,
+          title: pull.title,
+          body: pull.body,
+        };
+      }).pipe(reportAs(READ_PR_STEPS)),
+    raises: ["NotFound", "StepFailed"],
+    contributes: {},
+    outcomes: {},
+    mustRoute: [],
+  }),
+
   "pr.open": defineAtom({
     name: "pr.open",
     fixed: ["draft"],
@@ -644,25 +604,20 @@ export const catalogue = elsewhere.and("blocks.ts", {
   "ci.waitAndFix": defineAtom({
     name: "ci.waitAndFix",
     about:
-      "Waits for CI, having the agent fix red in the worktree, up to the repo's limit of rounds. CI still pending records awaiting-ci on the issue, and the run ends at the park; a run that takes it up starts here, fixing red in a worktree it makes again, and hands off with what CI passing says rather than the agent's outcome. Its output, the pull request and what to tell the issue, is what the steps after it read. In an epic's task lane, CI still pending ends the lane instead, recording the task's issue awaiting-task-ci (ci-left), and epic.settleCi takes the task up once CI settles.",
+      "Waits for CI inside the run, having the agent fix red in the worktree, up to the repo's limit of rounds; CI that stays pending past ciTimeout raises CiTimedOut. It never parks: an organism that parks while CI runs reads it with ci.read and parks itself. Its output, the pull request, is what the steps after it read. In an epic's task lane, CI still pending ends the lane instead, recording the task's issue awaiting-task-ci (ci-left), and epic.settleCi takes the task up once CI settles.",
     inputKinds: {
       pr: "a pull request, from pr.open or stack.publish",
-      outcome: "what the agent said, for issue.handOff",
       worktree: "WorktreePath",
       branch: "BranchName",
       base: "Option<BaseBranch>",
       lane: "LaneId",
     },
-    outputKinds: {
-      pr: "the pull request, for issue.handOff",
-      outcome: "what to tell the issue, for issue.handOff",
-    },
+    outputKinds: { pr: "the pull request, for issue.handOff" },
     outcomeKinds: {},
     before: ["issue.handOff"],
     stepNames: [CI_STEPS],
     inputs: {
       pr: "required",
-      outcome: "optional",
       worktree: "required",
       branch: "required",
       base: "required",
@@ -670,7 +625,6 @@ export const catalogue = elsewhere.and("blocks.ts", {
     },
     run: (input: {
       readonly pr: OpenedPullRequest;
-      readonly outcome?: Implement.ImplementOutcome;
       readonly worktree: WorktreePath;
       readonly branch: BranchName;
       readonly base: Option.Option<BaseBranch>;
@@ -680,7 +634,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
         const session = yield* laneSession(input.lane);
         const target = { ...session, branch: input.branch, ...onBase(input.base) };
         const epicLane = Option.all([yield* Epic.LaneCi, Option.fromUndefinedOr(input.lane)]);
-        const facts = { pr: input.pr, outcome: input.outcome ?? Implement.resumedOutcome };
+        const facts = { pr: input.pr };
 
         // An epic's task can't park on its own: CI still pending ends its
         // lane, and a later round takes the task up (epic.settleCi).
@@ -712,57 +666,12 @@ export const catalogue = elsewhere.and("blocks.ts", {
           return facts;
         }
 
-        yield* Implement.waitForCi(
-          input.pr.number,
-          input.worktree,
-          target,
-          yield* Implement.documentCiWait(PHASES.issue.awaitingCi, {}, inLane(input.lane)),
-        );
+        yield* Implement.waitForCi(input.pr.number, input.worktree, target, inLane(input.lane));
 
         return facts;
       }),
     raises: ["CiTimedOut", "NeedsHuman", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
-    records: [{ item: "issue", phase: PHASES.issue.awaitingCi }],
-    parks: {
-      site: PHASES.issue.awaitingCi,
-      offers: () => Implement.awaitingCiOn(PHASES.issue.awaitingCi),
-      // As the implement recipe takes it up: the worktree is made again only
-      // for a fix, and the issue is told CI passed, not what the agent said.
-      takeUp: (item: WorkItem) =>
-        Effect.gen(function* () {
-          const waited = yield* resumedCi(item, PHASES.issue.awaitingCi);
-
-          const target = {
-            ...Implement.thisRunsSession,
-            branch: waited.branch,
-            ...onBase(waited.base),
-          };
-
-          yield* Implement.waitForCiMaking(
-            waited.pullRequest,
-            Implement.prepareWorktree(waited.branch, onBase(waited.base)),
-            target,
-            yield* Implement.documentCiWait(
-              PHASES.issue.awaitingCi,
-              {},
-              {},
-              Option.some(waited.round),
-            ),
-          );
-
-          return {
-            pr: { number: PullRequestNumber(waited.pullRequest), url: waited.url },
-            outcome: Implement.resumedOutcome,
-          };
-        }),
-      pullRequest: (item: WorkItem) => ciPullRequest(item, PHASES.issue.awaitingCi),
-      polls: true,
-    },
-    contributes: {
-      settings: Settings.Ci.fields,
-      wakeEvents: [Events.ciCompleted],
-      wakeReads: [{ item: "issue", phases: [PHASES.issue.awaitingCi] }],
-    },
+    contributes: { settings: Settings.Ci.fields },
     outcomes: {},
     mustRoute: [],
   }),
@@ -770,18 +679,18 @@ export const catalogue = elsewhere.and("blocks.ts", {
   "issue.handOff": defineAtom({
     name: "issue.handOff",
     about:
-      "Asks a reviewer from the pool for a review, and tells the issue. A draft from pr.open asks nobody: the issue is told a person marks it ready for review.",
+      "Asks a reviewer from the pool for a review, and tells the issue, with the summary. A draft from pr.open asks nobody: the issue is told a person marks it ready for review.",
     inputKinds: {
       issue: "IssueNumber",
-      pr: "a pull request, from pr.open or stack.publish",
-      outcome: "what the agent said",
+      pr: "a pull request, from pr.open, pr.read or stack.publish",
+      summary: "what to tell the issue changed: the pull request's body, from pr.read",
       lane: "LaneId",
     },
     outputKinds: "a summary of the hand-off, for `end`'s summary",
     outcomeKinds: {},
     closes: ["hand-off"],
     stepNames: [HAND_OFF_STEPS],
-    inputs: { issue: "required", pr: "required", outcome: "required", lane: "optional" },
+    inputs: { issue: "required", pr: "required", summary: "required", lane: "optional" },
     run: (input: {
       readonly issue: IssueNumber;
       readonly pr: {
@@ -789,13 +698,13 @@ export const catalogue = elsewhere.and("blocks.ts", {
         readonly url: string;
         readonly draft?: boolean;
       };
-      readonly outcome: Implement.ImplementOutcome;
+      readonly summary: string;
       readonly lane?: LaneId;
     }) =>
       Implement.handOff(
         input.issue,
         { number: input.pr.number, url: input.pr.url },
-        input.outcome,
+        { status: "done", summary: input.summary, title: "", body: "" },
         {
           // A draft is a person's to mark ready, and to ask for its review.
           needsReview: input.pr.draft !== true,
@@ -892,7 +801,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
     name: "pr.land",
     fixed: ["method"],
     about:
-      "Merges an approved pull request only if it is labelled auto:ship (the repo's ship label), and when that's safe. Without the label it merges nothing: a person does. One that conflicts is left to resolve-conflicts.",
+      "Merges an approved pull request only if it is labelled auto:ship (the repo's ship label), and when that's safe. Without the label it merges nothing: a person does. With holdMergesOnBrokenBase, while CI on its base is red the merge holds inside the run, saying so once, for at most mergeHoldTimeout, or ciTimeout where that is unset, and then goes to a person; it never parks. One that conflicts is left to resolve-conflicts.",
     inputKinds: {
       pr: "PullRequestNumber",
       approved: "Approved: from review.round",
@@ -909,42 +818,12 @@ export const catalogue = elsewhere.and("blocks.ts", {
       // A merge GitHub refuses hands the pull request to a person, saying why.
       land(input.pr, input.method).pipe(Effect.catchTag("NeedsHuman", toldPerson)),
     raises: ["NotFound", "PersonTold", "PullRequestClosed", "Skip", "StepFailed"],
-    records: [{ item: "pull-request", phase: PHASES.pullRequest.mergeHeld }],
-    // A merge held while CI on the base is red parks on the pull request's
-    // record, with the flow and work item that hold it, and the run ends at
-    // the park. The document's run that takes it up starts here and lands
-    // the pull request its record names: it was approved before it held.
-    parks: {
-      site: PHASES.pullRequest.mergeHeld,
-      // The work item is review's and re-review's, as their sources give it.
-      offers: (flow: string) =>
-        PullRequest.heldMergesOf(flow, (pull) => ({
-          pullRequest: pull.number,
-          headRef: pull.headRef,
-          agentWritten: Review.isAgentBranch(pull.headRef),
-        })),
-      takeUp: (item: WorkItem, fixed: { readonly method?: MergeMethod }) =>
-        Effect.gen(function* () {
-          const held = PullRequest.resumingMerge(item);
-
-          if (Option.isNone(held)) {
-            return yield* new StepFailed({
-              step: "resume-merge-held",
-              message: "the work item takes up no held merge",
-            });
-          }
-
-          return yield* land(PullRequestNumber(held.value), fixed.method ?? "squash");
-        }).pipe(Effect.catchTag("NeedsHuman", toldPerson)),
-      polls: false,
-    },
     contributes: {
       settings: { ...Settings.Base.fields, ...Settings.MergeHold.fields },
-      // Wakes nothing, and starts nothing: parks.offers takes the merge up.
-      // Kept, deprecated (#694), so a document's pr.land still validates.
+      // Wakes nothing, and starts nothing: a document's hold waits inside
+      // the run. Kept, deprecated (#694), so a document's pr.land still
+      // validates.
       wakes: PullRequest.baseTurnedGreen.pipe(reportAs("trigger")),
-      wakeEvents: [Events.ciCompleted],
-      wakeReads: [{ item: "pull-request", phases: [PHASES.pullRequest.mergeHeld] }],
     },
     outcomes: {},
     mustRoute: [],
@@ -1298,11 +1177,11 @@ export const transitions: Ledger.Catalogue = {
 const readingsOf = (
   flowSources: ReadonlyArray<Source>,
   blocks: ReadonlyArray<{ readonly contributes: Contribution }>,
-  parking: ReadonlyArray<{ readonly records: ReadonlyArray<Phases.Recorded> }>,
+  recording: ReadonlyArray<{ readonly records: ReadonlyArray<Phases.Recorded> }>,
 ): ReadonlyArray<Phases.Reading> => [
   ...flowSources.flatMap((source) => source.reads ?? []),
   ...blocks.flatMap((block) => block.contributes.wakeReads ?? []),
-  ...parking.flatMap((block) =>
+  ...recording.flatMap((block) =>
     block.records.map((recorded): Phases.Reading => ({
       item: recorded.item,
       phases: [recorded.phase],
@@ -1312,40 +1191,6 @@ const readingsOf = (
 
 const sourceReads: { readonly [name: string]: ReadonlyArray<Phases.Reading> } = Object.fromEntries(
   Object.values(sources).map((source) => [source.name, source.reads]),
-);
-
-// Where each block that parks parks, by name: the phase, the items parked
-// there it offers, whether it knows the round of a repeat it parked in and the
-// pull request a failure taking it up tells a person of, and whether it waits
-// inside the run where a run can't take it up.
-export const parkSites: {
-  readonly [name: string]: Option.Option<{
-    readonly site: string;
-    readonly offers: Parks<never, unknown, never, never>["offers"];
-    readonly rounds: boolean;
-    readonly pullRequest: boolean;
-    readonly polls: boolean;
-  }>;
-} = Object.fromEntries(
-  Object.values(catalogue).map((block) => [
-    block.name,
-    Option.map(
-      block.parks,
-      (parks: {
-        readonly site: string;
-        readonly offers: Parks<never, unknown, never, never>["offers"];
-        readonly round: Option.Option<unknown>;
-        readonly pullRequest: Option.Option<unknown>;
-        readonly polls: boolean;
-      }) => ({
-        site: parks.site,
-        offers: parks.offers,
-        rounds: Option.isSome(parks.round),
-        pullRequest: Option.isSome(parks.pullRequest),
-        polls: parks.polls,
-      }),
-    ),
-  ]),
 );
 
 const blocksByName: {
@@ -1363,18 +1208,25 @@ const handingBack = <E, R>(trigger: Effect.Effect<ReadonlyArray<WorkItem>, E, R>
 
 // A recipe's trigger, checked as a document's is: `names` are the document
 // sources and blocks its trigger does the work of, whose reads it holds an
-// anomaly by (ledger-check.ts).
+// anomaly by (ledger-check.ts), and `parks` what it reads of its own parks
+// (Phases.parkReadings), which no block records now.
 export const checked =
-  (...names: ReadonlyArray<SourceName | BlockName>) =>
+  (...names: ReadonlyArray<SourceName | BlockName | Phases.Reading>) =>
   <E, R>(trigger: Effect.Effect<ReadonlyArray<WorkItem>, E, R>) =>
     Ledger.checking(
       transitions,
-      names.flatMap((name) => [
-        ...(sourceReads[name] ?? []),
-        ...Option.toArray(Option.fromUndefinedOr(blocksByName[name])).flatMap((block) =>
-          readingsOf([], [block], [block]),
-        ),
-      ]),
+      names.flatMap((name) => {
+        if (!Predicate.isString(name)) {
+          return [name];
+        }
+
+        return [
+          ...(sourceReads[name] ?? []),
+          ...Option.toArray(Option.fromUndefinedOr(blocksByName[name])).flatMap((block) =>
+            readingsOf([], [block], [block]),
+          ),
+        ];
+      }),
     )(handingBack(trigger));
 
 // How a subject's item a park left is offered again: its record's item as
@@ -1414,12 +1266,6 @@ export const assemble = (flow: {
   // The document's tree as data (Compose.plan), which a run is drawn on. The
   // flow carries it, so the loader finds it on a flow compiled from a document.
   readonly plan?: Schema.Json;
-  // The blocks a run of the document parks in where a run can take it up,
-  // and the document's flow (resume.ts).
-  readonly resumes?: {
-    readonly flow: string;
-    readonly blocks: ReadonlyArray<BlockName>;
-  };
   // The organism's parks (ADR 25, decision 11): the items they left, which
   // the subject offers again once each park's until says so, or past within.
   readonly parks?: ReadonlyArray<Resume.ParkedSite>;
@@ -1427,18 +1273,11 @@ export const assemble = (flow: {
 }) => {
   const flowSources = flow.sources ?? [];
 
-  // Items a run of the document parked in one of those blocks, which a new
-  // run takes up there.
-  const parked = Option.map(Option.fromUndefinedOr(flow.resumes), (resumes) =>
-    Resume.parked(
-      resumes.flow,
-      resumes.blocks.flatMap((block) => Option.toArray(parkSites[block] ?? Option.none())),
-    ).pipe(reportAs("trigger")),
-  );
+  const parks = Option.filter(Option.fromUndefinedOr(flow.parks), (each) => each.length > 0);
 
-  const organismParked = Option.map(
-    Option.filter(Option.fromUndefinedOr(flow.parks), (parks) => parks.length > 0),
-    (parks) => Resume.parkedOn(parks, parkedItemOf(flow.subject)).pipe(reportAs("trigger")),
+  // Items a run of the document parked, which a new run takes up.
+  const parked = Option.map(parks, (each) =>
+    Resume.parkedOn(each, parkedItemOf(flow.subject)).pipe(reportAs("trigger")),
   );
 
   const contributions: ReadonlyArray<Contribution> = [
@@ -1456,7 +1295,6 @@ export const assemble = (flow: {
 
   const triggers = [
     ...Option.toArray(parked),
-    ...Option.toArray(organismParked),
     ...flowSources.map((source) => source.trigger),
     ...unique(contributions.flatMap((each) => Option.toArray(Option.fromUndefinedOr(each.wakes)))),
   ];
@@ -1465,7 +1303,7 @@ export const assemble = (flow: {
   const reads = readingsOf(
     flowSources,
     flow.blocks.map((block) => catalogue[block]),
-    (flow.resumes?.blocks ?? []).map((block) => catalogue[block]),
+    [],
   );
 
   const doctor = unique(contributions.flatMap((each) => each.doctor ?? []));
@@ -1544,6 +1382,7 @@ export const assemble = (flow: {
       ...contributions.flatMap((each) => each.wakeEvents ?? []),
     ]),
     readsPhases:
+      Option.isSome(parks) ||
       flowSources.some((source) => source.readsPhases === true) ||
       flow.blocks.some((block) => (catalogue[block].contributes.wakeReads ?? []).length > 0),
   };

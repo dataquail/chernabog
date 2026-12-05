@@ -48,35 +48,15 @@ const committedNothing = <A, E, R>(effect: Effect.Effect<A, E | NothingCommitted
     ),
   );
 
-// What a run that took up the wait on a fix's CI tells the reviewer changed,
-// as the recipe's does: its own author's words went with the run that pushed.
-const RESUMED_SUMMARY =
-  "the commits pushed since that review. Their CI finished after the job that pushed them ended.";
-
-// Waits for CI on the fix pushed for review `round`, fixing red in the
-// author's session, from `firstRound` for a run that took the wait up.
+// Waits for CI on the fix pushed for review `round` inside the run, fixing
+// red in the author's session.
 const waitForFix = (
   pullRequest: number,
   worktree: string,
   target: Implement.CiBranch,
   round: number,
-  firstRound: Option.Option<number>,
 ) =>
-  Effect.gen(function* () {
-    return yield* committedNothing(
-      Implement.waitForCi(
-        pullRequest,
-        worktree,
-        target,
-        yield* Implement.documentCiWait(
-          PHASES.pullRequest.awaitingFixCi,
-          {},
-          { id: `review-${round}` },
-          firstRound,
-        ),
-      ),
-    );
-  });
+  committedNothing(Implement.waitForCi(pullRequest, worktree, target, { id: `review-${round}` }));
 
 // The author's reasons for not addressing a review, from author.consider's decline.
 export type Dispute = { readonly reasons: string };
@@ -367,7 +347,7 @@ export const addressReviewBlocks = {
   "author.waitForCi": defineAtom({
     name: "author.waitForCi",
     about:
-      "Waits for CI on the pushed fix, resuming the author's session to fix red, up to ciRounds. Its steps carry the review's round. CI still pending records awaiting-fix-ci on the pull request, and the run ends at the park; a run that takes it up starts here, reading the review, the author's session and the worktree again, and says the commits pushed since the review changed, rather than what the author said. Its output, the review, what changed and that the fix was pushed, is what the steps after it read.",
+      "Waits for CI on the pushed fix, resuming the author's session to fix red, up to ciRounds. Its steps carry the review's round. It waits inside the run and never parks; CI that stays pending past ciTimeout raises CiTimedOut. Its output, the review, what changed and that the fix was pushed, is what the steps after it read.",
     inputKinds: {
       pr: "PullRequestNumber",
       worktree: "WorktreePath: from author.worktree",
@@ -410,60 +390,11 @@ export const addressReviewBlocks = {
         input.worktree,
         { ...input.session, branch: input.branch, ...onBase(input.base) },
         input.review.round,
-        Option.none(),
       ).pipe(Effect.as({ review: input.review, summary: input.summary, pushed: input.pushed })),
     raises: ["CiTimedOut", "NeedsHuman", "PushRejected", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
-    records: [{ item: "pull-request", phase: PHASES.pullRequest.awaitingFixCi }],
-    // As the address-review recipe takes it up (Review.fixesAwaitingCi).
-    parks: {
-      site: PHASES.pullRequest.awaitingFixCi,
-      offers: () => Review.fixesAwaitingCi,
-      takeUp: (item: WorkItem) =>
-        Effect.gen(function* () {
-          const address = yield* Review.addressItemOf(item);
-          const resumed = Review.resumingCi(address);
-          const review = yield* Review.changesAsked(address);
-          const round = review.round ?? 1;
-          const author = yield* Review.authorSession(address.pullRequest);
-
-          const session = {
-            sessionId: Option.some(author.sessionId),
-            adapter: Option.some(author.adapter),
-            withPerson: author.withPerson === true,
-          };
-
-          const worktree = yield* Review.prepareAuthorWorktree(address.headRef);
-
-          yield* waitForFix(
-            address.pullRequest,
-            worktree,
-            {
-              ...session,
-              branch: address.headRef,
-              ...Option.match(Option.fromUndefinedOr(address.baseRef), {
-                onNone: () => ({}),
-                onSome: (base) => ({ base }),
-              }),
-            },
-            round,
-            Option.map(resumed, (found) => found.round),
-          );
-
-          return {
-            review: { review, round },
-            summary: RESUMED_SUMMARY,
-            pushed: new Pushed({}),
-          };
-        }),
-      polls: true,
-    },
-    contributes: {
-      settings: Settings.Ci.fields,
-      wakeEvents: [Events.ciCompleted],
-      wakeReads: [{ item: "pull-request", phases: [PHASES.pullRequest.awaitingFixCi] }],
-    },
+    contributes: { settings: Settings.Ci.fields },
   }),
 
   "review.askAgain": defineAtom({
