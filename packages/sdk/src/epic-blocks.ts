@@ -26,7 +26,7 @@ import {
   BaseBranch,
   type BranchName,
   type Committed,
-  defineBlock,
+  defineAtom,
   defineSource,
   type FailureContext,
   type IssueNumber,
@@ -910,7 +910,7 @@ const publish = (input: {
   });
 
 export const epicBlocks = {
-  "epic.claim": defineBlock({
+  "epic.claim": defineAtom({
     name: "epic.claim",
     about: "Claims the epic, so only this run works through it.",
     inputKinds: { epic: "EpicNumber" },
@@ -918,14 +918,14 @@ export const epicBlocks = {
     outcomeKinds: {},
     inputs: { epic: "required" },
     run: (input: { readonly epic: EpicNumber }) => Epic.claim(input.epic),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: { settings: Settings.Base.fields },
   }),
 
   // Whether this run's layers ship, read once, so a replay decides the same.
-  "epic.ships": defineBlock({
+  "epic.ships": defineAtom({
     name: "epic.ships",
     // It reads the epic's settings, which no input shows.
     suits: ["epic"],
@@ -940,14 +940,14 @@ export const epicBlocks = {
         Effect.map(Settings.read(Own), (own) => own.ship === true),
         Schema.Boolean,
       ).pipe(Effect.map((value) => ({ value }))),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: { settings: Own.fields },
   }),
 
   // How many tasks the run implements at once, at least one, read once.
-  "epic.atOnce": defineBlock({
+  "epic.atOnce": defineAtom({
     name: "epic.atOnce",
     // It reads the epic's settings, which no input shows.
     suits: ["epic"],
@@ -962,13 +962,13 @@ export const epicBlocks = {
         Effect.map(Settings.read(Own), (own) => Math.max(1, own.atOnce ?? AT_ONCE)),
         Schema.Int,
       ).pipe(Effect.map((value) => ({ value }))),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: { settings: Own.fields },
   }),
 
-  "epic.progress": defineBlock({
+  "epic.progress": defineAtom({
     name: "epic.progress",
     about: "Reads where the epic stands this round.",
     inputKinds: { epic: "EpicNumber", round: "the round" },
@@ -981,13 +981,13 @@ export const epicBlocks = {
     inputs: { epic: "required", round: "required" },
     run: (input: { readonly epic: EpicNumber; readonly round: number }) =>
       Epic.progress(input.epic, input.round),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "epic.postStatus": defineBlock({
+  "epic.postStatus": defineAtom({
     name: "epic.postStatus",
     about: "Keeps one status comment on the epic up to date.",
     inputKinds: { epic: "EpicNumber", round: "the round", progress: "from epic.progress" },
@@ -1000,7 +1000,7 @@ export const epicBlocks = {
       readonly round: number;
       readonly progress: Epic.Progress;
     }) => Epic.postStatus(input.epic, input.round, input.progress),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
@@ -1008,7 +1008,7 @@ export const epicBlocks = {
 
   // What each layer waits on as this round reads it: the sub-issues a held one
   // waits on, and the one a stacked one is stacked on.
-  "epic.noteWaits": defineBlock({
+  "epic.noteWaits": defineAtom({
     name: "epic.noteWaits",
     about: "Notes what each task waits on this round, for the run's lanes.",
     inputKinds: { progress: "from epic.progress", tasks: "the epic.tasks state" },
@@ -1033,14 +1033,14 @@ export const epicBlocks = {
 
         return { tasks: { ...input.tasks, waitedOn } };
       }),
-    failures: {},
+    raises: [],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
   // Whether every task is closed, which ends the run.
-  "epic.finished": defineBlock({
+  "epic.finished": defineAtom({
     name: "epic.finished",
     about: "Whether every task is closed.",
     inputKinds: { epic: "EpicNumber", round: "the round", progress: "from epic.progress" },
@@ -1062,7 +1062,7 @@ export const epicBlocks = {
 
         return { finished, summary: `#${input.epic}: every task is closed` };
       }),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {
       finished: (read: { readonly finished: boolean; readonly summary: string }) =>
         Option.liftPredicate(read.summary, () => read.finished),
@@ -1072,7 +1072,7 @@ export const epicBlocks = {
     contributes: {},
   }),
 
-  "stack.carryUp": defineBlock({
+  "stack.carryUp": defineAtom({
     name: "stack.carryUp",
     about:
       "Carries a moved layer's change up its stack, bottom to top. A layer that needs a person holds the ones above it. A refresh whose CI is still pending ends there, recording the layer's pull request awaiting-refresh-ci, and holds the layer and those above it, its review waiting too; a later round takes it up first, from that record,, once CI is green or red, or past ciTimeout (refresh-ci-<round>#<pull request>): it fixes red, asks the reviewer again unless the head only merged the base, and gives the layer to a person past the timeout.",
@@ -1095,7 +1095,7 @@ export const epicBlocks = {
       readonly progress: Epic.Progress;
       readonly stack: Upkeep;
     }) => carryUp(input.round, input.epic, input.progress, input.stack),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {
       moved: (carried: { readonly moved: boolean; readonly stack: Upkeep }) =>
         Option.liftPredicate(carried.stack, () => carried.moved),
@@ -1111,7 +1111,7 @@ export const epicBlocks = {
     },
   }),
 
-  "stack.land": defineBlock({
+  "stack.land": defineAtom({
     name: "stack.land",
     about: "Lands the layers that may, each once those below it have merged.",
     inputKinds: {
@@ -1131,7 +1131,7 @@ export const epicBlocks = {
       readonly progress: Epic.Progress;
       readonly stack: Upkeep;
     }) => land(input.round, input.progress, input.stack),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {
       moved: (landed: { readonly moved: boolean; readonly stack: Upkeep }) =>
         Option.liftPredicate(landed.stack, () => landed.moved),
@@ -1144,7 +1144,7 @@ export const epicBlocks = {
 
   // A task's lane that ended on its pull request's pending CI (Epic.leaveLane)
   // is taken up here once CI settles, as the recipe does (Epic.takeUpCi).
-  "epic.settleCi": defineBlock({
+  "epic.settleCi": defineAtom({
     name: "epic.settleCi",
     about:
       "Takes up the tasks whose lanes ended on their pull request's pending CI, by each task's own record (awaiting-task-ci), once CI is green or red, or past ciTimeout from when that round's wait began (task-ci-<round>#<lane>): in a worktree on the task's branch it waits on from that round, fixing red, and hands the pull request off once CI is green. One still pending after a fix is left again; one past ciTimeout goes to a person. Comes to moved when it took any up, for the round to read the epic again.",
@@ -1174,7 +1174,7 @@ export const epicBlocks = {
           withPerson: new Set([...input.tasks.withPerson, ...tasksCi.withPerson]),
         },
       })),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {
       moved: (settled: { readonly taken: boolean; readonly tasks: TaskState }) =>
         Option.liftPredicate(settled.tasks, () => settled.taken),
@@ -1190,7 +1190,7 @@ export const epicBlocks = {
     },
   }),
 
-  "epic.startable": defineBlock({
+  "epic.startable": defineAtom({
     name: "epic.startable",
     about:
       "Decides which tasks to start this round: those ready that haven't been attempted, or that a person handed back.",
@@ -1227,7 +1227,7 @@ export const epicBlocks = {
 
         return { tasks, started: { started: tasks }, starts };
       }),
-    failures: {},
+    raises: [],
     outcomes: {
       none: (planned: { readonly tasks: TaskState; readonly starts: ReadonlyArray<TaskStart> }) =>
         Option.liftPredicate(planned.tasks, () => planned.starts.length === 0),
@@ -1242,7 +1242,7 @@ export const epicBlocks = {
   // person's task closed, say. It first records the epic's waiting record,
   // with the round's progress and the run's state, as the recipe does
   // (Epic.park), which Epic.queued offers the epic again by.
-  "epic.park": defineBlock({
+  "epic.park": defineAtom({
     name: "epic.park",
     fixed: ["lookAgainAfter"],
     about: "Parks the run until a layer changes, or `lookAgainAfter` passes.",
@@ -1282,7 +1282,7 @@ export const epicBlocks = {
         ),
         input.lookAgainAfter,
       ),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     waits: true,
@@ -1290,7 +1290,7 @@ export const epicBlocks = {
     contributes: {},
   }),
 
-  "epic.recordEndings": defineBlock({
+  "epic.recordEndings": defineAtom({
     name: "epic.recordEndings",
     about: "Records how each lane ended, for the next round to read.",
     inputKinds: {
@@ -1311,13 +1311,13 @@ export const epicBlocks = {
           ]),
         },
       }),
-    failures: {},
+    raises: [],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "stack.publish": defineBlock({
+  "stack.publish": defineAtom({
     name: "stack.publish",
     about:
       "Pushes a task's branch and opens its pull request, on the base it settles: the branch of the layer below, or what that one merged into.",
@@ -1360,14 +1360,7 @@ export const epicBlocks = {
       readonly lane: LaneId;
       readonly committed: Committed;
     }) => publish(input),
-    failures: {
-      NeedsHuman: "person",
-      NotFound: "skip",
-      NothingCommitted: "person",
-      PushRejected: "person",
-      Skip: "skip",
-      StepFailed: "person",
-    },
+    raises: ["NeedsHuman", "NotFound", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
@@ -1375,7 +1368,7 @@ export const epicBlocks = {
 
   // Lets the task's claim go once its attempt ends with a person, as a step of
   // the attempt's own, so a later attempt lets it go again.
-  "issue.releaseClaim": defineBlock({
+  "issue.releaseClaim": defineAtom({
     name: "issue.releaseClaim",
     about: "Lets a task's claim go, as a step of its lane.",
     inputKinds: { issue: "IssueNumber", lane: "LaneId" },
@@ -1385,7 +1378,7 @@ export const epicBlocks = {
     inputs: { issue: "required", lane: "required" },
     run: (input: { readonly issue: IssueNumber; readonly lane: LaneId }) =>
       releaseTask(input.issue, input.lane),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},

@@ -26,7 +26,7 @@ import {
   BaseBranch,
   BranchName,
   Committed,
-  defineBlock,
+  defineAtom,
   defineSource,
   type FailureContext,
   PullRequestNumber,
@@ -260,7 +260,7 @@ const waitForMerge = (
   );
 
 export const resolveConflictsBlocks = {
-  "conflict.resolve": defineBlock({
+  "conflict.resolve": defineAtom({
     name: "conflict.resolve",
     about:
       "Merges the pull request's base into its branch, never by a rebase, and has an agent resolve the conflicts and commit the merge, in a session of the run's own. On a layer of a stack whose layer below squash- or rebase-merged into the base, it first records that layer's commits as already here (merged-below, update-from-base#resolve), so the merge doesn't bring back what the base has since moved or deleted; the agent resolves what that leaves, and with nothing left no agent runs. A conflict in the base before that layer's commits stops the record short, and once the agent commits it the flow merges again (resolve-2). Its prompt is .chernabog/prompts/resolve-conflicts.md, which `chernabog recipes add resolve-conflicts` bakes.",
@@ -307,7 +307,7 @@ export const resolveConflictsBlocks = {
           committed: new Committed({}),
         };
       }),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {
       "needs-human": (done: { readonly resolution: Resolution }) =>
         Option.liftPredicate(
@@ -319,7 +319,7 @@ export const resolveConflictsBlocks = {
     contributes: { settings: { ...Settings.Rules.fields, ...Settings.LocalGate.fields } },
   }),
 
-  "conflict.localGate": defineBlock({
+  "conflict.localGate": defineAtom({
     name: "conflict.localGate",
     about:
       "Runs the repo's local gate on the merge, resuming the session that resolved the conflict to fix a failure, up to localGateRounds. Its steps are local-gate-1#resolve and on.",
@@ -342,13 +342,13 @@ export const resolveConflictsBlocks = {
         session: input.session,
         pullRequest: input.pr,
       }),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: { settings: Settings.LocalGate.fields },
   }),
 
-  "conflict.push": defineBlock({
+  "conflict.push": defineAtom({
     name: "conflict.push",
     about:
       "Pushes the merge to the pull request's branch as push-resolved: a plain push, since a merge only adds commits. It is checked against the pull request's base, the layer below's branch on a layer of a stack, so only the branch's own commits count; one that touches humanOnlyPaths goes to a person.",
@@ -371,13 +371,13 @@ export const resolveConflictsBlocks = {
       committedNoMerge(
         Implement.push("push-resolved", input.worktree, input.branch, { base: input.base }),
       ).pipe(Effect.as({ pushed: new Pushed({}) })),
-    failures: { NeedsHuman: "person", PushRejected: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "PushRejected", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: { settings: { ...Settings.Base.fields, ...Settings.Rules.fields } },
   }),
 
-  "conflict.report": defineBlock({
+  "conflict.report": defineAtom({
     name: "conflict.report",
     about:
       "Comments on the pull request that the base was merged in to resolve its conflicts, with which files conflicted and how each was resolved.",
@@ -401,13 +401,13 @@ export const resolveConflictsBlocks = {
         input.pr,
         `Merged \`${input.base}\` into this branch to resolve its conflicts.\n\n${input.summary}`,
       ),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "conflict.waitForCi": defineBlock({
+  "conflict.waitForCi": defineAtom({
     name: "conflict.waitForCi",
     about:
       "Waits for CI on the pushed merge, resuming the session that resolved the conflict to fix red, up to ciRounds. Its steps carry #resolve. It reads the pull request's record first (review-phase#resolve). A first reading still pending records awaiting-conflict-ci on the pull request, with the record it parks over and when the wait began, and the run ends at the park; it is offered again once CI is green or red, or ciTimeout from when the wait began has passed, and the run that takes it up starts here, in a worktree on the branch, and waits on from the round the record names, fixing red in a session of its own. However the wait ends, the record it parked over is recorded again (review-restored#resolve), so the review phase is back. A pull request with no record goes to a person; where a run can't take the wait up, it polls. Its output, that the merge was pushed, is what the steps after it read.",
@@ -444,13 +444,7 @@ export const resolveConflictsBlocks = {
         { ...input.session, branch: input.branch, base: input.base },
         Option.none(),
       ).pipe(Effect.as({ pushed: input.pushed })),
-    failures: {
-      CiTimedOut: "person",
-      NeedsHuman: "person",
-      PushRejected: "person",
-      Skip: "skip",
-      StepFailed: "person",
-    },
+    raises: ["CiTimedOut", "NeedsHuman", "PushRejected", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     records: [{ item: "pull-request", phase: PHASES.pullRequest.awaitingConflictCi }],
@@ -489,7 +483,7 @@ export const resolveConflictsBlocks = {
     },
   }),
 
-  "conflict.askApproverAgain": defineBlock({
+  "conflict.askApproverAgain": defineAtom({
     name: "conflict.askApproverAgain",
     about:
       "When the pull request's latest approval or request for changes is an approval, asks that reviewer to review again, since they approved the code before the merge; their re-review merges an auto:ship pull request it approves. With no approval it asks no one. A pull request closed meanwhile skips the run. Its output is a summary, for end's summary.",
@@ -516,12 +510,7 @@ export const resolveConflictsBlocks = {
           }),
         ),
       ),
-    failures: {
-      NeedsHuman: "person",
-      PullRequestClosed: "skip",
-      Skip: "skip",
-      StepFailed: "person",
-    },
+    raises: ["NeedsHuman", "PullRequestClosed", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     records: [{ item: "pull-request", phase: PHASES.pullRequest.reviewAskedAgain }],

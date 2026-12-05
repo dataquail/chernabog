@@ -453,15 +453,9 @@ const describeBlock = (block: FlowCatalogue["blocks"][number]) => [
   ),
   ...listedAfter(
     "if it fails",
-    Object.entries(block.failures).map(([error, disposition]) => `${error}: ${disposition}`),
+    Object.entries(block.failures ?? {}).map(([error, disposition]) => `${error}: ${disposition}`),
   ),
-  ...listedAfter(
-    "raises, which the flow says the meaning of under failure",
-    Option.match(
-      Option.liftPredicate(block.failures, (table) => Object.keys(table).length === 0),
-      { onNone: (): ReadonlyArray<string> => [], onSome: () => block.raises ?? [] },
-    ),
-  ),
+  ...listedAfter("raises, which the flow says the meaning of under failure", block.raises ?? []),
   ...listedAfter("runs before", block.before),
   ...listedAfter("needs first", block.needs),
   ...listedAfter("leaves to do", block.opens),

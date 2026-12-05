@@ -6,7 +6,7 @@ import { reportAs } from "@chernabog/core";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import { Approved, defineBlock, defineSource, type PullRequestNumber } from "./block.ts";
+import { Approved, defineAtom, defineSource, type PullRequestNumber } from "./block.ts";
 import * as Events from "./events.ts";
 import { PHASES } from "./phases.ts";
 import * as PullRequest from "./pull-request.ts";
@@ -59,7 +59,7 @@ const reReviewed = (round: number, findings: ReadonlyArray<Review.Finding>) =>
   ].join("\n");
 
 export const reReviewBlocks = {
-  "review.latestOwn": defineBlock({
+  "review.latestOwn": defineAtom({
     name: "review.latestOwn",
     about:
       "Finds this persona's latest review of the pull request, from the marker on it, to resume. It comes to none when there is no review of its own with a session to resume, such as one posted before markers named their reviewer: review afresh with review.round then.",
@@ -75,7 +75,7 @@ export const reReviewBlocks = {
       Review.latestOwnReview(input.pr).pipe(
         Effect.map((earlier) => ({ review: Option.flatMap(earlier, resumable) })),
       ),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {
       found: (latest: { readonly review: Option.Option<Resumable> }) => latest.review,
       none: (latest: { readonly review: Option.Option<Resumable> }) =>
@@ -86,7 +86,7 @@ export const reReviewBlocks = {
     contributes: {},
   }),
 
-  "review.roundsLeft": defineBlock({
+  "review.roundsLeft": defineAtom({
     name: "review.roundsLeft",
     about:
       "Counts the re-reviews the pull request has had against reviewRounds (1 by default, set in config.yaml). It comes to exhausted when none are left, with the reason to hand the pull request to a person by, without reviewing again.",
@@ -103,7 +103,7 @@ export const reReviewBlocks = {
 
         return { reReviews: (input.review.round ?? 1) - 1, limit: rounds };
       }),
-    failures: {},
+    raises: [],
     outcomes: {
       exhausted: (count: { readonly reReviews: number; readonly limit: number }) =>
         Option.liftPredicate(
@@ -116,7 +116,7 @@ export const reReviewBlocks = {
     contributes: { settings: Settings.Reviewers.fields },
   }),
 
-  "review.recheck": defineBlock({
+  "review.recheck": defineAtom({
     name: "review.recheck",
     about:
       "Resumes the reviewer's session of the earlier review with the change since, posts the next review, and comments which of the earlier review's findings are remediated and which are still open. A finding that doesn't block the merge never requests changes.",
@@ -145,13 +145,7 @@ export const reReviewBlocks = {
 
         return { verdict: rechecked.verdict, round: rechecked.round ?? 2 };
       }),
-    failures: {
-      NeedsHuman: "told",
-      NotFound: "skip",
-      PullRequestClosed: "skip",
-      Skip: "skip",
-      StepFailed: "fail",
-    },
+    raises: ["NeedsHuman", "NotFound", "PullRequestClosed", "Skip", "StepFailed"],
     outcomes: {
       approve: (review: { readonly verdict: string }) =>
         Option.liftPredicate({ approved: new Approved({}) }, () => review.verdict === "approve"),
@@ -170,7 +164,7 @@ export const reReviewBlocks = {
     contributes: { settings: { ...Settings.Reviewers.fields, ...Settings.Rules.fields } },
   }),
 
-  "pr.handToPerson": defineBlock({
+  "pr.handToPerson": defineAtom({
     name: "pr.handToPerson",
     either: ["reason"],
     about:
@@ -186,13 +180,13 @@ export const reReviewBlocks = {
       PullRequest.handToPerson(input.pr, input.reason).pipe(
         Effect.catchTag("NeedsHuman", (told) => Effect.succeed(told.reason)),
       ),
-    failures: { Skip: "skip", StepFailed: "fail" },
+    raises: ["Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "pr.readyForPerson": defineBlock({
+  "pr.readyForPerson": defineAtom({
     name: "pr.readyForPerson",
     fixed: ["message"],
     about:
@@ -207,7 +201,7 @@ export const reReviewBlocks = {
     inputs: { pr: "required", message: "required" },
     run: (input: { readonly pr: PullRequestNumber; readonly message: string }) =>
       PullRequest.readyForPerson(input.pr, input.message),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     records: [{ item: "pull-request", phase: PHASES.pullRequest.readyForPerson }],

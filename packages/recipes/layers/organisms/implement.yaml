@@ -15,16 +15,27 @@ failureContext:
   pr: [adopted.number, work.pr.number]
 # What each error the steps raise means for this flow (ADR 25, decision 2): a
 # person is told why, and a run with nothing left to do ends skipped. A step
-# or a scope of steps says otherwise where it means otherwise.
-failure: { NeedsHuman: person, Skip: skip, StepFailed: person }
+# or a scope of steps says otherwise where it means otherwise, and CI that
+# never settles is said where the flow waits on CI.
+failure:
+  NeedsHuman: person
+  NotFound: skip
+  NothingCommitted: person
+  PullRequestClosed: person
+  PushRejected: person
+  Skip: skip
+  StepFailed: person
 steps:
   - id: claim
     use: issue.claim
     in: { issue: trigger.issue, queued: trigger.queued }
     with: { adopt: true }
+    # A claim that can't go on has already told the issue.
+    failure: { NeedsHuman: told }
     on:
       adopted:
         as: adopted
+        failure: { CiTimedOut: person }
         steps:
           - id: ready
             use: pr.awaitReady
@@ -41,9 +52,6 @@ steps:
   - id: attempt
     use: implement.attempt
     in: { issue: trigger.issue, queued: trigger.queued, branch: claim.branch, base: claim.base }
-    # An issue gone from under the agent leaves nothing to do; a change that
-    # can't be pushed goes to a person.
-    failure: { NotFound: skip, NothingCommitted: person, PushRejected: person }
     on:
       questions:
         as: asked
@@ -51,14 +59,14 @@ steps:
           - id: told
             use: issue.askClarification
             in: { issue: trigger.issue, outcome: asked.outcome, queued: trigger.queued }
+            failure: { NeedsHuman: told }
           - end: needs-human
             reason: told
       opened:
         as: work
         steps:
           - id: ci
-            # CI that never settles, or a fix that can't be pushed, goes to a person.
-            failure: { CiTimedOut: person, NothingCommitted: person, PushRejected: person }
+            failure: { CiTimedOut: person }
             repeat:
               state: {}
               steps:

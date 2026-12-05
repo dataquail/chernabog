@@ -24,7 +24,7 @@ import * as Schema from "effect/Schema";
 
 import {
   type Days,
-  defineBlock,
+  defineAtom,
   defineSource,
   type FailureContext,
   IssueNumber,
@@ -165,7 +165,7 @@ const answerOrPerson = <E, R>(answer: Effect.Effect<string, E, R>, within: Days)
 const ON_SPEC = ["spec"];
 
 export const planBlocks = {
-  "plan.draft": defineBlock({
+  "plan.draft": defineAtom({
     name: "plan.draft",
     suits: ON_SPEC,
     about:
@@ -187,7 +187,7 @@ export const planBlocks = {
       Plan.checkedDraft(input.issue, input.round, input.changes).pipe(
         Effect.map((draft) => ({ draft })),
       ),
-    failures: { NeedsHuman: "person", NotFound: "skip", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "NotFound", "Skip", "StepFailed"],
     outcomes: {
       "needs-clarification": (drafted: { readonly draft: Plan.PlanDraft }) =>
         Option.liftPredicate(drafted.draft, (draft) => draft.status === "needs-clarification"),
@@ -198,7 +198,7 @@ export const planBlocks = {
     },
   }),
 
-  "plan.propose": defineBlock({
+  "plan.propose": defineAtom({
     name: "plan.propose",
     suits: ON_SPEC,
     about:
@@ -224,14 +224,14 @@ export const planBlocks = {
       Plan.propose(input.issue, input.round, input.draft).pipe(
         Effect.map((plan) => ({ plan, issue: input.issue, round: input.round })),
       ),
-    failures: { NeedsHuman: "person", NotFound: "skip", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "NotFound", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     records: [{ item: "issue", phase: PHASES.issue.proposed }],
     contributes: {},
   }),
 
-  "plan.awaitAnswer": defineBlock({
+  "plan.awaitAnswer": defineAtom({
     name: "plan.awaitAnswer",
     suits: ON_SPEC,
     fixed: ["within"],
@@ -262,7 +262,7 @@ export const planBlocks = {
           Option.some(input.plan),
         );
       }),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {
       approved: (done: Answered) =>
         Option.map(
@@ -325,7 +325,7 @@ export const planBlocks = {
     },
   }),
 
-  "plan.changesAsked": defineBlock({
+  "plan.changesAsked": defineAtom({
     name: "plan.changesAsked",
     suits: ON_SPEC,
     about:
@@ -338,13 +338,13 @@ export const planBlocks = {
       Plan.changesAsked(input.issue, input.round).pipe(
         Effect.map((asked) => ({ changes: Option.some(asked) })),
       ),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "plan.create": defineBlock({
+  "plan.create": defineAtom({
     name: "plan.create",
     suits: ON_SPEC,
     about:
@@ -364,13 +364,13 @@ export const planBlocks = {
       readonly plan: Plan.Plan;
       readonly approved: PlanApproved;
     }) => Plan.create(input.issue, input.plan).pipe(Effect.map((created) => ({ created }))),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "plan.becomeEpic": defineBlock({
+  "plan.becomeEpic": defineAtom({
     name: "plan.becomeEpic",
     suits: ON_SPEC,
     about:
@@ -389,14 +389,14 @@ export const planBlocks = {
       readonly plan: Plan.Plan;
       readonly created: Plan.Created;
     }) => Plan.becomeEpic(input.issue, input.plan, input.created),
-    failures: { NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     records: [{ item: "issue", phase: PHASES.issue.becameEpic }],
     contributes: {},
   }),
 
-  "plan.doneDrafting": defineBlock({
+  "plan.doneDrafting": defineAtom({
     name: "plan.doneDrafting",
     suits: ON_SPEC,
     about:
@@ -408,13 +408,13 @@ export const planBlocks = {
     last: true,
     inputs: { issue: "required" },
     run: (input: { readonly issue: IssueNumber }) => Plan.doneDrafting(input.issue),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "plan.askClarification": defineBlock({
+  "plan.askClarification": defineAtom({
     name: "plan.askClarification",
     suits: ON_SPEC,
     about:
@@ -429,7 +429,7 @@ export const planBlocks = {
     inputs: { issue: "required", draft: "required" },
     run: (input: { readonly issue: IssueNumber; readonly draft: Plan.PlanDraft }) =>
       Plan.askForClarification(input.issue, input.draft),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},

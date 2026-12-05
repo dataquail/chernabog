@@ -40,7 +40,7 @@ import * as Schema from "effect/Schema";
 
 import {
   BaseBranch,
-  defineBlock,
+  defineAtom,
   defineSource,
   type FailureContext,
   IssueNumber,
@@ -793,7 +793,7 @@ const parkedWatches = Effect.gen(function* () {
 });
 
 export const postMergeBlocks = {
-  "merged.markWatched": defineBlock({
+  "merged.markWatched": defineAtom({
     name: "merged.markWatched",
     about:
       "Records the merged pull request's watched phase, with its merge commit (mark-watched), and comments on it that a run is watching CI on that commit. pr.mergedRecently leaves a pull request recorded watched alone, so each merge is watched once.",
@@ -818,14 +818,14 @@ export const postMergeBlocks = {
           `Watching CI on \`${input.base}\` at ${input.sha}, this pull request's merge commit.`,
         );
       }),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     records: [{ item: "pull-request", phase: PHASES.pullRequest.watched }],
     contributes: {},
   }),
 
-  "merged.awaitCi": defineBlock({
+  "merged.awaitCi": defineAtom({
     name: "merged.awaitCi",
     about:
       "Waits for push CI on the merge commit, with the noCiGrace and ciTimeout settings read once first (watch-limits) and when the watch began (watch-since). A first reading still pending (ci-1) records awaiting-merge-ci on the pull request, with the merge commit and when the watch began, and the run ends at the park (awaiting-merge-ci); pr.mergedRecently's document offers it again once CI settles or its time is up, and the run that takes it up starts here, reads CI once, and records watched again (watch-ended). At a node the document can't resume at, it reads CI once a minute, durably (ci-2-wait and ci-2, and on). Comes to green, to red, or to none when no CI run started within noCiGrace (10 minutes by default). Still pending after ciTimeout, the run ends needing a person. Both count from when the watch began. Only push runs count, so a pull request's runs on the same commit don't.",
@@ -848,7 +848,7 @@ export const postMergeBlocks = {
     stepNames: ["watch-limits", "watch-since", "watch-ended", "awaiting-merge-ci", CI_STEPS],
     inputs: { pr: "required", sha: "required", base: "required" },
     run: (input: Merge) => watchMerge(input),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {
       none: (ci: Watched) =>
         Option.liftPredicate({ summary: ci.summary }, () => ci.state === "none"),
@@ -879,7 +879,7 @@ export const postMergeBlocks = {
     },
   }),
 
-  "merged.redBefore": defineBlock({
+  "merged.redBefore": defineAtom({
     name: "merged.redBefore",
     about:
       "Reads push CI on the merge commit's first parent, the base branch as it was before the merge (ci-before-merge). Comes to already-red when it was red there too: the merge didn't break it. The commit before may still be running CI, which reads as not red.",
@@ -900,7 +900,7 @@ export const postMergeBlocks = {
           summary: `#${input.pr}: CI on ${shortOf(input.sha)} is red, as it already was before the merge; filed nothing`,
         })),
       ),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {
       "already-red": (before: { readonly redBefore: boolean; readonly summary: string }) =>
         Option.liftPredicate({ summary: before.summary }, () => before.redBefore),
@@ -909,7 +909,7 @@ export const postMergeBlocks = {
     contributes: {},
   }),
 
-  "merged.closesFollowUp": defineBlock({
+  "merged.closesFollowUp": defineAtom({
     name: "merged.closesFollowUp",
     about:
       "Whether the issue the merged pull request closes is itself a follow-up of a red merge, by its hidden marker (chernabog-post-merge) (closes-follow-up). Its output is that issue, or none, for merged.fileFollowUp and merged.linkFollowUp: a red merge of a follow-up's own fix goes to a person, not to another follow-up.",
@@ -919,13 +919,13 @@ export const postMergeBlocks = {
     inputs: { issue: "required" },
     run: (input: { readonly issue: Option.Option<IssueNumber> }) =>
       fixesAFollowUp(input.issue).pipe(Effect.map((fixed) => ({ fixed }))),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "merged.failureDetails": defineBlock({
+  "merged.failureDetails": defineAtom({
     name: "merged.failureDetails",
     about:
       "Each failed run's link and the tail of its failed jobs' logs (failure-details), for merged.fileFollowUp.",
@@ -935,13 +935,13 @@ export const postMergeBlocks = {
     inputs: { ci: "required" },
     run: (input: { readonly ci: RedCi }) =>
       failureDetails(input.ci.failedRuns).pipe(Effect.map((details) => ({ details }))),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "merged.fileFollowUp": defineBlock({
+  "merged.fileFollowUp": defineAtom({
     name: "merged.fileFollowUp",
     about:
       "Files an issue, CI is red on <base> after #<n> merged, linking the merged pull request, the merge commit and each failed run with the tail of its log, with acceptance criteria for the fix (file-follow-up). It is labelled auto:eligible so implement takes it, or recorded with-person, which projects auto:needs-human, when the pull request was a follow-up's own fix. Its body carries a hidden marker with the merge commit's sha (chernabog-post-merge): a run that resumes after filing finds that issue among the ones the persona opened lately and files no other.",
@@ -983,13 +983,13 @@ export const postMergeBlocks = {
 
         return yield* fileFollowUp(input, body, input.fixed);
       }),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
   }),
 
-  "merged.linkFollowUp": defineBlock({
+  "merged.linkFollowUp": defineAtom({
     name: "merged.linkFollowUp",
     about:
       "Comments on the merged pull request that CI went red on its merge commit, linking the follow-up. Its output is a summary, for end's summary.",
@@ -1036,7 +1036,7 @@ export const postMergeBlocks = {
 
         return `${pr}: CI on ${short} is red; filed #${input.followUp} to fix it`;
       }),
-    failures: { NeedsHuman: "told", Skip: "skip", StepFailed: "fail" },
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},

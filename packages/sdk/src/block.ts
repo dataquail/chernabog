@@ -465,16 +465,15 @@ type OutcomeReaders<Output> = {
   readonly [Name in string]: (output: Output) => Option.Option<unknown>;
 };
 
-// What a document's checks read of a block, whichever way it fails: all but
-// its run and how a run takes its wait up.
-const described = <Input, Output, E, R, Outcomes>(
-  spec: BlockSpec<Input, Output, E, R, Outcomes>,
-  raises: ReadonlyArray<string>,
+// What a document's checks read of an atom: all but its run and how a run
+// takes its wait up.
+const described = <Input, Output, E extends Tagged, R, Outcomes>(
+  spec: BlockSpec<Input, Output, E, R, Outcomes> & { readonly raises: Raises<E> },
 ) => ({
   name: spec.name,
   // The errors it can fail with, by tag, which its document's organism says
   // the meaning of (ADR 25, decision 2).
-  raises: [...raises].toSorted(),
+  raises: [...spec.raises].toSorted(),
   about: spec.about,
   inputKinds: kindsOf(spec.inputKinds),
   outputKinds: outputKindsOf(spec.outputKinds),
@@ -501,21 +500,13 @@ const described = <Input, Output, E, R, Outcomes>(
   contributes: spec.contributes,
 });
 
-const parksOf = <Input, Output, E, R, A, E2, R2>(
-  parks: Option.Option<Parks<Input, Output, E, R>>,
-  takeUp: (
-    taking: Effect.Effect<Output, E, R>,
-    overrides: { readonly [tag: string]: Disposition },
-  ) => Effect.Effect<A, E2, R2>,
-) =>
+// How a document's run takes a parked wait up: as the block says, its errors
+// passed through, typed, for the organism to settle.
+const parksOf = <Input, Output, E, R>(parks: Option.Option<Parks<Input, Output, E, R>>) =>
   Option.map(parks, (each) => ({
     site: each.site,
     offers: each.offers,
-    takeUp: (
-      item: WorkItem,
-      fixed: Partial<Input>,
-      overrides: Partial<Failures<NoInfer<E>>> = {},
-    ) => takeUp(each.takeUp(item, fixed), dispositionsOf(overrides)),
+    takeUp: (item: WorkItem, fixed: Partial<Input>) => each.takeUp(item, fixed),
     round: Option.fromUndefinedOr(each.round),
     pullRequest: Option.fromUndefinedOr(each.pullRequest),
     polls: each.polls,
@@ -533,53 +524,10 @@ export const defineAtom = <
 >(
   spec: BlockSpec<Input, Output, E, R, Outcomes> & { readonly raises: Raises<NoInfer<E>> },
 ) => ({
-  ...described(spec, spec.raises),
-  // A table only blocks still settling their own failures carry (#826).
-  failures: Option.none<{ readonly [tag: string]: Disposition }>(),
-  parks: parksOf(Option.fromUndefinedOr(spec.parks), (taking) => taking),
+  ...described(spec),
+  parks: parksOf(Option.fromUndefinedOr(spec.parks)),
   run: (input: Input) => spec.run(input),
 });
-
-// A block that still settles its own failures by its table, which a step's
-// own `failure:` overrides. Every block becomes an atom (#826), and this goes.
-export const defineBlock = <
-  Input,
-  Output,
-  E extends Tagged,
-  R,
-  const Outcomes extends OutcomeReaders<Output>,
->(
-  spec: BlockSpec<Input, Output, E, R, Outcomes> & { readonly failures: Failures<NoInfer<E>> },
-) => {
-  const table = dispositionsOf(spec.failures);
-
-  // Each failure as the document's overrides, then the block's table, say.
-  const disposed =
-    (own: typeof table) =>
-    <A>(effect: Effect.Effect<A, E, R>) =>
-      effect.pipe(
-        Effect.mapError((error) =>
-          settled(
-            spec.name,
-            error,
-            Option.getOrElse(
-              Option.orElse(Record.get(own, error._tag), () => Record.get(table, error._tag)),
-              (): Disposition => "fail",
-            ),
-          ),
-        ),
-      );
-
-  return {
-    ...described(spec, Object.keys(table)),
-    failures: Option.some(table),
-    parks: parksOf(Option.fromUndefinedOr(spec.parks), (taking, overrides) =>
-      disposed(overrides)(taking),
-    ),
-    run: (input: Input, overrides: Partial<Failures<NoInfer<E>>> = {}) =>
-      disposed(dispositionsOf(overrides))(spec.run(input)),
-  };
-};
 
 // What a document says each failure of a stage means: a stage has no table of
 // its own. Exit 78 is Skip; any other failure is StepFailed.
