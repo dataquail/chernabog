@@ -441,7 +441,7 @@ Two molecules of one name, the repo's and a package's or two packages', are refu
 
 `chernabog recipes compile` compiles the molecules a document reaches, nested ones too, then the document. It writes each molecule's module to `.chernabog/flows/molecules/<name>.ts`, which the flow file imports. A problem in a molecule is reported at its line in the molecule's file, a type problem included. A flow is out of date when one of its molecules' modules is. A compile of every document, all without problems, removes the modules no flow uses any more, but only files it generated.
 
-A molecule never ends a run, parks, says what an error means or loops: its caller does. The flow's plan carries each molecule's plan, and its hash covers them, so a change to a molecule is a new plan of each flow that uses it. A run records a step inside a molecule under its call, `attempt/published/gate`.
+A molecule never ends a run, parks, says what an error means or loops: its caller does. The flow's plan carries each molecule's plan, and its hash covers them, so a change to a molecule is a new plan of each flow that uses it. A run records a step inside a molecule under its call, `attempt/published/gate`. The dashboard draws a step that uses a molecule as one box, in the state the molecule came back in, with a toggle that opens it into a frame of the molecule's steps; a run's page opens it while the run is in it or failed in it, so the step it's at shows.
 
 ## Compiling
 

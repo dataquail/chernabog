@@ -7,7 +7,9 @@
 // - A block's outcome branches fork from it: an arrow to a label of each
 //   outcome, and on from the label to the branch. A branch that doesn't end
 //   rejoins the chain at the step after the fork, as the block itself does.
-// - An end is terminal: no arrow leaves it.
+// - An end is terminal: no arrow leaves it, nor from a molecule's return.
+// - A step that uses a molecule, opened, is a frame of the molecule's steps,
+//   chained inside, before the fork of its outcomes; closed, it is one box.
 // - A repeat, an if and a forEach are frames, one box in their chain, with
 //   their steps chained inside. A repeat loops back to its start, from the
 //   frame and from each `next` in it.
@@ -19,7 +21,14 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { NodeOnPlan, NodeState, PlanNode, RunOnPlan } from "#daemon/protocol";
+import {
+  FlowPlans,
+  type NodeOnPlan,
+  type NodeState,
+  type PlanMolecules,
+  type PlanNode,
+  type RunOnPlan,
+} from "#daemon/protocol";
 
 export type PlanEdge = {
   readonly from: string;
@@ -49,11 +58,31 @@ const loopBack = (from: string, loop: Loop): ReadonlyArray<PlanEdge> =>
 
 type WalkChain = (steps: ReadonlyArray<PlanNode>, loop: Loop) => Chain;
 
+// The steps a canvas draws inside a node that uses a molecule: the
+// molecule's, under the node's id, when the node is open; none when it's
+// closed, or uses no molecule.
+export type Opened = (node: PlanNode) => ReadonlyArray<PlanNode>;
+
+export const NONE_OPEN: Opened = () => [];
+
+// The molecules of a plan, the calls in `open` drawn open.
+export const openedIn =
+  (molecules: PlanMolecules, open: ReadonlySet<string>): Opened =>
+  (node) =>
+    Option.getOrElse(
+      Option.filter(FlowPlans.stepsCalled(molecules, node), () => open.has(node.id)),
+      () => [],
+    );
+
 // One node: the arrows within it, and those it leaves from for the step after.
-const walkNode = (walkChain: WalkChain, node: PlanNode, loop: Loop): Chain => {
+const walkNode = (walkChain: WalkChain, node: PlanNode, loop: Loop, opened: Opened): Chain => {
   switch (node.kind) {
     case "use":
     case "stage": {
+      // An open molecule's steps chain inside it, and no repeat goes on
+      // through them: a molecule loops in none.
+      const inside = walkChain(opened(node), Option.none()).edges;
+
       const branches = node.branches.map((branch) => {
         const label = outcomeNode(node.id, branch.outcome);
         const inner = walkChain(branch.steps, loop);
@@ -74,12 +103,13 @@ const walkNode = (walkChain: WalkChain, node: PlanNode, loop: Loop): Chain => {
       });
 
       return {
-        edges: branches.flatMap((branch) => branch.edges),
+        edges: [...inside, ...branches.flatMap((branch) => branch.edges)],
         exits: [node.id, ...branches.flatMap((branch) => branch.exits)],
       };
     }
 
     case "end":
+    case "return":
       return EMPTY;
     case "next":
       return { edges: loopBack(node.id, loop), exits: [] };
@@ -100,24 +130,38 @@ const walkNode = (walkChain: WalkChain, node: PlanNode, loop: Loop): Chain => {
   }
 };
 
-const walkChain: WalkChain = (steps, loop) =>
-  Arr.reduce(steps, EMPTY, (sofar, node) => {
-    const walked = walkNode(walkChain, node, loop);
-    const into = sofar.exits.map((from): PlanEdge => ({ from, to: node.id, kind: "next" }));
+const chainWith =
+  (opened: Opened): WalkChain =>
+  (steps, loop) => {
+    const walkChain = chainWith(opened);
 
-    return { edges: [...sofar.edges, ...into, ...walked.edges], exits: walked.exits };
-  });
+    return Arr.reduce(steps, EMPTY, (sofar, node) => {
+      const walked = walkNode(walkChain, node, loop, opened);
+      const into = sofar.exits.map((from): PlanEdge => ({ from, to: node.id, kind: "next" }));
 
-// Every arrow of a plan.
-export const planEdges = (steps: ReadonlyArray<PlanNode>): ReadonlyArray<PlanEdge> =>
-  walkChain(steps, Option.none()).edges;
+      return { edges: [...sofar.edges, ...into, ...walked.edges], exits: walked.exits };
+    });
+  };
 
-// The nodes a node holds: a block's branches' steps, a frame's steps.
-export const childrenOf = (node: PlanNode): ReadonlyArray<PlanNode> => {
+// Every arrow of a plan, inside the molecules' calls it opens.
+export const planEdges = (
+  steps: ReadonlyArray<PlanNode>,
+  opened: Opened = NONE_OPEN,
+): ReadonlyArray<PlanEdge> => chainWith(opened)(steps, Option.none()).edges;
+
+// The nodes a node holds: a block's branches' steps, a frame's steps, and the
+// steps of the molecule a step uses.
+export const childrenOf = (
+  node: PlanNode,
+  molecules: PlanMolecules = {},
+): ReadonlyArray<PlanNode> => {
   switch (node.kind) {
     case "use":
     case "stage":
-      return node.branches.flatMap((branch) => branch.steps);
+      return [
+        ...Option.getOrElse(FlowPlans.stepsCalled(molecules, node), () => []),
+        ...node.branches.flatMap((branch) => branch.steps),
+      ];
     case "repeat":
     case "forEach":
     case "if":
@@ -125,16 +169,32 @@ export const childrenOf = (node: PlanNode): ReadonlyArray<PlanNode> => {
     case "end":
     case "next":
     case "first":
+    case "return":
       return [];
   }
 };
 
-const everyNode = (steps: ReadonlyArray<PlanNode>): ReadonlyArray<PlanNode> =>
-  steps.flatMap((node) => [node, ...everyNode(childrenOf(node))]);
+const everyNode = (
+  steps: ReadonlyArray<PlanNode>,
+  molecules: PlanMolecules,
+): ReadonlyArray<PlanNode> =>
+  steps.flatMap((node) => [node, ...everyNode(childrenOf(node, molecules), molecules)]);
 
-// A node of the plan, by its id.
-export const nodeById = (steps: ReadonlyArray<PlanNode>, id: string): Option.Option<PlanNode> =>
-  Arr.findFirst(everyNode(steps), (node) => node.id === id);
+// A node of the plan, by its id, a molecule's step under its call included.
+export const nodeById = (
+  steps: ReadonlyArray<PlanNode>,
+  id: string,
+  molecules: PlanMolecules = {},
+): Option.Option<PlanNode> => Arr.findFirst(everyNode(steps, molecules), (node) => node.id === id);
+
+// The ids of the steps in `steps`, at any depth, that use a molecule.
+export const moleculeCalls = (
+  steps: ReadonlyArray<PlanNode>,
+  molecules: PlanMolecules,
+): ReadonlyArray<string> =>
+  everyNode(steps, molecules)
+    .filter((node) => Option.isSome(FlowPlans.stepsCalled(molecules, node)))
+    .map((node) => node.id);
 
 // A node on the run and what it holds: its branches' steps, and what a view
 // draws inside it (an if's steps, a repeat's latest round, a forEach's body).
@@ -172,10 +232,15 @@ const shown = (value: Schema.Json): string =>
 const inputsUnder = (wiring: Wiring, under: PlanInput["under"]): ReadonlyArray<PlanInput> =>
   Object.entries(wiring).map(([name, value]) => ({ name, under, from: shown(value) }));
 
-// Where each input of a block or a stage comes from; none for another node.
+// Where each input of a block or a stage comes from, and each value a
+// molecule's return comes back with; none for another node.
 export const inputsOf = (node: PlanNode): ReadonlyArray<PlanInput> => {
   if (node.kind === "use" || node.kind === "stage") {
     return [...inputsUnder(node.in, "in"), ...inputsUnder(node.with, "with")];
+  }
+
+  if (node.kind === "return") {
+    return inputsUnder(node.with, "in");
   }
 
   return [];

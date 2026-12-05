@@ -32,6 +32,11 @@
 // A run that failed left its plan at the node that failed last; nothing after
 // that point ran, so every node after it is not-reached.
 //
+// A step that uses a molecule holds the molecule's steps, as the run records
+// them under it (`attempt/worktree`), drawn in its body. A molecule's
+// `return` records nothing: it is ok when the run went past it, its call
+// coming back with its outcome.
+//
 // A round of a repeat is found from the nodes directly in its body, and a lane
 // of a forEach from the nodes directly in its body and the lane's own steps:
 // not from inside a repeat or a forEach nested in either, whose nodes carry
@@ -41,7 +46,12 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 
-import { type PlanBranch, type PlanNode } from "../plan/flow-plan.value-object.ts";
+import {
+  FlowPlans,
+  type PlanBranch,
+  type PlanMolecules,
+  type PlanNode,
+} from "../plan/flow-plan.value-object.ts";
 import { type NodeRef, NodeRefs } from "../plan/node-ref.value-object.ts";
 import { type RunHistory, type RunNodeVisit, RunStep } from "../run/run-history.value-object.ts";
 import { type RunStatus } from "../run/run-status.value-object.ts";
@@ -65,7 +75,8 @@ export type NodeOnPlan = {
   // A block's or a stage's outcome branches.
   readonly branches: ReadonlyArray<BranchOnPlan>;
   // What a view draws inside the node: an if's steps, a repeat's latest
-  // round, or the body of a forEach that has no lane yet.
+  // round, the body of a forEach that has no lane yet, or the steps of the
+  // molecule a step uses.
   readonly body: ReadonlyArray<NodeOnPlan>;
   // A repeat's rounds, the first first.
   readonly rounds: ReadonlyArray<RoundOnPlan>;
@@ -196,6 +207,7 @@ const once = (steps: ReadonlyArray<RunStep>): ReadonlyArray<RunStep> => {
 
 // What a run's history says, indexed by where in its plan it happened.
 type Read = {
+  readonly molecules: PlanMolecules;
   readonly visits: ReadonlyMap<string, RunNodeVisit>;
   readonly branches: ReadonlyMap<string, ReadonlyArray<string>>;
   readonly ends: ReadonlyMap<string, string>;
@@ -283,9 +295,14 @@ const EMPTY = {
 } as const;
 
 // A node, and everything under it, the run never ran in this place.
-const unrun = (node: PlanNode, place: Place, state: NodeState): NodeOnPlan => {
+const unrun = (
+  molecules: PlanMolecules,
+  node: PlanNode,
+  place: Place,
+  state: NodeState,
+): NodeOnPlan => {
   const children = (steps: ReadonlyArray<PlanNode>) =>
-    steps.map((child) => unrun(child, place, state));
+    steps.map((child) => unrun(molecules, child, place, state));
 
   const base: NodeOnPlan = {
     node,
@@ -306,6 +323,7 @@ const unrun = (node: PlanNode, place: Place, state: NodeState): NodeOnPlan => {
         taken: false,
         steps: children(branch.steps),
       })),
+      body: children(Option.getOrElse(FlowPlans.stepsCalled(molecules, node), () => [])),
     };
   }
 
@@ -318,14 +336,24 @@ const unrun = (node: PlanNode, place: Place, state: NodeState): NodeOnPlan => {
 
 // Ids of the nodes in `steps`, outcome branches and ifs included, not inside
 // a repeat or a forEach nested there, which are themselves.
-const directIds = (steps: ReadonlyArray<PlanNode>): ReadonlyArray<string> =>
+const directIds = (
+  molecules: PlanMolecules,
+  steps: ReadonlyArray<PlanNode>,
+): ReadonlyArray<string> =>
   steps.flatMap((node) => {
     if (node.kind === "use" || node.kind === "stage") {
-      return [node.id, ...node.branches.flatMap((branch) => directIds(branch.steps))];
+      return [
+        node.id,
+        ...node.branches.flatMap((branch) => directIds(molecules, branch.steps)),
+        ...directIds(
+          molecules,
+          Option.getOrElse(FlowPlans.stepsCalled(molecules, node), () => []),
+        ),
+      ];
     }
 
     if (node.kind === "if") {
-      return [node.id, ...directIds(node.steps)];
+      return [node.id, ...directIds(molecules, node.steps)];
     }
 
     return [node.id];
@@ -385,7 +413,9 @@ const unreached = (passed: boolean): NodeState => {
   return "not-reached";
 };
 
-const walker = (read: Read): Walk => {
+// `returned` is what the molecule the nodes are in came back with, by its
+// call's outcome branches; nothing outside a molecule.
+const walker = (read: Read, returned: ReadonlyArray<string>): Walk => {
   const walk: Walk = (node, place, passed) => {
     const key = keyAt(node.id, place);
 
@@ -401,7 +431,7 @@ const walker = (read: Read): Walk => {
 
     if (node.kind === "use" || node.kind === "stage") {
       return Option.match(Option.fromUndefinedOr(read.visits.get(key)), {
-        onNone: () => unrun(node, place, unreached(passed)),
+        onNone: () => unrun(read.molecules, node, place, unreached(passed)),
         onSome: (visit) => {
           const taken = read.branches.get(key) ?? [];
           const left = Option.isSome(Option.fromUndefinedOr(visit.outcome)) || taken.length > 0;
@@ -420,16 +450,26 @@ const walker = (read: Read): Walk => {
             return {
               outcome: branch.outcome,
               taken: false,
-              steps: branch.steps.map((child) => unrun(child, place, state)),
+              steps: branch.steps.map((child) => unrun(read.molecules, child, place, state)),
             };
           };
 
+          // The steps of the molecule it uses, which come back with what it
+          // took: past them all once it came back, and not past one it failed at.
+          const cameBack = taken.length > 0 || visit.outcome === "ok";
+
+          const body = Option.match(FlowPlans.stepsCalled(read.molecules, node), {
+            onNone: () => [],
+            onSome: (steps) => sequence(walker(read, taken), steps, place, cameBack),
+          });
+
           return {
             ...base,
-            state: visitState(visit, read, true),
+            state: visitState(visit, read, body.length === 0),
             startedAt: Option.some(visit.enteredAt),
             endedAt: Option.fromUndefinedOr(visit.finishedAt),
             branches: node.branches.map(branchOf),
+            body,
           };
         },
       });
@@ -437,7 +477,7 @@ const walker = (read: Read): Walk => {
 
     if (node.kind === "end") {
       return Option.match(Option.fromUndefinedOr(read.ends.get(key)), {
-        onNone: () => unrun(node, place, unreached(passed)),
+        onNone: () => unrun(read.molecules, node, place, unreached(passed)),
         onSome: (at): NodeOnPlan => ({
           ...base,
           state: "ok",
@@ -447,12 +487,22 @@ const walker = (read: Read): Walk => {
       });
     }
 
+    // A return the run went past, with its call's outcome: a call whose
+    // outcomes it routes none of says nothing of which, so any it went past.
+    if (node.kind === "return") {
+      if (passed && (returned.length === 0 || returned.includes(node.return))) {
+        return { ...base, state: "ok" };
+      }
+
+      return unrun(read.molecules, node, place, unreached(passed));
+    }
+
     if (node.kind === "next" || node.kind === "first") {
       if (passed) {
         return { ...base, state: "ok" };
       }
 
-      return unrun(node, place, "not-reached");
+      return unrun(read.molecules, node, place, "not-reached");
     }
 
     if (node.kind === "if") {
@@ -460,14 +510,14 @@ const walker = (read: Read): Walk => {
       const state = gather(body.map((child) => child.state));
 
       if (!touched(state)) {
-        return unrun(node, place, unreached(passed));
+        return unrun(read.molecules, node, place, unreached(passed));
       }
 
       return { ...base, state, ...spanOf(body, [], state), body };
     }
 
     if (node.kind === "repeat") {
-      const ids = new Set(directIds(node.steps));
+      const ids = new Set(directIds(read.molecules, node.steps));
 
       const rounds = Arr.sort(
         Arr.dedupe(
@@ -494,7 +544,7 @@ const walker = (read: Read): Walk => {
       });
 
       return Option.match(Arr.last(drawn), {
-        onNone: () => unrun(node, place, unreached(passed)),
+        onNone: () => unrun(read.molecules, node, place, unreached(passed)),
         onSome: (latestRound): NodeOnPlan => {
           const state = gather(drawn.map((round) => round.state));
 
@@ -515,9 +565,9 @@ const walker = (read: Read): Walk => {
 
     // A forEach.
     return Option.match(Option.fromUndefinedOr(read.visits.get(key)), {
-      onNone: () => unrun(node, place, unreached(passed)),
+      onNone: () => unrun(read.molecules, node, place, unreached(passed)),
       onSome: (visit) => {
-        const ids = new Set([node.id, ...directIds(node.steps)]);
+        const ids = new Set([node.id, ...directIds(read.molecules, node.steps)]);
         const round = Option.getOrUndefined(place.round);
         const found = read.marks.filter((mark) => ids.has(mark.id) && mark.round === round);
         const laneIds = Arr.dedupe(found.flatMap((mark) => Option.toArray(NodeRefs.laneOf(mark))));
@@ -577,7 +627,8 @@ const walker = (read: Read): Walk => {
         });
 
         const body = Option.match(Arr.head(laid), {
-          onNone: () => node.steps.map((child) => unrun(child, place, "not-reached")),
+          onNone: () =>
+            node.steps.map((child) => unrun(read.molecules, child, place, "not-reached")),
           onSome: () => [],
         });
 
@@ -599,28 +650,45 @@ const walker = (read: Read): Walk => {
 };
 
 // Every node of a plan, by its id.
-const kindsOf = (steps: ReadonlyArray<PlanNode>): ReadonlyArray<PlanNode> =>
+const kindsOf = (
+  molecules: PlanMolecules,
+  steps: ReadonlyArray<PlanNode>,
+): ReadonlyArray<PlanNode> =>
   steps.flatMap((node) => {
     if (node.kind === "use" || node.kind === "stage") {
-      return [node, ...node.branches.flatMap((branch) => kindsOf(branch.steps))];
+      return [
+        node,
+        ...node.branches.flatMap((branch) => kindsOf(molecules, branch.steps)),
+        ...kindsOf(
+          molecules,
+          Option.getOrElse(FlowPlans.stepsCalled(molecules, node), () => []),
+        ),
+      ];
     }
 
     if (node.kind === "if" || node.kind === "repeat" || node.kind === "forEach") {
-      return [node, ...kindsOf(node.steps)];
+      return [node, ...kindsOf(molecules, node.steps)];
     }
 
     return [node];
   });
 
-// Where a failed run left its plan: the block or stage that failed last, else
-// whatever node failed first, as a failure leaves the innermost node first.
+// Where a failed run left its plan: the block or stage that failed last, not
+// a molecule's call, whose failure is its step's, else whatever node failed
+// first, as a failure leaves the innermost node first.
 const leftAt = (
-  plan: ReadonlyArray<PlanNode>,
+  plan: { readonly steps: ReadonlyArray<PlanNode>; readonly molecules?: PlanMolecules },
   visits: ReadonlyArray<RunNodeVisit>,
 ): Option.Option<NodeRef> => {
+  const molecules = plan.molecules ?? {};
+
   const leaves = new Set(
-    kindsOf(plan)
-      .filter((node) => node.kind === "use" || node.kind === "stage")
+    kindsOf(molecules, plan.steps)
+      .filter(
+        (node) =>
+          (node.kind === "use" || node.kind === "stage") &&
+          Option.isNone(FlowPlans.stepsCalled(molecules, node)),
+      )
       .map((node) => node.id),
   );
 
@@ -661,7 +729,7 @@ const offPlan = (steps: ReadonlyArray<RunStep>, state: NodeState): OffPlan => ({
 });
 
 const draw = (
-  plan: { readonly steps: ReadonlyArray<PlanNode> },
+  plan: { readonly steps: ReadonlyArray<PlanNode>; readonly molecules?: PlanMolecules },
   history: RunHistory,
   run: RunFacts,
 ): RunOnPlan => {
@@ -677,9 +745,10 @@ const draw = (
 
   const unplaced = steps.filter((step) => Option.isNone(Option.fromUndefinedOr(step.node)));
 
-  const left = Option.filter(leftAt(plan.steps, visits), () => run.status === "failed");
+  const left = Option.filter(leftAt(plan, visits), () => run.status === "failed");
 
   const read: Read = {
+    molecules: plan.molecules ?? {},
     visits: new Map(visits.map((visit) => [NodeRefs.keyOf(visit.node), visit])),
     branches: new Map(
       [...grouped(branches, (branch) => NodeRefs.keyOf(branch.node))].map(([key, taken]) => [
@@ -706,7 +775,7 @@ const draw = (
     left: Option.map(left, NodeRefs.keyOf),
   };
 
-  const drawn = sequence(walker(read), plan.steps, OUTSIDE, false);
+  const drawn = sequence(walker(read, []), plan.steps, OUTSIDE, false);
 
   // The plan began when the run first entered a node of it, or ran a step at one.
   const began = earliest([

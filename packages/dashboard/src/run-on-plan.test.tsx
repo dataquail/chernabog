@@ -278,6 +278,34 @@ const laning = found(
 
 const noLanesYet = found({ flow: "lanes" }, history({ nodes: [visit("tasks", 2, open)] }), LANES);
 
+const ORGANISM = Schema.decodeUnknownSync(FlowPlan)(DOCUMENT_PLANS.organism);
+
+// The implement organism's run, past its claim and into its attempt, a
+// molecule: through the agent and into publishing, a molecule of its own.
+const attempting = (gate: Option.Option<[number, Outcome]>, status: "running" | "failed") =>
+  found(
+    { flow: "implement", status },
+    history({
+      steps: [
+        step("claim", 1, done(2), Option.some(ref("claim"))),
+        step("gate-1", 9, gate, Option.some(ref("attempt/published/gate"))),
+      ],
+      nodes: [
+        visit("claim", 1, done(2)),
+        visit(
+          "attempt",
+          3,
+          Option.map(gate, ([to, outcome]) => [to, outcome]),
+        ),
+        visit("attempt/worktree", 3, done(4)),
+        visit("attempt/agent", 4, done(8)),
+        visit("attempt/published", 9, gate),
+        visit("attempt/published/gate", 9, gate),
+      ],
+    }),
+    ORGANISM,
+  );
+
 const noPlan: Detail = {
   kind: "found",
   run: run({ flow: "implement" }),
@@ -450,6 +478,46 @@ describe("a run with a plan is drawn on it", () => {
     expect(boxOf(page, "build")).toContain("state-not-reached");
   });
 
+  test("a molecule the run is in is open, its steps in it under its call", () => {
+    const page = render(attempting(open, "running"), 12);
+
+    expect(boxOf(page, "attempt/worktree")).toContain("state-ok");
+    expect(boxOf(page, "attempt/published/gate")).toContain("state-running");
+    expect(boxOf(page, "attempt/published/push")).toContain("state-not-reached");
+    expect(page).toContain('aria-label="close implement.attempt at attempt"');
+    expect(page).toContain(linkOf(nodeAt("attempt/published/gate")));
+  });
+
+  test("a molecule the run failed in is open at the step that failed", () => {
+    const page = render(attempting(done(11, "failed"), "failed"), 12);
+
+    expect(boxOf(page, "attempt/published/gate")).toContain("state-failed");
+    expect(page).toMatch(/<section class="plan-frame molecule state-failed" data-node="attempt"/);
+  });
+
+  test("a molecule the run went past is closed, one box in the state it came back in", () => {
+    const page = render(
+      found(
+        { flow: "implement" },
+        history({
+          nodes: [
+            visit("claim", 1, done(2)),
+            visit("attempt", 3, done(9)),
+            visit("attempt/worktree", 3, done(4)),
+            visit("told", 10, open),
+          ],
+          branches: [{ node: ref("attempt"), outcome: "questions", takenAt: at(9) }],
+        }),
+        ORGANISM,
+      ),
+      12,
+    );
+
+    expect(boxOf(page, "attempt")).toContain("state-ok");
+    expect(page).toContain('aria-label="open implement.attempt at attempt"');
+    expect(page).not.toContain('data-node="attempt/worktree"');
+  });
+
   test("a run with no plan keeps its history graph", () => {
     const page = render(noPlan, 70);
 
@@ -493,6 +561,17 @@ describe("a node's page", () => {
 
     expect(page).toContain("read-trigger");
     expect(page).not.toContain("release-claim");
+  });
+
+  test("of a molecule's step, under its call", () => {
+    const page = render(
+      attempting(open, "running"),
+      12,
+      Option.some(nodeAt("attempt/published/gate")),
+    );
+
+    expect(page).toContain("gate.local");
+    expect(page).toContain("gate-1");
   });
 
   test("of a place the plan doesn't have, says so", () => {

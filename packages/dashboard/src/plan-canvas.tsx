@@ -1,8 +1,10 @@
 // A flow's plan drawn on a canvas: a sequence as a chain left to right; a
 // block's outcomes as a fork, each branch a row below it behind a label of its
 // outcome; a repeat as a frame with an arrow back to its start; a forEach as a
-// frame holding its template lane; an if as a frame over its step; and an end
-// as a terminal node, done or needs-human. The boxes lay themselves out as
+// frame holding its template lane; an if as a frame over its step; an end
+// as a terminal node, done or needs-human; and a step that uses a molecule as
+// one box, which opens into a frame of the molecule's steps, each ending in
+// the outcome its `return` comes back with. The boxes lay themselves out as
 // the plan's tree nests, and plan-graph.ts says which arrows join them.
 //
 // The arrows are drawn over the boxes once they're laid out, from where each
@@ -17,12 +19,13 @@ import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
 import { type ReactNode, useId, useLayoutEffect, useMemo, useState } from "react";
 
-import type { FlowPlan, NodeState, PlanNode } from "#daemon/protocol";
+import { type FlowPlan, FlowPlans, type NodeState, type PlanNode } from "#daemon/protocol";
 
 import {
   inputsOf,
   nodeById,
   type NodeStates,
+  openedIn,
   outcomeNode,
   type PlanEdge,
   planEdges,
@@ -54,6 +57,10 @@ type Canvas = {
   readonly states: Option.Option<NodeStates>;
   readonly chosen: Option.Option<string>;
   readonly onChoose: (id: string) => void;
+  // The plan's molecules, the calls drawn open, and what opens or closes one.
+  readonly molecules: NonNullable<FlowPlan["molecules"]>;
+  readonly open: ReadonlySet<string>;
+  readonly onToggle: (id: string) => void;
 };
 
 const stateOf = (canvas: Canvas, id: string) =>
@@ -158,6 +165,89 @@ export const whatCalls = (node: CallNode) => {
   return `stage ${node.stage}`;
 };
 
+// What opens or closes a molecule's call: ▸ shut, ▾ open.
+export const Toggle = ({
+  id,
+  isOpen,
+  name,
+  onToggle,
+}: {
+  readonly id: string;
+  readonly isOpen: boolean;
+  readonly name: string;
+  readonly onToggle: (id: string) => void;
+}) => (
+  <button
+    type="button"
+    className="plan-toggle"
+    aria-expanded={isOpen}
+    aria-label={`${either(
+      isOpen,
+      () => "close",
+      () => "open",
+    )} ${name} at ${id}`}
+    onClick={() => {
+      onToggle(id);
+    }}
+  >
+    {either(
+      isOpen,
+      () => "▾",
+      () => "▸",
+    )}
+  </button>
+);
+
+// The box of a block or a stage, or of a molecule's call: closed, one box
+// with its toggle; open, a frame of the molecule's steps.
+const CallBox = ({
+  Chain,
+  canvas,
+  node,
+}: {
+  readonly canvas: Canvas;
+  readonly Chain: ReturnType<typeof chainOf>;
+  readonly node: CallNode;
+}) =>
+  Option.match(FlowPlans.stepsCalled(canvas.molecules, node), {
+    onNone: () => (
+      <NodeBox canvas={canvas} className={node.kind} id={node.id}>
+        <Named id={node.id} what={whatCalls(node)} />
+      </NodeBox>
+    ),
+    onSome: (steps) => {
+      const isOpen = canvas.open.has(node.id);
+
+      const toggle = (
+        <Toggle id={node.id} isOpen={isOpen} name={whatCalls(node)} onToggle={canvas.onToggle} />
+      );
+
+      return either(
+        isOpen,
+        () => (
+          <section
+            className={`plan-frame molecule${stateClass(canvas, node.id)}`}
+            data-node={node.id}
+          >
+            <FrameHeader canvas={canvas} id={node.id}>
+              <Named id={node.id} what={`molecule ${whatCalls(node)}`} />
+            </FrameHeader>
+            {toggle}
+            <Chain canvas={canvas} steps={steps} />
+          </section>
+        ),
+        () => (
+          <div className="plan-call">
+            <NodeBox canvas={canvas} className={`${node.kind} molecule`} id={node.id}>
+              <Named id={node.id} what={`molecule ${whatCalls(node)}`} />
+            </NodeBox>
+            {toggle}
+          </div>
+        ),
+      );
+    },
+  });
+
 // A block or a stage, and the fork of its outcome branches, if it has any.
 const Call = ({
   Chain,
@@ -169,9 +259,7 @@ const Call = ({
   readonly node: CallNode;
 }) => (
   <>
-    <NodeBox canvas={canvas} className={node.kind} id={node.id}>
-      <Named id={node.id} what={whatCalls(node)} />
-    </NodeBox>
+    <CallBox canvas={canvas} Chain={Chain} node={node} />
     {shownIf(node.branches.length > 0, () => (
       <div className="plan-fork">
         {node.branches.map((branch) => (
@@ -204,6 +292,12 @@ const Step: Item = ({ canvas, node }) => {
       return (
         <NodeBox canvas={canvas} className="next" id={node.id}>
           ↺ next round
+        </NodeBox>
+      );
+    case "return":
+      return (
+        <NodeBox canvas={canvas} className="return" id={node.id}>
+          ↩ {node.return}
         </NodeBox>
       );
     case "first":
@@ -389,6 +483,26 @@ export const Arrows = ({ arrows }: { readonly arrows: ReturnType<typeof useArrow
   );
 };
 
+// The calls of molecules drawn open, and what opens or closes one: all
+// closed at first.
+export const useOpen = (initial: ReadonlySet<string> = new Set()) => {
+  const [open, setOpen] = useState(initial);
+
+  const onToggle = (id: string) => {
+    setOpen((was) => {
+      const now = new Set(was);
+
+      if (!now.delete(id)) {
+        now.add(id);
+      }
+
+      return now;
+    });
+  };
+
+  return { open, onToggle };
+};
+
 export const PlanCanvas = ({
   chosen,
   onChoose,
@@ -402,13 +516,20 @@ export const PlanCanvas = ({
   readonly onChoose: (id: string) => void;
 }) => {
   const id = useId();
-  const edges = useMemo(() => planEdges(plan.steps), [plan]);
+  const molecules = plan.molecules ?? {};
+  const { onToggle, open } = useOpen();
+
+  const edges = useMemo(
+    () => planEdges(plan.steps, openedIn(molecules, open)),
+    [plan, molecules, open],
+  );
+
   const arrows = useArrows(id, edges);
 
   return (
     <div className="plan-canvas" id={id}>
       <Arrows arrows={arrows} />
-      <Steps canvas={{ states, chosen, onChoose }} steps={plan.steps} />
+      <Steps canvas={{ states, chosen, onChoose, molecules, open, onToggle }} steps={plan.steps} />
     </div>
   );
 };
@@ -503,6 +624,13 @@ const Said = ({ node }: { readonly node: PlanNode }) => {
       );
     case "first":
       return <p>The first of {node.first.join(", ")} that ran.</p>;
+    case "return":
+      return (
+        <>
+          <Line label="comes back to its caller with" text={node.return} />
+          <Inputs inputs={inputsOf(node)} />
+        </>
+      );
     case "if":
       return <Line label="runs its step when" text={node.condition} />;
     case "repeat":
@@ -553,7 +681,7 @@ export const PlanView = ({
         }}
       />
       {Option.match(
-        Option.flatMap(chosen, (id) => nodeById(plan.steps, id)),
+        Option.flatMap(chosen, (id) => nodeById(plan.steps, id, plan.molecules)),
         {
           onNone: () => <p className="plan-detail muted">Click a node to see what it does.</p>,
           onSome: (node) => <PlanNodeDetail node={node} />,

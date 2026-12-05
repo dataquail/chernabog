@@ -631,3 +631,117 @@ describe("engine steps that belong to no node", () => {
     expect(drawn.setUp.state).toBe("ok");
   });
 });
+
+describe("a step that uses a molecule", () => {
+  const returning = (path: string, outcome: string): PlanNode => ({
+    id: path,
+    path,
+    kind: "return",
+    return: outcome,
+    with: {},
+  });
+
+  const call = (
+    id: string,
+    molecule: string,
+    branches: ReadonlyArray<{ readonly outcome: string; readonly steps: ReadonlyArray<PlanNode> }>,
+  ): PlanNode => ({ id, path: id, kind: "use", block: molecule, in: {}, with: {}, branches });
+
+  // An attempt: prepare, ask the agent, and come back with its questions or
+  // the change it published through a molecule of its own.
+  const MOLECULES = {
+    "implement.attempt": [
+      use("prepare"),
+      use("agent", [
+        { outcome: "questions", steps: [returning("steps[1].on.questions.steps[0]", "asked")] },
+      ]),
+      call("published", "change.publish", []),
+      returning("steps[3]", "opened"),
+    ],
+    "change.publish": [use("gate"), use("push")],
+  };
+
+  const PLAN = [
+    use("claim"),
+    call("attempt", "implement.attempt", [
+      { outcome: "asked", steps: [use("comment")] },
+      { outcome: "opened", steps: [use("handOff")] },
+    ]),
+  ];
+
+  const drawn = (found: RunHistory, status: RunStatus = "running") =>
+    RunOnPlan.draw({ steps: PLAN, molecules: MOLECULES }, found, { status });
+
+  test("holds the molecule's steps, by the ids the run records them under", () => {
+    const run = drawn(
+      history({
+        nodes: [
+          visit({ id: "claim", from: 1, to: 2, outcome: "ok" }),
+          visit({ id: "attempt", from: 3, to: 9, outcome: "ok" }),
+          visit({ id: "attempt/prepare", from: 3, to: 4, outcome: "ok" }),
+          visit({ id: "attempt/agent", from: 4, to: 5, outcome: "ok" }),
+          visit({ id: "attempt/published", from: 5, to: 8, outcome: "ok" }),
+          visit({ id: "attempt/published/gate", from: 5, to: 6, outcome: "ok" }),
+          visit({ id: "attempt/published/push", from: 6, to: 8, outcome: "ok" }),
+          visit({ id: "handOff", from: 9 }),
+        ],
+        branches: [took("attempt", "opened", 9)],
+      }),
+    );
+
+    expect(statesOf(run.steps)).toEqual([
+      "claim ok",
+      "attempt ok",
+      "  asked: comment not-taken",
+      "  opened: handOff running",
+      "  attempt/prepare ok",
+      "  attempt/agent ok",
+      "    questions: attempt/steps[1].on.questions.steps[0] not-taken",
+      "  attempt/published ok",
+      "    attempt/published/gate ok",
+      "    attempt/published/push ok",
+      "  attempt/steps[3] ok",
+    ]);
+  });
+
+  test("is in the state its step inside is, and a failed run left the plan at that step", () => {
+    const run = drawn(
+      history({
+        nodes: [
+          visit({ id: "claim", from: 1, to: 2, outcome: "ok" }),
+          visit({ id: "attempt", from: 3, to: 7, outcome: "failed" }),
+          visit({ id: "attempt/prepare", from: 3, to: 4, outcome: "ok" }),
+          visit({ id: "attempt/agent", from: 4, to: 5, outcome: "ok" }),
+          visit({ id: "attempt/published", from: 5, to: 7, outcome: "failed" }),
+          visit({ id: "attempt/published/gate", from: 5, to: 6, outcome: "failed" }),
+        ],
+      }),
+      "failed",
+    );
+
+    expect(nodeOf(run.steps, "attempt").state).toBe("failed");
+    expect(Option.map(run.left, (left) => left.id)).toEqual(Option.some("attempt/published/gate"));
+    expect(statesOf(nodeOf(run.steps, "attempt").body)).toContain(
+      "  attempt/published/push not-reached",
+    );
+  });
+
+  test("a call the run is in runs, and its next step inside waits for it", () => {
+    const run = drawn(
+      history({
+        nodes: [
+          visit({ id: "claim", from: 1, to: 2, outcome: "ok" }),
+          visit({ id: "attempt", from: 3 }),
+          visit({ id: "attempt/prepare", from: 3 }),
+        ],
+      }),
+    );
+
+    expect(statesOf([nodeOf(run.steps, "attempt")]).slice(0, 4)).toEqual([
+      "attempt running",
+      "  asked: comment not-reached",
+      "  opened: handOff not-reached",
+      "  attempt/prepare running",
+    ]);
+  });
+});

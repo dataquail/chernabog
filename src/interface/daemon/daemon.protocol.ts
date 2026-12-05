@@ -16,6 +16,7 @@ import {
   ActiveRun,
   CancelTarget,
   FlowPlan,
+  FlowPlans,
   FoundPlan,
   HoldView,
   LaneLayouts,
@@ -294,10 +295,10 @@ export type {
 
 // GET /plans/:hash: the plan runs started with, by the hash a run's history
 // names, and its nodes; none when no run started with it. A flow's own plan,
-// on its status.
-export { FlowPlan, FoundPlan };
+// on its status. The steps of the molecule a node uses, under its id.
+export { FlowPlan, FlowPlans, FoundPlan };
 
-export type { PlanBranch, PlanNode } from "../../modules/runs/runs.contracts.ts";
+export type { PlanBranch, PlanMolecules, PlanNode } from "../../modules/runs/runs.contracts.ts";
 
 // POST /dashboard/start: the port to open the dashboard's 127.0.0.1 listener
 // on; without one, the last one asked for, else 4848.
