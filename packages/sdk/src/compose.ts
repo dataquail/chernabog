@@ -1868,9 +1868,24 @@ const walkOrder = (ordering: Ordering, items: ReadonlyArray<Placed>, way: Way): 
     });
   }
 
-  const everyOutcome = Object.keys(block.outcomes).every((key) => key in (step.on ?? {}));
+  // Each outcome it doesn't route goes on to the steps after it, having done
+  // what a molecule's way out by it did; a block that may come to none of
+  // its outcomes goes on as it entered.
+  const unrouted = Object.keys(block.outcomes).filter((key) => !(key in (step.on ?? {})));
 
-  if (!(block.exhaustive && everyOutcome)) {
+  for (const outcome of unrouted) {
+    const closed = Option.getOrElse(
+      Record.get(block.closesOn, outcome),
+      (): ReadonlyArray<string> => [],
+    );
+
+    walkOrder(ordering, rest, {
+      ...entered,
+      open: new Map([...entered.open].filter(([what]) => !closed.includes(what))),
+    });
+  }
+
+  if (!block.exhaustive) {
     walkOrder(ordering, rest, entered);
   }
 

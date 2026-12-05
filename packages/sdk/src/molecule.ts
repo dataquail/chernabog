@@ -239,14 +239,33 @@ const exitsOf = (
         ),
       );
 
-      const everyOutcome = Object.keys(block.outcomes).every((key) => key in (step.on ?? {}));
+      // Each outcome it doesn't route goes on to the steps after it, having
+      // done what a molecule's way out by it did; a block that may come to
+      // none of its outcomes goes on as it entered.
+      const unrouted = Object.keys(block.outcomes).filter((key) => !(key in (step.on ?? {})));
 
-      const past = Option.match(
-        Option.liftPredicate(block, () => block.exhaustive && everyOutcome),
-        { onNone: () => exitsOf(library, rest, entered, did), onSome: () => [] },
+      // Once for each different thing those outcomes do, not each outcome.
+      const doing = Arr.dedupeWith(
+        unrouted.map((outcome) => on(block.closesOn, outcome)),
+        (one, other) => one.toSorted().join("\n") === other.toSorted().join("\n"),
       );
 
-      return [...branches, ...past];
+      const past = [
+        ...doing.flatMap((closes) =>
+          exitsOf(library, rest, without(entered, closes), unique([...did, ...closes])),
+        ),
+        ...Arr.filter([0], () => !block.exhaustive).flatMap(() =>
+          exitsOf(library, rest, entered, did),
+        ),
+      ];
+
+      // A step that may not run leaves the way out as it was.
+      const skipped = Option.match(Option.fromUndefinedOr(step.if), {
+        onNone: (): ReadonlyArray<Exit> => [],
+        onSome: () => exitsOf(library, rest, open, closed),
+      });
+
+      return [...branches, ...past, ...skipped];
     },
   });
 };
@@ -687,6 +706,20 @@ export const compileFlow = (input: {
   readonly stages?: ReadonlyArray<string>;
 }): Result.Result<CompiledFlow, ReadonlyArray<FlowProblem>> => {
   const sdk = input.sdk ?? "@chernabog/sdk";
+
+  // A molecule document that names no molecule can't be reached, nor told
+  // apart from one the organism doesn't use: say so at its file.
+  const nameless = input.molecules
+    .filter((source) => Option.isNone(decodeName(source.contents)))
+    .map((source): FlowProblem => ({
+      origin: source.origin,
+      path: "molecule",
+      message: "names no molecule: give it `molecule: <name>`, the name a flow uses it by",
+    }));
+
+  if (nameless.length > 0) {
+    return Result.fail(nameless);
+  }
 
   return Result.flatMap(read(input.document), (document) =>
     Result.flatMap(reached(usesOf(document.steps), input.molecules), (found) =>
