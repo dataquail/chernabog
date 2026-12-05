@@ -1799,7 +1799,9 @@ describe("a document with a loop and lanes", () => {
   });
 
   test("refuses next outside a loop", () => {
-    expect(messages({ ...withSteps(implement, [{ next: {} }]), failureContext: {} })).toEqual([
+    const { failure: _, ...unscoped } = implement;
+
+    expect(messages({ ...withSteps(unscoped, [{ next: {} }]), failureContext: {} })).toEqual([
       "next means something only inside a repeat",
     ]);
   });
@@ -2769,6 +2771,34 @@ describe("a block's failure table", () => {
     });
 
     expect([complete.name, missing.name, stale.name]).toEqual(["complete", "missing", "stale"]);
+
+    // An atom lists every error it can raise, so a document is held to saying
+    // each, and none it can't.
+    const listed = Blocks.defineAtom({
+      ...pushing,
+      name: "listed",
+      raises: ["NeedsHuman", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
+    });
+
+    const unlisted = Blocks.defineAtom({
+      ...pushing,
+      name: "unlisted",
+      // @ts-expect-error -- the test: PushRejected is left out.
+      raises: ["NeedsHuman", "NothingCommitted", "Skip", "StepFailed"],
+    });
+
+    const empty = Blocks.defineAtom({
+      ...pushing,
+      name: "empty",
+      // @ts-expect-error -- the test: it raises five errors, and lists none.
+      raises: [],
+    });
+
+    expect([listed.raises, unlisted.name, empty.name]).toEqual([
+      ["NeedsHuman", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
+      "unlisted",
+      "empty",
+    ]);
   });
 });
 

@@ -227,8 +227,9 @@ const openAtReturns = (
 };
 
 // The contract a molecule's body adds up to, as the block its organism's
-// compile checks it as. Its failures pass through it, typed as its blocks
-// settled them; it decides nothing about them (ADR 25, decision 2).
+// compile checks it as. It raises what its blocks raise, passed through it
+// unsettled, and decides nothing about them: the step of its organism that
+// uses it says what each means (ADR 25, decision 2).
 const inferBlock = (document: MoleculeDocument, outcomes: ReadonlyArray<string>): Contract => {
   const inner = blocksOf(document.steps);
   const names = inner.map(([name]) => name);

@@ -528,6 +528,73 @@ steps:
     60_000,
   );
 
+  // The agent leaves its work uncommitted, so the push inside change.publish,
+  // inside implement.attempt, raises NeedsHuman.
+  const leavesUncommitted = () => {
+    const fake = queued();
+    fake.author.leaves.push("?? a.ts");
+
+    return fake;
+  };
+
+  effect(
+    "tells a person once of what a block inside a molecule raises",
+    () =>
+      Effect.gen(function* () {
+        const flow = (yield* loaded).default;
+        const run = yield* observe(flow, "implement", leavesUncommitted, IMPLEMENT_WORK_ITEM);
+
+        expect(run.status).toBe("needs-human");
+        expect(run.comments.filter((comment) => comment.includes("left uncommitted"))).toHaveLength(
+          1,
+        );
+      }),
+    60_000,
+  );
+
+  effect(
+    "names the block inside a molecule that failed, not only the molecule",
+    () =>
+      Effect.gen(function* () {
+        const sources = yield* layers;
+
+        const failing = sources.organism.replace(
+          "    failure: { NotFound: skip, NothingCommitted: person, PushRejected: person }",
+          "    failure: { NeedsHuman: fail, NotFound: skip, NothingCommitted: person, PushRejected: person }",
+        );
+
+        const flow = (yield* loadedFrom({ ...sources, organism: failing })).default;
+        const run = yield* observe(flow, "implement", leavesUncommitted, IMPLEMENT_WORK_ITEM);
+
+        expect(run.status).toBe("failed");
+        expect(run.summary).toContain("implement.attempt/change.publish/branch.push");
+      }),
+    60_000,
+  );
+
+  effect("refuses an error a scope names that nothing in it raises, or no error has", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      const misspelt = sources.organism.replace(
+        "failure: { NeedsHuman: person, Skip: skip, StepFailed: person }",
+        "failure: { NeedHuman: person, NeedsHuman: person, Skip: skip, StepFailed: person }",
+      );
+
+      const stale = sources.organism.replace(
+        "      questions:\n        as: asked\n",
+        "      questions:\n        as: asked\n        failure: { CiTimedOut: person }\n",
+      );
+
+      expect(problemsOf(sources, [], misspelt)).toContain(
+        "failure.NeedHuman: no error is named NeedHuman; did you mean NeedsHuman?",
+      );
+      expect(problemsOf(sources, [], stale)).toContain(
+        "steps[1].on.questions.failure.CiTimedOut: nothing here can raise CiTimedOut: its steps raise",
+      );
+    }),
+  );
+
   effect(
     "every node a run records is on the chart drawn from its plan",
     () =>
