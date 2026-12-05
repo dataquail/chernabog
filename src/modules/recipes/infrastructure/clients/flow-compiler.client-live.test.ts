@@ -5,6 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { effectAtHomeWith } from "../../../../../test/effect-test.ts";
 import { Exec } from "../../../../platform/exec.ts";
@@ -131,7 +132,7 @@ const checkout = (
     // @chernabog/recipes, as bun installs it, with the molecules it ships.
     yield* fs.symlink(
       path.join(modules, "..", "packages", "recipes"),
-      path.join(dir, "node_modules", "@chernabog", "recipes"),
+      path.join(dir, "node_modules", "@chernabog", "recipes@0"),
     );
 
     for (const [flow, text] of Object.entries(documents)) {
@@ -161,7 +162,7 @@ const compilingWithTsc = (script: string) =>
 
     const compiler = yield* FlowCompilerClient;
 
-    return yield* compiler.compile(root, "review");
+    return yield* compiler.compile(root, "review", {});
   }).pipe(Effect.provide(Layer.fresh(FlowCompilerClientLive)));
 
 const compiling = (
@@ -174,7 +175,7 @@ const compiling = (
     const root = yield* checkout(documents, options, stages);
     const compiler = yield* FlowCompilerClient;
 
-    return yield* compiler.compile(root, flow);
+    return yield* compiler.compile(root, flow, {});
   }).pipe(Effect.provide(Layer.fresh(FlowCompilerClientLive)));
 
 // What the repo's SDK finds across its flows of phases, with these documents
@@ -519,7 +520,7 @@ describe("FlowCompilerClientLive", () => {
 
         expect(yield* compiler.documents(root)).toEqual(["review"]);
 
-        const compiled = yield* compiler.compile(root, "review");
+        const compiled = yield* compiler.compile(root, "review", {});
 
         expect(Option.isNone(compiled.source)).toBe(true);
         expect(compiled.problems[0]?.message).toContain("review.yml");
@@ -787,7 +788,7 @@ describe("FlowCompilerClientLive's phases across the flows", () => {
         Option.liftPredicate(options, (each) => each.recipes),
         {
           onNone: () => ({}),
-          onSome: () => ({ "@chernabog/recipes": "^0.8.0" }),
+          onSome: () => ({ "@chernabog/recipes@0": "npm:@chernabog/recipes@^0" }),
         },
       );
 
@@ -809,7 +810,7 @@ describe("FlowCompilerClientLive's phases across the flows", () => {
 
   const compiledIn = (root: string) =>
     Effect.flatMap(FlowCompilerClient.use(Effect.succeed), (compiler) =>
-      compiler.compile(root, "implement"),
+      compiler.compile(root, "implement", {}),
     );
 
   atHome(
@@ -965,6 +966,106 @@ describe("FlowCompilerClientLive's phases across the flows", () => {
   );
 
   atHome(
+    "says the package majors the documents reach, before and after they're installed",
+    () =>
+      Effect.gen(function* () {
+        const compiler = yield* FlowCompilerClient;
+        const without = yield* organismCheckout({ typescript: false, recipes: false });
+        const with_ = yield* organismCheckout({ typescript: false, recipes: true });
+
+        expect(yield* compiler.aliasesReached(without)).toEqual(
+          Option.some({ aliases: ["@chernabog/recipes@0"], complete: true }),
+        );
+
+        // Uninstalled, what its molecules reach can't be seen.
+        yield* (yield* FileSystem.FileSystem).remove(
+          `${without}/.chernabog/node_modules/@chernabog/recipes@0`,
+        );
+
+        expect(yield* compiler.aliasesReached(without)).toEqual(
+          Option.some({ aliases: ["@chernabog/recipes@0"], complete: false }),
+        );
+        expect(yield* compiler.aliasesReached(with_)).toEqual(
+          Option.some({ aliases: ["@chernabog/recipes@0"], complete: true }),
+        );
+
+        yield* (yield* FileSystem.FileSystem).writeFileString(
+          `${with_}/.chernabog/documents/broken.yaml`,
+          "flow: broken\nsteps: [\n",
+        );
+
+        expect(yield* compiler.aliasesReached(with_)).toEqual(
+          Option.some({ aliases: ["@chernabog/recipes@0"], complete: false }),
+        );
+      }).pipe(Effect.provide(Layer.fresh(FlowCompilerClientLive))),
+    TIMEOUT,
+  );
+
+  atHome(
+    "records each package molecule's contract, and refuses one broken within its major",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* organismCheckout({ typescript: false, recipes: true });
+        const compiler = yield* FlowCompilerClient;
+
+        expect(yield* compiler.recordedContracts(root)).toEqual({});
+
+        const first = yield* compiler.compile(root, "implement", {});
+
+        expect(first.problems).toEqual([]);
+        expect(Object.keys(first.contracts)).toEqual([
+          "@chernabog/recipes/change.publish@0",
+          "@chernabog/recipes/implement.attempt@0",
+        ]);
+
+        yield* compiler.writeContracts(root, first.contracts);
+
+        // One line a molecule, beside their modules.
+        const written = yield* fs.readFileString(
+          `${root}/.chernabog/flows/molecules/contracts.json`,
+        );
+
+        expect(written.split("\n").length).toBe(5);
+        expect(yield* compiler.recordedContracts(root)).toEqual(first.contracts);
+
+        const recorded = yield* compiler.recordedContracts(root);
+
+        const publish = yield* Schema.decodeUnknownEffect(
+          Schema.Struct({
+            version: Schema.String,
+            contract: Schema.Record(Schema.String, Schema.Json),
+          }),
+        )(recorded["@chernabog/recipes/change.publish@0"]);
+
+        // As if the version recorded had one more outcome than this one.
+        const broken = yield* compiler.compile(root, "implement", {
+          ...recorded,
+          "@chernabog/recipes/change.publish@0": {
+            ...publish,
+            contract: {
+              ...publish.contract,
+              outcomes: { opened: "the pull request", closed: "it was closed" },
+            },
+          },
+        });
+
+        expect(broken.problems.map(({ file, path: at }) => [file, at])).toEqual([
+          [
+            ".chernabog/node_modules/@chernabog/recipes@0/molecules/change.publish.yaml",
+            "molecule",
+          ],
+        ]);
+        expect(broken.problems[0]?.message).toContain("outcome closed removed");
+
+        yield* compiler.writeContracts(root, {});
+
+        expect(yield* fs.exists(`${root}/.chernabog/flows/molecules/contracts.json`)).toBe(false);
+      }).pipe(Effect.provide(Layer.fresh(FlowCompilerClientLive))),
+    TIMEOUT,
+  );
+
+  atHome(
     "writes a molecule's module beside the flows, lists the generated ones, and removes one",
     () =>
       Effect.gen(function* () {
@@ -1004,7 +1105,8 @@ describe("FlowCompilerClientLive's phases across the flows", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const root = yield* organismCheckout({ typescript: false, recipes: false });
-        const pkg = `${root}/.chernabog/node_modules/@acme/molecules`;
+        // Installed by its alias, as a compile installs a major.
+        const pkg = `${root}/.chernabog/node_modules/@acme/molecules@1`;
 
         yield* fs.makeDirectory(pkg, { recursive: true });
 
@@ -1021,14 +1123,17 @@ describe("FlowCompilerClientLive's phases across the flows", () => {
 
         yield* fs.writeFileString(
           `${root}/.chernabog/package.json`,
-          printJson({ name: "demo", dependencies: { "@acme/molecules": "1.0.0" } }),
+          printJson({
+            name: "demo",
+            dependencies: { "@acme/molecules@1": "npm:@acme/molecules@^1" },
+          }),
         );
 
         const compiled = yield* compiledIn(root);
 
         expect(compiled.problems.map(({ file, path: at }) => [file, at])).toEqual([
           [
-            ".chernabog/node_modules/@acme/molecules/package.json",
+            ".chernabog/node_modules/@acme/molecules@1/package.json",
             "chernabog.molecules.acme.gone.file",
           ],
         ]);
@@ -1055,7 +1160,7 @@ describe("FlowCompilerClientLive's phases across the flows", () => {
           `export * from ${printJson(`${real}/index.ts`)};\nexport const Molecules = { compileFlow: "not a function" };\n`,
         );
 
-        const compiled = yield* (yield* FlowCompilerClient).compile(root, "review");
+        const compiled = yield* (yield* FlowCompilerClient).compile(root, "review", {});
 
         expect(compiled.problems).toEqual([]);
         expect(Option.isSome(compiled.source)).toBe(true);

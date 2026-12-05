@@ -16,6 +16,8 @@ import { ImportRecipesCommand } from "./commands/import-recipes.command.ts";
 import { importRecipesHandler } from "./commands/import-recipes.handler.ts";
 import { ScaffoldRepoCommand } from "./commands/scaffold-repo.command.ts";
 import { scaffoldRepoHandler } from "./commands/scaffold-repo.handler.ts";
+import { UpdateMoleculeAliasesCommand } from "./commands/update-molecule-aliases.command.ts";
+import { updateMoleculeAliasesHandler } from "./commands/update-molecule-aliases.handler.ts";
 import { UpdateRecipesCommand } from "./commands/update-recipes.command.ts";
 import { updateRecipesHandler } from "./commands/update-recipes.handler.ts";
 import { UpgradeRepoCommand } from "./commands/upgrade-repo.command.ts";
@@ -28,6 +30,7 @@ export const recipesCommandGroup = Command.group(
   EjectRecipeCommand,
   ImportRecipesCommand,
   ScaffoldRepoCommand,
+  UpdateMoleculeAliasesCommand,
   UpdateRecipesCommand,
   UpgradeRepoCommand,
 );
@@ -39,6 +42,7 @@ const RecipesCommandHandlersLive = Command.handlersOf(recipesCommandGroup, {
   EjectRecipeCommand: (payload) => ejectRecipeHandler(payload),
   ImportRecipesCommand: (payload) => importRecipesHandler(payload),
   ScaffoldRepoCommand: (payload) => scaffoldRepoHandler(payload),
+  UpdateMoleculeAliasesCommand: (payload) => updateMoleculeAliasesHandler(payload),
   UpdateRecipesCommand: (payload) => updateRecipesHandler(payload),
   UpgradeRepoCommand: (payload) => upgradeRepoHandler(payload),
 });

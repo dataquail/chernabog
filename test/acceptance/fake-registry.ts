@@ -3,7 +3,11 @@
 // @chernabog/recipes is packed from packages/recipes/, at 0.1.0 and at 0.2.0,
 // which changes the implement recipe; @acme/recipes, a company's own
 // package, answers only with its token, at 1.0.0 and at 2.0.0, which is
-// written for an SDK the repo doesn't have. @chernabog/sdk is packed from
+// written for an SDK the repo doesn't have. acme-ci ships molecules alone
+// (ADR 25, decision 7): implement.attempt and change.publish, as
+// @chernabog/recipes has them, at 2.0.0 and 3.0.0, and, once a test releases
+// them, 2.1.0, which changes their bodies alone, and 2.2.0, which breaks
+// change.publish's contract within the major. @chernabog/sdk is packed from
 // packages/sdk/, as the version released with this binary: each snapshot
 // installs it and runs it. @chernabog/core and effect are stubs holding only
 // their package.json: the loader always substitutes the binary's own copies,
@@ -112,6 +116,33 @@ const acmeRecipes = (version: string, sdkRange: string): Release => ({
   files: { "flows/deploy.ts": ACME_DEPLOY, "prompts/deploy.md": "Deploy {{repo}}.\n" },
 });
 
+// A package of molecules alone, as @chernabog/recipes has them, changed.
+const acmeCi = (version: string, change: (text: string) => string = (text) => text): Release => ({
+  manifest: {
+    name: "acme-ci",
+    version,
+    chernabog: {
+      recipes: {},
+      molecules: {
+        "implement.attempt": {
+          description: "Implements the issue and opens the change",
+          file: "molecules/implement.attempt.yaml",
+        },
+        "change.publish": {
+          description: "Checks, pushes and opens the change",
+          file: "molecules/change.publish.yaml",
+        },
+      },
+    },
+  },
+  files: Object.fromEntries(
+    Object.entries(filesUnder(RECIPES, "molecules")).map(([path, text]) => [path, change(text)]),
+  ),
+});
+
+// acme-ci's releases a registry holds back until a test releases them.
+const UNRELEASED: ReadonlyArray<string> = ["acme-ci@2.1.0", "acme-ci@2.2.0"];
+
 const PACKAGES = {
   "@chernabog/recipes": {
     "0.1.0": officialRecipes("0.1.0", () => {}),
@@ -123,6 +154,20 @@ const PACKAGES = {
     "1.0.0": acmeRecipes("1.0.0", `^${RELEASED_SDK}`),
     // Written for an SDK older than the repo's.
     "2.0.0": acmeRecipes("2.0.0", "^0.5.0"),
+  },
+  "acme-ci": {
+    "2.0.0": acmeCi("2.0.0"),
+    // The question's binding renamed: a body changed, its contract not.
+    "2.1.0": acmeCi("2.1.0", (text) =>
+      text
+        .replace("as: asked", "as: questioned")
+        .replace("outcome: asked }", "outcome: questioned }"),
+    ),
+    // The local gate dropped, whose step names its callers' journals keep.
+    "2.2.0": acmeCi("2.2.0", (text) =>
+      text.replace("  - id: gate\n    use: gate.local\n    in: { worktree: input.worktree }\n", ""),
+    ),
+    "3.0.0": acmeCi("3.0.0"),
   },
   "@chernabog/sdk": { [RELEASED_SDK]: workspaceSdk() },
   "@chernabog/core": { [BUNDLED_CORE]: stub("@chernabog/core", BUNDLED_CORE) },
@@ -197,11 +242,14 @@ export type FakeRegistry = {
   readonly url: string;
   // The packages each request asked for, with the token it carried.
   readonly requests: Array<string>;
+  // Publishes a version held back, as `name@version`.
+  readonly release: (version: string) => void;
   readonly stop: () => Promise<void>;
 };
 
 export const startFakeRegistry = (): FakeRegistry => {
   const requests: Array<string> = [];
+  const held = new Set(UNRELEASED);
 
   let port = 0;
 
@@ -231,7 +279,10 @@ export const startFakeRegistry = (): FakeRegistry => {
         return new Response("{}", { status: 404 });
       }
 
-      const versions: Readonly<Record<string, Release>> = found.value;
+      const versions: Readonly<Record<string, Release>> = Record.filter(
+        found.value,
+        (_, version) => !held.has(`${name}@${version}`),
+      );
 
       if (name.startsWith("@acme/") && token !== `Bearer ${ACME_TOKEN}`) {
         return new Response("{}", { status: 401 });
@@ -280,6 +331,9 @@ export const startFakeRegistry = (): FakeRegistry => {
   return {
     url: `http://localhost:${String(port)}/`,
     requests,
+    release: (version) => {
+      held.delete(version);
+    },
     stop: () => server.stop(true),
   };
 };

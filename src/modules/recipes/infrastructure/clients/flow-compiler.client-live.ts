@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import YAML from "yaml";
@@ -29,13 +30,16 @@ import {
 } from "../../../../platform/flow-loader.ts";
 import { bunExecutable } from "../../../../platform/self.ts";
 import {
+  type AliasesReached,
   type CompiledDocument,
   DocumentProblem,
   FlowCompilerClient,
   type GeneratedModule,
   PhaseGap,
+  type RecordedContracts,
 } from "../../domain/ports/clients/flow-compiler.client.ts";
 import { RecipeFilesFailed } from "../../domain/recipe/recipe.errors.ts";
+import { aliasesIn, decodeRepoManifest } from "../../domain/recipe/repo-manifest.value-object.ts";
 
 const DOCUMENT = /^(.+)\.ya?ml$/;
 
@@ -49,14 +53,14 @@ const moleculesOf = (root: string) => `${root}/.chernabog/molecules`;
 // Where a compile writes the molecules' modules, beside the flows that import them.
 const modulesOf = (root: string) => `${root}/.chernabog/flows/molecules`;
 
+// The contracts a compile recorded of the package molecules the flows reach,
+// beside their modules.
+const contractsOf = (root: string) => `${modulesOf(root)}/contracts.json`;
+
+const ContractsText = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
+
 // How a molecule's generated module starts, which says a compile wrote it.
 const GENERATED_MODULE = "// Generated from the molecule ";
-
-const DependencyNames = Schema.fromJsonString(
-  Schema.Struct({
-    dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  }),
-);
 
 const InstalledPackage = Schema.fromJsonString(RecipePackageManifest);
 
@@ -161,9 +165,6 @@ export const positionOf = (text: string, path: string) => {
     },
   });
 };
-
-// The major of a version, which a flow names a package's molecules by.
-const majorOf = (version: string) => Number(version.split(".")[0] ?? "0");
 
 // A package's molecule is the one its package.json lists it as.
 const namedAs = (pkg: string, listed: string, file: MoleculeFile) =>
@@ -438,26 +439,29 @@ export const FlowCompilerClientLive = Layer.effect(
         return read.flatMap(Option.toArray);
       });
 
-    // The molecules each package .chernabog/package.json depends on lists
-    // under chernabog.molecules, as installed, by its path there.
+    // The molecules of each package major .chernabog/package.json installs
+    // by an alias (ADR 25, decision 7), as its package.json lists them under
+    // chernabog.molecules, by its path there.
     const packagedMolecules = (root: string) =>
       Effect.gen(function* () {
         const manifest = yield* readIfThere(`${root}/.chernabog/package.json`);
 
-        const names = Option.match(
-          Option.flatMap(manifest, Schema.decodeUnknownOption(DependencyNames)),
-          {
-            onNone: () => [],
-            onSome: (found) => Object.keys(found.dependencies ?? {}).toSorted(),
-          },
+        const aliases = Option.match(
+          Option.flatMap(manifest, (text) => Result.getSuccess(decodeRepoManifest(text))),
+          { onNone: () => [], onSome: aliasesIn },
         );
 
-        const read = yield* Effect.forEach(names, (name) =>
+        const read = yield* Effect.forEach(aliases, ({ alias, major, package: pkg }) =>
           Effect.gen(function* () {
-            const directory = `${root}/.chernabog/node_modules/${name}`;
+            const directory = `${root}/.chernabog/node_modules/${alias}`;
 
             const text = yield* readIfThere(`${directory}/package.json`);
-            const installed = Option.flatMap(text, Schema.decodeUnknownOption(InstalledPackage));
+
+            const installed = Option.filter(
+              Option.flatMap(text, Schema.decodeUnknownOption(InstalledPackage)),
+              // What bun installed there is the package the alias names.
+              (found) => found.name === pkg,
+            );
 
             // A package that lists molecules in a way chernabog can't read
             // says so, rather than seeming to have none.
@@ -468,7 +472,7 @@ export const FlowCompilerClientLive = Layer.effect(
               return [
                 Result.fail(
                   packageProblem(
-                    name,
+                    alias,
                     "chernabog",
                     "lists molecules chernabog can't read: each is a description and a file under molecules/",
                   ),
@@ -485,7 +489,7 @@ export const FlowCompilerClientLive = Layer.effect(
                   scope: {
                     kind: "package" as const,
                     package: found.name,
-                    major: majorOf(found.version),
+                    major,
                     version: found.version,
                   },
                 })),
@@ -495,7 +499,7 @@ export const FlowCompilerClientLive = Layer.effect(
               Effect.map(
                 moleculeFile(
                   `${directory}/${entry.file}`,
-                  `.chernabog/node_modules/${name}/${entry.file}`,
+                  `.chernabog/node_modules/${alias}/${entry.file}`,
                   scope,
                 ),
                 (file) =>
@@ -504,12 +508,12 @@ export const FlowCompilerClientLive = Layer.effect(
                     onNone: () =>
                       Result.fail(
                         packageProblem(
-                          name,
+                          alias,
                           `chernabog.molecules.${molecule}.file`,
                           `lists ${entry.file} for ${molecule}, which the package doesn't have`,
                         ),
                       ),
-                    onSome: (each) => Result.flatMap(each, (one) => namedAs(name, molecule, one)),
+                    onSome: (each) => Result.flatMap(each, (one) => namedAs(pkg, molecule, one)),
                   }),
               ),
             );
@@ -632,7 +636,7 @@ export const FlowCompilerClientLive = Layer.effect(
         return Option.some(yield* Schema.decodeUnknownEffect(PhaseGaps)(gaps));
       }).pipe(Effect.mapError(failed));
 
-    const compile = (root: string, flow: string) =>
+    const compile = (root: string, flow: string, recorded: RecordedContracts) =>
       Effect.gen(function* () {
         const { file, twice } = yield* fileOf(root, flow);
         const shown = `.chernabog/documents/${file.split("/").at(-1) ?? ""}`;
@@ -649,6 +653,8 @@ export const FlowCompilerClientLive = Layer.effect(
           modules: [],
           problems,
           typeChecked: false,
+          contracts: {},
+          grown: [],
         });
 
         if (twice) {
@@ -754,6 +760,7 @@ export const FlowCompilerClientLive = Layer.effect(
                   contents: each,
                   scope,
                 })),
+                recorded,
                 sdk: "@chernabog/sdk",
                 stages,
               }),
@@ -765,6 +772,13 @@ export const FlowCompilerClientLive = Layer.effect(
         }
 
         const { flow: source, modules } = generated.success;
+
+        // What a compile records of its package molecules' contracts, and
+        // where one only grew; none from an SDK whose molecules have no majors.
+        const held = {
+          contracts: generated.success.contracts ?? {},
+          grown: (generated.success.notices ?? []).map(placed),
+        };
 
         // Where each module's molecule is, for a type problem in it.
         const byOrigin = new Map(molecules.map((each) => [each.origin, each]));
@@ -785,7 +799,13 @@ export const FlowCompilerClientLive = Layer.effect(
         const tsc = yield* findTsc(root);
 
         if (Option.isNone(tsc)) {
-          return { source: Option.some(source), modules, problems: [], typeChecked: false };
+          return {
+            source: Option.some(source),
+            modules,
+            problems: [],
+            typeChecked: false,
+            ...held,
+          };
         }
 
         const { found, notChecked } = yield* typeProblems(root, tsc.value, source, modules);
@@ -837,10 +857,106 @@ export const FlowCompilerClientLive = Layer.effect(
             ),
             // These are what the check of its types found.
             typeChecked: true,
+            contracts: {},
+            grown: [],
           };
         }
 
-        return { source: Option.some(source), modules, problems: [], typeChecked: true };
+        return {
+          source: Option.some(source),
+          modules,
+          problems: [],
+          typeChecked: true,
+          ...held,
+        };
+      }).pipe(Effect.mapError(failed));
+
+    // The package majors the documents reach through the molecules
+    // installed, by the repo's SDK; none from one whose molecules have no
+    // majors. A document that won't read reaches nothing: compiling it says why.
+    const aliasesReached = (root: string) =>
+      Effect.gen(function* () {
+        const flows = yield* documents(root);
+        const compose = yield* loadRepoSdk(`${root}/.chernabog`);
+
+        const reach = Option.flatMap(compose.molecules, (compiler) =>
+          Option.fromUndefinedOr(compiler.aliasesReached),
+        );
+
+        if (Option.isNone(reach)) {
+          return Option.none<AliasesReached>();
+        }
+
+        const contents = yield* Effect.forEach(flows, (flow) =>
+          Effect.gen(function* () {
+            const { file } = yield* fileOf(root, flow);
+
+            const parsed = YAML.parseDocument(yield* fs.readFileString(file), {
+              prettyErrors: false,
+            });
+
+            return Option.flatMap(
+              Option.liftPredicate(parsed, (each) => each.errors.length === 0),
+              (each) => Schema.decodeUnknownOption(Schema.Json)(each.toJS()),
+            );
+          }),
+        );
+
+        const { files: molecules, problems } = yield* moleculeFiles(root);
+
+        const aliases = reach.value(
+          contents.flatMap(Option.toArray),
+          molecules.map(({ contents: each, origin, scope }) => ({
+            origin,
+            contents: each,
+            scope,
+          })),
+        );
+
+        const installed = yield* Effect.forEach(aliases, (alias) =>
+          fs.exists(`${root}/.chernabog/node_modules/${alias}/package.json`),
+        );
+
+        return Option.some<AliasesReached>({
+          aliases,
+          // What a document or molecule that won't read reaches isn't known,
+          // nor what a major not installed reaches through its molecules.
+          complete:
+            contents.every(Option.isSome) && problems.length === 0 && installed.every(Boolean),
+        });
+      }).pipe(Effect.mapError(failed));
+
+    const recordedContracts = (root: string) =>
+      Effect.gen(function* () {
+        const text = yield* readIfThere(contractsOf(root));
+
+        return yield* Option.match(text, {
+          onNone: () => Effect.succeed<RecordedContracts>({}),
+          onSome: (found) => Schema.decodeEffect(ContractsText)(found),
+        });
+      }).pipe(Effect.mapError(failed));
+
+    // One molecule a line, so a change to one is a one-line diff.
+    const writeContracts = (root: string, contracts: RecordedContracts) =>
+      Effect.gen(function* () {
+        const entries = Object.entries(contracts).toSorted(([one], [other]) =>
+          Order.String(one, other),
+        );
+
+        if (entries.length === 0) {
+          if (yield* fs.exists(contractsOf(root))) {
+            yield* fs.remove(contractsOf(root));
+          }
+
+          return;
+        }
+
+        yield* fs.makeDirectory(modulesOf(root), { recursive: true });
+
+        yield* fs.writeFileString(
+          contractsOf(root),
+          `{\n${entries.map(([name, contract]) => `  ${printJson(name)}: ${printJson(contract)}`).join(",\n")}\n}\n`,
+        );
       }).pipe(Effect.mapError(failed));
 
     return FlowCompilerClient.of({
@@ -856,6 +972,12 @@ export const FlowCompilerClientLive = Layer.effect(
       phaseGaps,
 
       compile,
+
+      aliasesReached,
+
+      recordedContracts,
+
+      writeContracts,
 
       written: (root, flow) =>
         Effect.gen(function* () {

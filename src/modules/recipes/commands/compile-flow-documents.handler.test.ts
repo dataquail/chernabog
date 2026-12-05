@@ -2,11 +2,24 @@ import { PassThroughUnitOfWork } from "@effect-server-utils/unit-of-work/testing
 import { describe, expect } from "bun:test";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 
 import { effect } from "../../../../test/effect-test.ts";
-import { DocumentProblem, PhaseGap } from "../domain/ports/clients/flow-compiler.client.ts";
+import {
+  DocumentProblem,
+  PhaseGap,
+  type RecordedContracts,
+} from "../domain/ports/clients/flow-compiler.client.ts";
 import { RecipeFilesFailed } from "../domain/recipe/recipe.errors.ts";
+import { decodeRepoManifest } from "../domain/recipe/repo-manifest.value-object.ts";
+import { ChernabogDirClientFake } from "../infrastructure/clients/chernabog-dir.client-fake.ts";
 import { FlowCompilerClientFake } from "../infrastructure/clients/flow-compiler.client-fake.ts";
+import {
+  type FakeRegistry,
+  RecipePackagesClientFake,
+} from "../infrastructure/clients/recipe-packages.client-fake.ts";
+import { AliasesChanged } from "./compile-flow-documents.command.ts";
 import { compileFlowDocumentsHandler } from "./compile-flow-documents.handler.ts";
 
 const compiling = (
@@ -17,7 +30,20 @@ const compiling = (
   modules,
   problems: [],
   typeChecked: true,
+  contracts: {},
+  grown: [],
 });
+
+// The checkout's .chernabog/ files, and the packages it installs from this
+// registry, at the versions `locked` keeps for its aliases.
+const checkout = (
+  files: Record<string, string> = {},
+  registry: FakeRegistry = {},
+  locked = new Map<string, string>(),
+) => [ChernabogDirClientFake(files), RecipePackagesClientFake(registry, files, false, locked)];
+
+// Where the fake keeps the contracts a compile recorded.
+type ContractsStore = { current: RecordedContracts };
 
 const problem = new DocumentProblem({
   file: ".chernabog/documents/bad.yaml",
@@ -30,7 +56,14 @@ const problem = new DocumentProblem({
 const documents = {
   good: compiling("flow good"),
   same: compiling("flow same"),
-  bad: { source: Option.none<string>(), modules: [], problems: [problem], typeChecked: false },
+  bad: {
+    source: Option.none<string>(),
+    modules: [],
+    problems: [problem],
+    typeChecked: false,
+    contracts: {},
+    grown: [],
+  },
 };
 
 const outcomes = (names: ReadonlyArray<string>, check: boolean, files: Map<string, string>) =>
@@ -39,7 +72,11 @@ const outcomes = (names: ReadonlyArray<string>, check: boolean, files: Map<strin
       flows: compiled.flows.map((flow) => [flow.flow, flow.outcome] as const),
       unknown: compiled.unknown,
     })),
-    Effect.provide([FlowCompilerClientFake(documents, files), PassThroughUnitOfWork]),
+    Effect.provide([
+      FlowCompilerClientFake(documents, files),
+      PassThroughUnitOfWork,
+      ...checkout(),
+    ]),
   );
 
 // Files as the fake writes them, in the order it writes them.
@@ -121,6 +158,7 @@ describe("compileFlowDocumentsHandler", () => {
       Effect.provide([
         FlowCompilerClientFake(documents, new Map(), Effect.succeed(gaps)),
         PassThroughUnitOfWork,
+        ...checkout(),
       ]),
     );
 
@@ -147,7 +185,11 @@ describe("compileFlowDocumentsHandler", () => {
     files: Map<string, string>,
   ) =>
     compileFlowDocumentsHandler({ root: "/repo", names: [], check }).pipe(
-      Effect.provide([FlowCompilerClientFake(compiled, files, failing), PassThroughUnitOfWork]),
+      Effect.provide([
+        FlowCompilerClientFake(compiled, files, failing),
+        PassThroughUnitOfWork,
+        ...checkout(),
+      ]),
     );
 
   effect("still compiles when the check across flows fails, saying nothing of phases", () =>
@@ -191,7 +233,11 @@ describe("compileFlowDocumentsHandler", () => {
     files: Map<string, string>,
   ) =>
     compileFlowDocumentsHandler({ root: "/repo", names, check }).pipe(
-      Effect.provide([FlowCompilerClientFake(compiled, files), PassThroughUnitOfWork]),
+      Effect.provide([
+        FlowCompilerClientFake(compiled, files),
+        PassThroughUnitOfWork,
+        ...checkout(),
+      ]),
     );
 
   effect("writes the modules of the molecules a flow uses beside it", () =>
@@ -316,6 +362,212 @@ describe("compileFlowDocumentsHandler", () => {
       yield* compiledOver({ implement: overMolecules.implement }, [], false, files);
 
       expect(files.order).toEqual(["molecules/attempt.ts", "molecules/publish.ts", "implement"]);
+    }),
+  );
+
+  const MANIFEST = "/repo/.chernabog/package.json";
+
+  const manifestText = Schema.encodeSync(
+    Schema.fromJsonString(
+      Schema.Struct({ dependencies: Schema.Record(Schema.String, Schema.String) }),
+    ),
+  );
+
+  const RELEASE = { recipes: {}, files: {} };
+
+  const REGISTRY: FakeRegistry = {
+    "acme-ci": { "2.0.0": RELEASE, "2.3.1": RELEASE, "3.0.0": RELEASE },
+  };
+
+  const withAliasesReached = (
+    aliases: ReadonlyArray<string>,
+    check: boolean,
+    files: Record<string, string>,
+    locked: Map<string, string>,
+    complete = true,
+  ) =>
+    compileFlowDocumentsHandler({ root: "/repo", names: [], check }).pipe(
+      Effect.provide([
+        FlowCompilerClientFake({ good: compiling("flow good") }, new Map(), Effect.succeedNone, {
+          aliases: () => Option.some({ aliases, complete }),
+        }),
+        PassThroughUnitOfWork,
+        ...checkout(files, REGISTRY, locked),
+      ]),
+    );
+
+  effect("installs an alias for each package major the flows reach, and drops the rest", () =>
+    Effect.gen(function* () {
+      const files = {
+        [MANIFEST]: manifestText({
+          dependencies: { "@chernabog/sdk": "0.9.0", "old@1": "npm:old@^1" },
+        }),
+      };
+
+      const locked = new Map<string, string>();
+      const compiled = yield* withAliasesReached(["acme-ci@2"], false, files, locked);
+
+      expect(compiled.aliases).toEqual(
+        AliasesChanged.make({
+          added: ["acme-ci@2"],
+          removed: ["old@1"],
+          outcome: "installed",
+          complete: true,
+        }),
+      );
+      expect(Result.getOrThrow(decodeRepoManifest(files[MANIFEST])).dependencies).toEqual({
+        "@chernabog/sdk": "0.9.0",
+        "acme-ci@2": "npm:acme-ci@^2",
+      });
+      // Installed at the newest release within its major.
+      expect(locked.get("acme-ci@2")).toBe("2.3.1");
+
+      const again = yield* withAliasesReached(["acme-ci@2"], false, files, locked);
+
+      expect(again.aliases).toBeUndefined();
+    }),
+  );
+
+  effect("when checking, changes no alias, and says which it would", () =>
+    Effect.gen(function* () {
+      const text = manifestText({ dependencies: { "@chernabog/sdk": "0.9.0" } });
+      const files = { [MANIFEST]: text };
+      const compiled = yield* withAliasesReached(["acme-ci@3"], true, files, new Map());
+
+      expect(compiled.aliases).toEqual(
+        // What acme-ci@3 reaches, uninstalled, it can't see.
+        AliasesChanged.make({
+          added: ["acme-ci@3"],
+          removed: [],
+          outcome: "stale",
+          complete: false,
+        }),
+      );
+      expect(files[MANIFEST]).toBe(text);
+    }),
+  );
+
+  effect("drops no alias while a document or molecule won't read", () =>
+    Effect.gen(function* () {
+      const files = {
+        [MANIFEST]: manifestText({ dependencies: { "acme-ci@2": "npm:acme-ci@^2" } }),
+      };
+
+      const compiled = yield* withAliasesReached([], false, files, new Map(), false);
+
+      expect(compiled.aliases).toBeUndefined();
+      expect(Result.getOrThrow(decodeRepoManifest(files[MANIFEST])).dependencies).toEqual({
+        "acme-ci@2": "npm:acme-ci@^2",
+      });
+    }),
+  );
+
+  // A checkout where each alias installed reaches one more major.
+  const neverSettling = () => {
+    const files = { [MANIFEST]: manifestText({ dependencies: {} }) };
+    let round = 0;
+
+    return compileFlowDocumentsHandler({ root: "/repo", names: [], check: false }).pipe(
+      Effect.flip,
+      Effect.provide([
+        // Each install reaches one more major.
+        FlowCompilerClientFake({ good: compiling("flow good") }, new Map(), Effect.succeedNone, {
+          aliases: () => {
+            round += 1;
+
+            return Option.some({
+              aliases: Array.from({ length: round }, (_, at) => `acme-ci@${String(at)}`),
+              complete: true,
+            });
+          },
+        }),
+        PassThroughUnitOfWork,
+        ...checkout(files, REGISTRY),
+      ]),
+    );
+  };
+
+  effect("fails, naming the aliases, when installing them never settles", () =>
+    Effect.gen(function* () {
+      const failed = yield* neverSettling();
+
+      expect(failed.message).toContain("never settled");
+      expect(failed.message).toContain("acme-ci@8");
+    }),
+  );
+
+  const contract = (about: string) => ({ version: "2.0.0", contract: { about } });
+
+  const grownProblem = new DocumentProblem({
+    file: ".chernabog/node_modules/acme-ci@2/molecules/publish.yaml",
+    line: 1,
+    column: 1,
+    path: "molecule",
+    message:
+      "acme-ci/publish@2 grew its contract, from 2.0.0 to 2.1.0: it is described differently",
+  });
+
+  const overContracts = {
+    good: {
+      ...compiling("flow good"),
+      contracts: { "acme-ci/publish@2": contract("now") },
+      grown: [grownProblem],
+    },
+    same: compiling("flow same"),
+  };
+
+  const recording = (
+    names: ReadonlyArray<string>,
+    check: boolean,
+    recorded: ContractsStore,
+    compiledWith = new Map<string, RecordedContracts>(),
+  ) =>
+    compileFlowDocumentsHandler({ root: "/repo", names, check }).pipe(
+      Effect.provide([
+        FlowCompilerClientFake(overContracts, new Map(), Effect.succeedNone, {
+          recorded,
+          compiledWith,
+        }),
+        PassThroughUnitOfWork,
+        ...checkout(),
+      ]),
+    );
+
+  effect("records the contracts the flows reach, and says where one grew", () =>
+    Effect.gen(function* () {
+      const recorded: ContractsStore = {
+        current: { "old/gone@1": contract("old") },
+      };
+
+      const compiledWith = new Map<string, RecordedContracts>();
+      const compiled = yield* recording([], false, recorded, compiledWith);
+
+      // Each compile is held to what was recorded before it.
+      expect(compiledWith.get("good")).toEqual({ "old/gone@1": contract("old") });
+      expect(compiled.contracts).toBe("wrote");
+      expect(compiled.grown).toEqual([grownProblem]);
+      // Every document compiled, so a contract nothing reaches is dropped.
+      expect(recorded.current).toEqual({ "acme-ci/publish@2": contract("now") });
+
+      expect((yield* recording([], false, recorded)).contracts).toBe("unchanged");
+    }),
+  );
+
+  effect("keeps the contracts of flows not compiled, and writes none when checking", () =>
+    Effect.gen(function* () {
+      const recorded: ContractsStore = {
+        current: { "old/kept@1": contract("old") },
+      };
+
+      expect((yield* recording(["good"], true, recorded)).contracts).toBe("stale");
+      expect(recorded.current).toEqual({ "old/kept@1": contract("old") });
+
+      yield* recording(["good"], false, recorded);
+
+      expect(recorded.current).toEqual({
+        "acme-ci/publish@2": contract("now"),
+        "old/kept@1": contract("old"),
+      });
     }),
   );
 });

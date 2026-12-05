@@ -192,6 +192,7 @@ export const updateRecipesHandler = Effect.fn("updateRecipesHandler")(
     );
 
     const moves = yield* movePackages(root, before.manifest, sdk);
+
     const installed = yield* packages.installed(root);
     // bun rewrote package.json if it installed anything, so it's read again.
     const { manifest, text } = yield* readManifest(root);

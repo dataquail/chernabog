@@ -801,7 +801,7 @@ outcomes:
   handed: the hand-off
 steps:
   - id: attempt
-    use: "${ATTEMPT}"
+    use: ./implement.attempt
     in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
     on:
       questions:
@@ -836,7 +836,7 @@ steps:
       );
 
       expect(problemsOf({ ...sources, molecules: chosen }, [])).toContain(
-        `${ATTEMPT} can come to opened, and this doesn't say what then`,
+        "@chernabog/recipes/implement.attempt@0 can come to opened, and this doesn't say what then",
       );
     }),
   );
@@ -854,7 +854,7 @@ steps:
 
       expect(fallsThrough).not.toBe(sources.organism);
       expect(problemsOf(sources, [], fallsThrough)).toContain(
-        `${ATTEMPT} can come to opened, and this doesn't say what then`,
+        "@chernabog/recipes/implement.attempt@0 can come to opened, and this doesn't say what then",
       );
     }),
   );

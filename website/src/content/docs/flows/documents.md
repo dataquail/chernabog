@@ -483,7 +483,7 @@ A molecule comes from one of two places, and its name says which:
 
 So a package's molecule and the repo's never share a name, nor two packages'. Two files a flow would use by one name, two of the repo's own, are refused, naming both.
 
-`chernabog recipes compile` compiles the molecules a document reaches, nested ones too, then the document. It writes each molecule's module to `.chernabog/flows/molecules/<name>.ts`, which the flow file imports. A problem in a molecule is reported at its line in the molecule's file, a type problem included. A flow is out of date when one of its molecules' modules is. Compiling one document that changes a module several flows share compiles the other documents that import it too, and says why. A module a flow file with no document imports counts as used. A compile of every document, all without problems, removes the modules no flow uses any more, but only files it generated.
+`chernabog recipes compile` compiles the molecules a document reaches, nested ones too, then the document. It writes each molecule's module to `.chernabog/flows/molecules/`, named from the name a flow uses it by (`acme-ci+change.publish@2.ts`, or `deploy.smoke.ts` for the repo's own), which the flow file imports. A problem in a molecule is reported at its line in the molecule's file, a type problem included. A flow is out of date when one of its molecules' modules is. Compiling one document that changes a module several flows share compiles the other documents that import it too, and says why. A module a flow file with no document imports counts as used. A compile of every document, all without problems, removes the modules no flow uses any more, but only files it generated.
 
 ### Majors
 
@@ -492,6 +492,18 @@ A molecule's package releases fixes with semver, and a flow names the major it w
 The flow's plan records each molecule it reaches, at each major: the version it resolved to, a hash of its contract (its inputs and their types, its outcomes, what each leaves to do, the subjects it suits, what it raises and its step names) and a hash of its body (its steps, and the body hashes of the molecules it uses). The plan's hash covers the flow and those body hashes, so a fix to a molecule is a new plan of exactly the flows that use it, which `chernabog trust` shows before the daemon runs it, and a release that changes no body is the same plan. Chernabog keeps each plan once, by its hash, so a plan it already has goes on naming the version and contract hash of the first release it saw with that body; `.chernabog/bun.lock` says which release a flow compiles from now.
 
 A contract may grow within a major, never break. A new outcome a caller needn't route, an error it no longer raises, or a new description grows it. A new input, an input of another type, an outcome gone or one a caller must now route, a new error, new step names, or something new it leaves to do breaks it, and a change like that is released as a new major.
+
+`chernabog recipes compile` installs each major a flow reaches as an npm alias in `.chernabog/package.json`, `"acme-ci@2": "npm:acme-ci@^2"`, and removes an alias no flow reaches any more, once every document and molecule reads. bun installs and locks them, so `.chernabog/bun.lock` says which version of each major a flow compiles from. With `--check` it changes and installs nothing, and fails when an alias is missing or left over; what an alias not yet installed reaches it can't see, and it says so.
+
+A compile records the contract of each package molecule the flows reach, by name and major, in `.chernabog/flows/molecules/contracts.json`, one line each; commit it with the flows. The next compile holds each major to its recorded contract. A release that breaks it fails the compile, naming the molecule, the two versions and each change:
+
+```
+.chernabog/node_modules/acme-ci@2/molecules/change.publish.yaml:4:11: molecule: acme-ci/change.publish@2 changed its contract within major 2, from 2.1.0 to 2.2.0: its step names changed, from local-gate, open-pull-request, push to open-pull-request, push. A change like this is released as major 3
+```
+
+A contract that only grew compiles, with a note naming each change, and the record moves to the new version. A molecule's own repo, `./name`, has no record: its contract changes with its callers, in one commit. If you accept a break anyway (the package was never released, say), delete the molecule's line from `contracts.json` and compile again.
+
+`chernabog recipes update` moves each major's alias to the newest release within it, then compiles every document: a fix rewrites the flows that use it, and a contract that grew is noted. A release that brings a problem the documents didn't have before, a break among them, is refused: `.chernabog/package.json` and `bun.lock` go back to where they were, the update names the problems and fails. A problem the documents had already is shown and fails nothing.
 
 A molecule never ends a run, parks, says what an error means or loops: its caller does. A run records a step inside a molecule under its call, `attempt/published/gate`. The dashboard draws a step that uses a molecule as one box, in the state the molecule came back in, with a toggle that opens it into a frame of the molecule's steps; a run's page opens it while the run is in it or failed in it, so the step it's at shows.
 

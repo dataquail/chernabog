@@ -698,6 +698,30 @@ export const doctor = Effect.gen(function* () {
           "chernabog recipes compile removes it",
         );
       }
+
+      // The aliases of the package majors the flows reach, and the record of
+      // their contracts, as compile --check says of them.
+      for (const aliases of Option.toArray(
+        Option.filter(
+          Option.fromUndefinedOr(compiled.success.aliases),
+          (each) => each.outcome === "stale",
+        ),
+      )) {
+        warn(
+          `${name}: .chernabog/package.json's aliases aren't the package majors the flows reach (${[
+            ...aliases.added.map((alias) => `${alias} missing`),
+            ...aliases.removed.map((alias) => `${alias} unused`),
+          ].join(", ")})`,
+          "chernabog recipes compile adds and removes them",
+        );
+      }
+
+      if (compiled.success.contracts === "stale") {
+        warn(
+          `${name}: .chernabog/flows/molecules/contracts.json isn't the contracts of the package molecules the flows reach`,
+          "chernabog recipes compile writes it",
+        );
+      }
     });
 
   // A repo whose config runs flows on GitHub Actions: its workflow is what

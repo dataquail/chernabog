@@ -21,6 +21,22 @@ export class CompiledFlow extends Schema.Class<CompiledFlow, { readonly brand: "
   because: Schema.optionalKey(Schema.String),
 }) {}
 
+// The aliases of package majors .chernabog/package.json changed to install
+// those the flows reach (ADR 25, decision 7): added and removed, and then
+// installed, or, when checking, left to change.
+export class AliasesChanged extends Schema.Class<
+  AliasesChanged,
+  { readonly brand: "AliasesChanged" }
+>("AliasesChanged")({
+  added: Schema.Array(Schema.String),
+  removed: Schema.Array(Schema.String),
+  outcome: Schema.Literals(["installed", "stale"]),
+  // False when what some of the flows reach wasn't seen: a document or
+  // molecule that won't read, whose aliases are kept, or, when checking, an
+  // alias not installed yet, which may reach more.
+  complete: Schema.Boolean,
+}) {}
+
 export class FlowDocumentsCompiled extends Schema.Class<
   FlowDocumentsCompiled,
   { readonly brand: "FlowDocumentsCompiled" }
@@ -35,11 +51,23 @@ export class FlowDocumentsCompiled extends Schema.Class<
   // The gaps across the repo's flows in what they read and record of phases;
   // left out when the repo's SDK is from before phases.
   phaseGaps: Schema.optionalKey(Schema.Array(PhaseGap)),
+  // The aliases changed, when any did.
+  aliases: Schema.optionalKey(AliasesChanged),
+  // Each package molecule whose contract grew within its major since the
+  // last compile, where it is: it compiles, and says so.
+  grown: Schema.Array(DocumentProblem),
+  // What became of .chernabog/flows/molecules/contracts.json, the contracts
+  // the next compile holds each major to; left out when no flow reaches a
+  // package's molecule and none was recorded.
+  contracts: Schema.optionalKey(Schema.Literals(["wrote", "unchanged", "stale"])),
 }) {}
 
 // Compiles the flow documents in .chernabog/documents/ of the checkout at
 // `root`, those named or else all, each to its flow file in .chernabog/flows/,
 // and the molecules each uses to their modules in .chernabog/flows/molecules/.
+// First it installs an alias for each package major the flows reach, and
+// drops one nothing reaches; after, it records the contract of each package
+// molecule they reach, which the next compile holds its major to.
 // A document with problems leaves its flow file as it was. Named, a compile
 // also compiles each other document whose flow imports a molecule's module
 // that one named changed. With `check`,

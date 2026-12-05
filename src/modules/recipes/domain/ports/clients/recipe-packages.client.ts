@@ -19,7 +19,20 @@ export type RecipePackagesClientService = {
   // Installs what .chernabog/package.json declares, and updates the lockfile
   // to it, whatever node_modules has: after the manifest's pins move.
   readonly sync: (root: string) => Effect.Effect<void, RecipePackageUnavailable>;
-  // The recipe packages .chernabog/package.json declares, as installed.
+  // Moves each of these aliases of a package's major (`acme-ci@2`) to its
+  // newest release within that major, updating the lockfile.
+  readonly updateAliases: (
+    root: string,
+    aliases: ReadonlyArray<string>,
+  ) => Effect.Effect<void, RecipePackageUnavailable>;
+  // The version installed under a name in .chernabog/node_modules, an
+  // alias's included; none when nothing is.
+  readonly installedVersion: (
+    root: string,
+    name: string,
+  ) => Effect.Effect<Option.Option<string>, RecipeFilesFailed>;
+  // The recipe packages .chernabog/package.json declares, as installed; an
+  // alias of a package's major is its molecules', and isn't one.
   readonly installed: (
     root: string,
   ) => Effect.Effect<ReadonlyArray<RecipePackage>, RecipeFilesFailed>;

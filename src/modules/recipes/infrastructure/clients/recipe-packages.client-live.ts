@@ -23,6 +23,7 @@ import {
   supportsSdk,
 } from "../../domain/recipe/recipe-package.value-object.ts";
 import {
+  aliasesIn,
   declaredPackages,
   decodeRepoManifest,
 } from "../../domain/recipe/repo-manifest.value-object.ts";
@@ -31,6 +32,8 @@ import {
 const HasRecipes = Schema.Struct({ chernabog: Schema.Struct({ recipes: Schema.Unknown }) });
 
 const Versions = Schema.fromJsonString(Schema.Array(Schema.String));
+
+const VersionOnly = Schema.fromJsonString(Schema.Struct({ version: Schema.String }));
 
 const Peers = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 
@@ -102,6 +105,41 @@ export const RecipePackagesClientLive = Layer.effect(
 
     const packageDir = (root: string, name: string) => `${root}/.chernabog/node_modules/${name}`;
 
+    // The aliases of packages' majors the manifest declares.
+    const declaredAliases = (root: string) =>
+      Effect.gen(function* () {
+        const text = yield* readText(`${root}/.chernabog/package.json`);
+
+        return yield* Option.match(text, {
+          onNone: () => Effect.succeed<ReadonlyArray<string>>([]),
+          onSome: (found) =>
+            Effect.map(Effect.fromResult(decodeRepoManifest(found)), (manifest) =>
+              aliasesIn(manifest).map((each) => each.alias),
+            ),
+        });
+      });
+
+    const updateAliases = (root: string, aliases: ReadonlyArray<string>) =>
+      Option.match(
+        Option.liftPredicate(aliases, (each) => each.length > 0),
+        {
+          onNone: () => Effect.void,
+          onSome: (some) =>
+            bun(`${root}/.chernabog`, some.join(", "), [
+              "update",
+              "--ignore-scripts",
+              ...some,
+            ]).pipe(Effect.asVoid),
+        },
+      );
+
+    const installedVersion = (root: string, name: string) =>
+      Effect.map(readText(`${packageDir(root, name)}/package.json`), (text) =>
+        Option.flatMap(text, (found) =>
+          Option.map(Schema.decodeOption(VersionOnly)(found), (each) => each.version),
+        ),
+      );
+
     const restore = (root: string) =>
       Effect.gen(function* () {
         const names = yield* declared(root).pipe(
@@ -165,8 +203,9 @@ export const RecipePackagesClientLive = Layer.effect(
     const installed = (root: string) =>
       Effect.gen(function* () {
         const found: Array<RecipePackage> = [];
+        const aliases = yield* declaredAliases(root);
 
-        for (const name of yield* declared(root)) {
+        for (const name of (yield* declared(root)).filter((each) => !aliases.includes(each))) {
           for (const described of Option.toArray(yield* describe(root, name))) {
             found.push(described);
           }
@@ -300,6 +339,8 @@ export const RecipePackagesClientLive = Layer.effect(
     return RecipePackagesClient.of({
       restore,
       sync,
+      updateAliases,
+      installedVersion,
       installed,
       file,
       fileAt,

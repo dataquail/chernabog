@@ -1008,14 +1008,56 @@ export const compileFlow = (input: {
   );
 };
 
-// The package majors a flow or molecule document names, as the aliases
-// .chernabog/package.json installs them by (`acme-ci@2`); none for one that
-// won't read.
-export const aliasesOf = (contents: Schema.Json): ReadonlyArray<string> =>
+// The names a document's steps use; none for one whose steps won't read.
+const usesIn = (contents: Schema.Json): ReadonlyArray<string> =>
   Option.match(Schema.decodeUnknownOption(Schema.Struct({ steps: Steps }))(contents), {
     onNone: () => [],
-    onSome: (document) => aliasesNamed(usesOf(document.steps)),
+    onSome: (document) => usesOf(document.steps),
   });
+
+// The package majors a flow or molecule document names, as the aliases
+// .chernabog/package.json installs them by (`acme-ci@2`).
+export const aliasesOf = (contents: Schema.Json): ReadonlyArray<string> =>
+  aliasesNamed(usesIn(contents));
+
+// The package majors the flow documents reach, through the molecules there
+// are, as the aliases .chernabog/package.json installs them by: what a
+// compile must have installed. A major whose package isn't installed yet is
+// reached, but nothing through it, so a caller installs and asks again.
+export const aliasesReached = (
+  documents: ReadonlyArray<Schema.Json>,
+  molecules: ReadonlyArray<MoleculeSource>,
+): ReadonlyArray<string> => {
+  const sources = molecules.flatMap((source) =>
+    Option.toArray(
+      Option.map(decodeName(source.contents), (declared) => ({
+        key: keyOf(scopeOf(source), declared.molecule),
+        scope: scopeOf(source),
+        contents: source.contents,
+      })),
+    ),
+  );
+
+  const seen = new Set<string>();
+
+  const visit = (use: string): void => {
+    if (seen.has(use)) {
+      return;
+    }
+
+    seen.add(use);
+
+    for (const source of sources.filter((each) => each.key === use)) {
+      for (const inner of usesIn(source.contents)) {
+        visit(resolveIn(source.scope, inner));
+      }
+    }
+  };
+
+  documents.flatMap(usesIn).forEach(visit);
+
+  return aliasesNamed([...seen]);
+};
 
 // The phases a repo's flow documents read and record, as Compose.phaseGaps
 // says, with what the molecules they reach record counted at their steps.
