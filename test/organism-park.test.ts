@@ -117,8 +117,13 @@ describe("an organism that parks", () => {
         expect(run.status).toBe("ended-at-park");
         expect(fake.phases()[ISSUE_ITEM]).toBe("checks-pending");
         const data = dataOf(fake);
-        expect(Object.keys(data)).toEqual(["since", "flow", "node", "carried"]);
-        expect(data).toMatchObject({ ...PARKED_BY, carried: { "opened.number": PULL, round: 1 } });
+        expect(Object.keys(data)).toEqual(["since", "flow", "node", "key", "carried"]);
+        // The run's work item's key, which the item is offered again under.
+        expect(data).toMatchObject({
+          ...PARKED_BY,
+          key: `issue-${ISSUE}`,
+          carried: { "opened.number": PULL, round: 1 },
+        });
       }),
     ENGINE_TIMEOUT,
   );
@@ -447,7 +452,7 @@ describe("what a park says", () => {
   });
 
   test("a park on a subject whose items can't be offered again", () => {
-    const problems = problemsOf(edited("subject: issue", "subject: pull-request"));
+    const problems = problemsOf(edited("subject: issue", "subject: conflict"));
 
     expect(problems.some((problem) => problem.includes("can't park yet"))).toBe(true);
   });

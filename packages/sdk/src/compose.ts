@@ -3596,7 +3596,7 @@ A block whose listing says parks ends the run while it waits, and a later run ta
 
 { id: rounds, repeat: { state: { <name>: <a loop state> }, steps: [...] } } loops: its steps have round and state.<name>, and { next: { <name>: <reference> } } starts the next round with that state changed. Some way must end or leave the loop, and every way round must wait or change something, and pass a block whose listing says limits rounds, with its round wired to round (rounds.within, with: { most: 5 }). { exit: <name>, with: { <field>: <reference> } } leaves the repeat, and the repeat's on: { <name>: { as: <name>, steps: [...] } } routes it, after the loop, with no round; an exit it doesn't route goes on past it.
 
-{ park: <phase>, until: { use: <an atom such as ci.settled>, in: { <input>: <carried reference> } }, within: 1 day, carry: [<reference>, ...], resume: <step id>, expired: [...] } ends the run, in an organism, recording <phase> on its item, with the flow and the park and what it carries (ids and scalars, never a worktree). The flow's trigger offers the item again once until says it settled, and a run takes the claim again and starts at resume, a step at or before the one leading to the park in its sequence, one around it, or its repeat's round (carry round then), with no forEach before it, and only what was carried of the steps before it: compile names any read from there on of something not carried. Past within from the first park on the phase, the run records <phase>-expired and runs expired instead, which must end. One park per phase, a phase of its own that no block parks on; never in a repeat within a repeat; only a flow on an issue parks yet.
+{ park: <phase>, until: { use: <an atom such as ci.settled>, in: { <input>: <carried reference> } }, within: 1 day, carry: [<reference>, ...], resume: <step id>, expired: [...] } ends the run, in an organism, recording <phase> on its item, with the flow and the park and what it carries (ids and scalars, never a worktree). The flow's trigger offers the item again once until says it settled, and a run takes the claim again and starts at resume, a step at or before the one leading to the park in its sequence, one around it, or its repeat's round (carry round then), with no forEach before it, and only what was carried of the steps before it: compile names any read from there on of something not carried. Past within from the first park on the phase, the run records <phase>-expired and runs expired instead, which must end. One park per phase, a phase of its own that no block parks on; never in a repeat within a repeat; only a flow on an issue or a pull request parks yet.
 
 { id: x, forEach: <list>, as: item, scope: <a lane scope>, atOnce: <number output>, steps: [...] } runs its steps once per item, beside each other; blocks there wire lane.
 
@@ -4676,34 +4676,49 @@ const documentClaims = (steps: ReadonlyArray<Step>, library: Library) =>
   Arr.findFirst(usedIn(steps), (name) => claimsOf(library, name));
 
 // A park's until, as its source asks it: the block, with what the park
-// carried wired into it.
-const emitUntil = (step: ParkStep) => {
-  const input = emitObject([
-    ...Object.entries(step.until.in ?? {}).flatMap(([key, reference]) =>
-      Option.toArray(
-        Option.map(
-          Option.liftPredicate(reference, Predicate.isString),
-          (wired) => [key, `Resume.carriedAt(taken, ${printJson(wired)}) as never`] as const,
-        ),
-      ),
+// carried wired into it, and the trigger, which the subject reads from the
+// item its source offers, as the run that takes it up does.
+const emitUntil = (step: ParkStep, subject: string) => {
+  const wiredIn = Object.entries(step.until.in ?? {}).flatMap(([key, reference]) =>
+    Option.toArray(
+      Option.map(Option.liftPredicate(reference, Predicate.isString), (wired) => [key, wired]),
     ),
+  );
+
+  const input = emitObject([
+    ...wiredIn.map(([key, wired]) => {
+      if (rootOf(wired) === "trigger") {
+        return [key, `${wired} as never`] as const;
+      }
+
+      return [key, `Resume.carriedAt(taken, ${printJson(wired)}) as never`] as const;
+    }),
     ...Object.entries(step.until.with ?? {}).map(
       ([key, value]) => [key, printJson(value)] as const,
     ),
   ]);
 
-  return `(_item, taken) => catalogue[${printJson(step.until.use)}].run(${input})`;
+  const run = `catalogue[${printJson(step.until.use)}].run(${input})`;
+
+  if (wiredIn.some(([, wired]) => rootOf(wired) === "trigger")) {
+    return `(item, taken) => Effect.flatMap(subjects[${printJson(subject)}].read(item), (trigger) => ${run})`;
+  }
+
+  return `(_item, taken) => ${run}`;
 };
 
 // Where the document's parks leave items, for the source that offers them again.
-const emitParks = (flow: string, parks: ReadonlyArray<Located & { readonly step: ParkStep }>) =>
+const emitParks = (
+  document: FlowDocument,
+  parks: ReadonlyArray<Located & { readonly step: ParkStep }>,
+) =>
   Arr.match(parks, {
     onEmpty: (): ReadonlyArray<string> => [],
     onNonEmpty: (some) => [
       "  parks: [",
       ...some.map(
         ({ path, step }) =>
-          `    { flow: ${printJson(flow)}, node: ${printJson(path)}, phase: ${printJson(step.park)}, within: ${printJson(step.within)}, until: ${emitUntil(step)} },`,
+          `    { flow: ${printJson(document.flow)}, node: ${printJson(path)}, phase: ${printJson(step.park)}, within: ${printJson(step.within)}, until: ${emitUntil(step, document.subject)} },`,
       ),
       "  ],",
     ],
@@ -4723,7 +4738,7 @@ const emitTrigger = (document: FlowDocument) => {
       `    ${emitSource(source)},`,
     ]),
     "  ],",
-    ...emitParks(document.flow, parksLocated(document.steps)),
+    ...emitParks(document, parksLocated(document.steps)),
   ];
 };
 

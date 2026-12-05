@@ -1,0 +1,87 @@
+# The review organism (ADR 25): what a team tunes. A fresh session reviews
+# the pull request whose review is asked of the persona; changes asked go
+# back to its author, whose address-review takes them up. An approval lands
+# it through pr.landing: an auto:ship pull request merges when that's safe,
+# and any other is a person's to merge. While CI on its base is red, the
+# merge holds: the run parks, and ends; a new run takes the pull request up
+# at the landing once the base is green, and pr.landing decides again,
+# whether it still ships included. A repo copies it into
+# .chernabog/documents/, and its molecules come from this package; it
+# becomes the review recipe in #825.
+flow: review
+subject: pull-request
+concurrency: 1
+trigger:
+  - use: review.requested
+  - use: review.waitingElsewhere
+# What each error the steps raise means for this flow (ADR 25, decision 2):
+# a pull request closed or gone while it ran leaves nothing to do, and one a
+# step already handed to a person ends there.
+failure:
+  NeedsHuman: told
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  Skip: skip
+  StepFailed: fail
+steps:
+  # One that changes a behavior spec no person approved goes to a person, unreviewed.
+  - id: spec
+    use: pr.specGuard
+    in: { pr: trigger.pr }
+  - id: review
+    use: review.round
+    in: { pr: trigger.pr }
+    with: { round: 1, role: reviewer }
+    on:
+      # An approval goes on to land.
+      approve:
+        steps: []
+      changes:
+        steps:
+          - end: done
+            summary: review.changesAsked
+  # Only what pr.landing says ships merges, on every way here, a run that
+  # takes a held merge up included.
+  - id: land
+    use: "@chernabog/recipes/pr.landing@0"
+    in: { pr: trigger.pr }
+    on:
+      unshipped:
+        as: person
+        steps:
+          - end: done
+            summary: person.summary
+      stacked:
+        as: below
+        steps:
+          - end: done
+            summary: below.summary
+      conflicts:
+        as: conflicting
+        steps:
+          - end: done
+            summary: conflicting.summary
+      # While CI on the base is red, the run says so, parks and ends. A run
+      # that takes the pull request up lands it again; one whose base stayed
+      # red for a day hands it to a person.
+      held:
+        as: holding
+        steps:
+          - id: holdSaid
+            use: pr.sayHeld
+            in: { pr: trigger.pr, base: holding.base }
+          - park: merge-held
+            until: { use: pr.baseSettled, in: { pr: trigger.pr } }
+            within: 1 day
+            carry: []
+            resume: land
+            expired:
+              - id: stayedRed
+                use: pr.handToPerson
+                in: { pr: trigger.pr }
+                with: { reason: "CI on its base stayed red for a day, so the merge didn't go on." }
+              - end: needs-human
+                reason: stayedRed
+  - end: done
+    summary: land.summary

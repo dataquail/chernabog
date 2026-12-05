@@ -400,7 +400,7 @@ steps:
       );
 
       // Compiling molecules leaves nothing behind for a later compile to find.
-      expect(modules.length).toBe(2);
+      expect(modules.length).toBe(sources.molecules.length);
 
       const without = Compose.check(documentOf(sources.organism)).map((problem) => problem.message);
 

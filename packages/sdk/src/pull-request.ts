@@ -18,6 +18,7 @@ import {
   Progress,
   type PullRequest,
   PullRequestClosed,
+  reportAs,
   Run,
   Runs,
   Skip,
@@ -815,6 +816,83 @@ export const mergeHolding = (pullRequest: number, options: MergeOptions) =>
         return merged.value;
       }
     }
+  });
+
+// The pieces of mergeHolding an organism composes itself (ADR 25), so its own
+// park, not a block, holds a merge while the base is red: a look at the base,
+// the comment that says the merge holds, the reader a park's until asks, and
+// one merge that says it held rather than failing.
+
+// What the merge waits on: the base branch whose CI is red, while the flow
+// holds merges for that (baseRed); none once it may merge. Looked at once in
+// a run, in the step the first look of mergeHolding's takes.
+export const baseHolding = (pullRequest: number) =>
+  Effect.map(checkBase(pullRequest, holdNamed(1, 1)), (check) => check.held);
+
+// Says on the pull request that its merge holds for CI on `base`, as
+// mergeHolding does each time it holds.
+export const sayHeld = (pullRequest: number, base: string) =>
+  comment(
+    pullRequest,
+    `Holding the merge: CI is failing on \`${base}\`. It merges once CI there is green again.`,
+  );
+
+// For a park's until: whether the pull request's merge may go on, its base no
+// longer red, or why it still holds. One closed or merged meanwhile has
+// nothing to hold for: the run that takes it up finds so.
+export const baseSettled = (pullRequest: number) =>
+  Effect.gen(function* () {
+    const pull = yield* (yield* GitHub).pullRequest(pullRequest);
+
+    if (pull.state !== "open") {
+      return { settled: true, why: "" };
+    }
+
+    return Option.match(yield* baseRed(pull), {
+      onNone: () => ({ settled: true, why: "" }),
+      onSome: (red) => ({
+        settled: false,
+        why: `holds the merge of #${pullRequest}: ${red}`,
+      }),
+    });
+  });
+
+// What one merge came to: merged, or held for the base, which turned red
+// after the last look at it.
+export type MergedOnce =
+  | { readonly state: "merged"; readonly summary: string }
+  | { readonly state: "held"; readonly base: string };
+
+// One merge with every check of merge's (specGuard included), once the pull
+// request's checks have stopped pending (waitWhilePending), with the step
+// names mergeHolding's first attempt takes. A refusal for a red base says
+// held, with the base, for the organism to hold the merge; any other fails
+// with MergeRefused.
+export const mergeOnce = (pullRequest: number, method: MergeMethod) =>
+  Effect.gen(function* () {
+    yield* waitWhilePending(pullRequest, "1");
+
+    return yield* merge(pullRequest, { method }).pipe(
+      Effect.map((summary): MergedOnce => ({ state: "merged", summary })),
+      Effect.catchTag("MergeRefused", (refused) =>
+        Effect.gen(function* () {
+          if (!refused.reason.startsWith(HOLDING)) {
+            return yield* refused;
+          }
+
+          const base = yield* activity(
+            `merge-held-base-pr-${pullRequest}`,
+            GitHub.use((github) => github.pullRequest(pullRequest)).pipe(
+              Effect.map((pull) => pull.baseRef),
+              reportAs(`merge-held-base-pr-${pullRequest}`),
+            ),
+            Schema.String,
+          );
+
+          return { state: "held", base } satisfies MergedOnce;
+        }),
+      ),
+    );
   });
 
 // A run holding a pull request's merge, by its record: the pull request, the

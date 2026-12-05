@@ -99,6 +99,10 @@
       "implement.attempt": {
         "description": "The agent implements the issue in a worktree on the claimed branch, and the change is checked, pushed and opened as a pull request",
         "file": "molecules/implement.attempt.yaml"
+      },
+      "pr.landing": {
+        "description": "Merges an approved pull request when it ships, isn't waiting on the layer below and its base isn't red, and says which of those stopped it",
+        "file": "molecules/pr.landing.yaml"
       }
     }
   },

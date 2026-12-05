@@ -173,6 +173,39 @@ const land = (pr: PullRequestNumber, method: MergeMethod) =>
     );
   });
 
+type Merging = {
+  readonly state: "merged" | "held" | "conflicts";
+  readonly summary: string;
+  readonly base: string;
+};
+
+// One merge, for pr.merge: merged, held for a base that turned red, or, for a
+// refusal because it conflicts with its base, left to resolve-conflicts. Any
+// other refusal hands it to a person, as land does.
+const mergeOnce = (pr: PullRequestNumber, method: MergeMethod) =>
+  PullRequest.mergeOnce(pr, method).pipe(
+    Effect.map((merged): Merging => {
+      if (merged.state === "held") {
+        return { state: "held", summary: "", base: merged.base };
+      }
+
+      return { state: "merged", summary: merged.summary, base: "" };
+    }),
+    Effect.catchTag("MergeRefused", (refused) =>
+      Effect.gen(function* () {
+        if (yield* conflicts(pr)) {
+          return {
+            state: "conflicts",
+            summary: `#${pr} approved, but it conflicts with its base; resolve-conflicts takes it`,
+            base: "",
+          } satisfies Merging;
+        }
+
+        return yield* PullRequest.handToPerson(pr, refused.message);
+      }),
+    ),
+  );
+
 // Step names more than one block uses.
 const CI_STEPS = "ci";
 const CLAIM_STEPS = "claim";
@@ -829,6 +862,152 @@ export const catalogue = elsewhere.and("blocks.ts", {
     mustRoute: [],
   }),
 
+  // The atoms of a landing, which an organism composes itself (ADR 25): what
+  // pr.land decides in one block, each says what it found, and the organism's
+  // own park holds a merge while the base is red. Only a pull request labelled
+  // auto:ship merges, and every one of merge's checks runs before it does.
+  "pr.ships": defineAtom({
+    name: "pr.ships",
+    about:
+      "Says whether chernabog may merge the pull request: only one labelled auto:ship (the repo's ship label), and never as the reviewer App. Without the label, its outcome unshipped says a person merges it.",
+    inputKinds: { pr: "PullRequestNumber" },
+    outputKinds: { ships: "whether it may merge", summary: "a summary, for `end`'s summary" },
+    outcomeKinds: { unshipped: "an object: summary, that a person merges it" },
+    stepNames: [],
+    inputs: { pr: "required" },
+    run: (input: { readonly pr: PullRequestNumber }) =>
+      Effect.map(PullRequest.shipping(input.pr), (ships) => ({
+        ships,
+        summary: `#${input.pr} approved; a person merges`,
+      })),
+    raises: ["NeedsHuman", "NotFound", "Skip", "StepFailed"],
+    outcomes: {
+      unshipped: (read: { readonly ships: boolean; readonly summary: string }) =>
+        Option.liftPredicate({ summary: read.summary }, () => !read.ships),
+    },
+    mustRoute: ["unshipped"],
+    contributes: {},
+  }),
+
+  "pr.waitingOnLayer": defineAtom({
+    name: "pr.waitingOnLayer",
+    about:
+      "Says whether the pull request, a layer of a stack, waits for the layer below rather than merging: its outcome stacked says why. The epic run that stacked it merges it once the layer below has merged and it is on the base.",
+    inputKinds: { pr: "PullRequestNumber" },
+    outputKinds: { waiting: "whether it waits", summary: "a summary, for `end`'s summary" },
+    outcomeKinds: { stacked: "an object: summary, what it waits on" },
+    stepNames: [],
+    inputs: { pr: "required" },
+    run: (input: { readonly pr: PullRequestNumber }) =>
+      Effect.map(PullRequest.waitingOnLayer(input.pr), (waiting) => ({
+        waiting: Option.isSome(waiting),
+        summary: `#${input.pr} approved; ${Option.getOrElse(waiting, () => "")}`,
+      })),
+    raises: ["NeedsHuman", "NotFound", "Skip", "StepFailed"],
+    outcomes: {
+      stacked: (read: { readonly waiting: boolean; readonly summary: string }) =>
+        Option.liftPredicate({ summary: read.summary }, () => read.waiting),
+    },
+    mustRoute: ["stacked"],
+    contributes: { settings: Settings.Base.fields },
+  }),
+
+  "pr.baseRed": defineAtom({
+    name: "pr.baseRed",
+    about:
+      "Says whether the pull request's merge holds for its base: with holdMergesOnBrokenBase, while CI on its base branch is red, its outcome red names the base. It holds nothing itself: the organism says so (pr.sayHeld) and parks, with pr.baseSettled as the park's until.",
+    inputKinds: { pr: "PullRequestNumber" },
+    outputKinds: { red: "whether the base is red", base: "the base branch, while it is" },
+    outcomeKinds: { red: "an object: base, the branch whose CI is red" },
+    stepNames: ["base-ci"],
+    inputs: { pr: "required" },
+    run: (input: { readonly pr: PullRequestNumber }) =>
+      Effect.map(PullRequest.baseHolding(input.pr), (held) => ({
+        red: Option.isSome(held),
+        base: Option.getOrElse(held, () => ""),
+      })),
+    raises: ["NeedsHuman", "NotFound", "Skip", "StepFailed"],
+    outcomes: {
+      red: (read: { readonly red: boolean; readonly base: string }) =>
+        Option.liftPredicate({ base: read.base }, () => read.red),
+    },
+    mustRoute: ["red"],
+    contributes: { settings: { ...Settings.Base.fields, ...Settings.MergeHold.fields } },
+  }),
+
+  "pr.sayHeld": defineAtom({
+    name: "pr.sayHeld",
+    about:
+      "Says on the pull request that its merge holds while CI on its base is red, and merges once CI there is green again.",
+    inputKinds: { pr: "PullRequestNumber", base: "the base branch, from pr.baseRed's red" },
+    outputKinds: "nothing",
+    outcomeKinds: {},
+    stepNames: [],
+    inputs: { pr: "required", base: "required" },
+    run: (input: { readonly pr: PullRequestNumber; readonly base: string }) =>
+      PullRequest.sayHeld(input.pr, input.base),
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    outcomes: {},
+    mustRoute: [],
+    contributes: {},
+  }),
+
+  // A park's until: the parked item's source asks it, outside any run.
+  "pr.baseSettled": defineAtom({
+    name: "pr.baseSettled",
+    about:
+      "Says whether a held merge may go on: CI on the pull request's base is no longer red, or the pull request closed or merged. A park's until: its item is held while the base is red.",
+    inputKinds: { pr: "PullRequestNumber" },
+    outputKinds: {
+      settled: "whether the merge may go on",
+      why: "why the item waits, while it does; empty once settled",
+    },
+    outcomeKinds: {},
+    stepNames: [],
+    inputs: { pr: "required" },
+    run: (input: { readonly pr: PullRequestNumber }) =>
+      PullRequest.baseSettled(input.pr).pipe(reportAs("base-settled")),
+    raises: ["NotFound", "StepFailed"],
+    // A CI run that finished on the base may turn it green, so it wakes the
+    // flow whose park asks it.
+    contributes: {
+      settings: { ...Settings.Base.fields, ...Settings.MergeHold.fields },
+      wakeEvents: [Events.ciCompleted],
+    },
+    outcomes: {},
+    mustRoute: [],
+  }),
+
+  "pr.merge": defineAtom({
+    name: "pr.merge",
+    fixed: ["method"],
+    about:
+      "Merges the pull request once its checks stop pending, with every one of merge's checks: its spec guard, its checks green, the review its record keeps on its head, no humanOnlyPaths, and GitHub's rules. Merge only what pr.ships says ships. A base that turned red since pr.baseRed looked is its outcome held; one that conflicts with its base is its outcome conflicts, left to resolve-conflicts; any other refusal hands it to a person, saying why.",
+    inputKinds: { pr: "PullRequestNumber", method: "squash, merge or rebase" },
+    outputKinds: {
+      state: "merged, held or conflicts",
+      summary: "a summary, for `end`'s summary",
+      base: "the base branch, while the merge holds",
+    },
+    outcomeKinds: {
+      held: "an object: base, the branch whose CI turned red",
+      conflicts: "an object: summary, that resolve-conflicts takes it",
+    },
+    stepNames: ["merge"],
+    inputs: { pr: "required", method: "required" },
+    run: (input: { readonly pr: PullRequestNumber; readonly method: MergeMethod }) =>
+      mergeOnce(input.pr, input.method).pipe(Effect.catchTag("NeedsHuman", toldPerson)),
+    raises: ["NotFound", "PersonTold", "PullRequestClosed", "Skip", "StepFailed"],
+    outcomes: {
+      held: (merged: { readonly state: string; readonly base: string }) =>
+        Option.liftPredicate({ base: merged.base }, () => merged.state === "held"),
+      conflicts: (merged: { readonly state: string; readonly summary: string }) =>
+        Option.liftPredicate({ summary: merged.summary }, () => merged.state === "conflicts"),
+    },
+    mustRoute: ["held", "conflicts"],
+    contributes: { settings: { ...Settings.Base.fields, ...Settings.MergeHold.fields } },
+  }),
+
   // A team's own phase, recorded on the run's item where a document's own
   // stage stands in for the block that would record one, or a phase no block
   // has. What it declares is what the check across the repo's flows reads.
@@ -1233,15 +1412,20 @@ export const checked =
 // work, routed, or none. Only these subjects' flows can park (Compose.check).
 type ParkedItem = (
   name: string,
+  key: Option.Option<string>,
 ) => Effect.Effect<Option.Option<WorkItem>, FlowError | ReportedError, TriggerServices>;
 
-export const parkingSubjects: ReadonlyArray<SubjectName> = ["issue"];
+export const parkingSubjects: ReadonlyArray<SubjectName> = ["issue", "pull-request"];
 
 const parkedItemOf =
   (subject: SubjectName): ParkedItem =>
-  (name) => {
+  (name, key) => {
     if (subject === "issue") {
       return Implement.parkedIssue(name).pipe(reportAs("trigger"));
+    }
+
+    if (subject === "pull-request") {
+      return Review.parkedPullRequest(name, key).pipe(reportAs("trigger"));
     }
 
     return Effect.succeedNone;
