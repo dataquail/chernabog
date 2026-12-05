@@ -1657,7 +1657,11 @@ const inside = (node: NodeOnPlan, guide: string, options: TreeOptions): Inside =
       return { after: "", rows: sequenceRows(node.body, block, options) };
     case "repeat":
       return Arr.match(node.rounds, {
-        onEmpty: () => ({ after: "", rows: sequenceRows(node.body, block, options) }),
+        // The routes of its exits, which run after it, as for a run's rounds.
+        onEmpty: () => ({
+          after: "",
+          rows: [...sequenceRows(node.body, block, options), ...branchRows(node, guide, options)],
+        }),
         onNonEmpty: (rounds) => {
           const shown = roundShown(node, options);
 

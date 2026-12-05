@@ -1526,6 +1526,39 @@ describe("a run on its plan", () => {
     expect(treeOf(press(shown, "]"))).toEqual(second);
   });
 
+  test("a repeat not yet entered shows the routes of its exits under its body", () => {
+    const exits: PlanNode = {
+      id: "rounds",
+      path: "rounds",
+      kind: "repeat",
+      state: {},
+      steps: [
+        use("ci", [
+          {
+            outcome: "red",
+            steps: [{ id: "x", path: "x", kind: "exit", exit: "red", with: {} }],
+          },
+        ]),
+      ],
+      branches: [{ outcome: "red", steps: [use("handOff")] }],
+    };
+
+    const tree = treeOf(
+      onPlan("running", [use("claim"), exits], historyOf([ran(at("claim"), { from: -30 })])),
+    );
+
+    const top = tree.findIndex((line) => line.includes("rounds"));
+
+    expect(tree.slice(top, top + 6)).toEqual([
+      "○ rounds",
+      "│  ○ ci",
+      "│  └─ red",
+      "│     ○ exit red",
+      "└─ red",
+      "   ○ handOff",
+    ]);
+  });
+
   const EPIC = [use("plan"), forEach("tasks", [use("implement"), use("ci")]), use("close")];
 
   const lanes = historyOf(

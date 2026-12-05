@@ -1295,8 +1295,23 @@ const checkSpin = (
       return false;
     }
 
-    if (isEnd(step) || isExit(step) || isRepeat(step)) {
+    if (isEnd(step) || isExit(step)) {
       return false;
+    }
+
+    // An inner repeat's routes run in this round, and the round goes on past
+    // it by an exit it doesn't route or a route that runs off its steps; its
+    // own rounds are its own, checked as a loop of their own.
+    if (isRepeat(step)) {
+      const unsettled = branchesOf(step).map(([exit, branch]) =>
+        checkSpin(checking, branch.steps, still, `${at}.on.${exit}.steps`),
+      );
+
+      const unrouted = exitNamesOf(step).some((exit) => !Object.hasOwn(step.on ?? {}, exit));
+
+      still = still || !(unrouted || unsettled.some((each) => each));
+
+      continue;
     }
 
     if (isUse(step)) {
@@ -1539,12 +1554,16 @@ const checkRepeat = (
       );
     }
 
-    checkBinding(checking, branch, names, `${at}.on.${exit}.as`);
+    // The repeat's own name is taken in its routes, which its generated
+    // code declares before them.
+    const named = new Set([...names, step.id]);
+
+    checkBinding(checking, branch, named, `${at}.on.${exit}.as`);
 
     return walk(
       branch.steps,
       `${at}.on.${exit}.steps`,
-      new Set([...names, ...Option.toArray(Option.fromUndefinedOr(branch.as))]),
+      new Set([...named, ...Option.toArray(Option.fromUndefinedOr(branch.as))]),
       used,
       place,
     );
@@ -1555,7 +1574,9 @@ const checkRepeat = (
   }
 
   return {
-    ends: exits.every((exit) => exit in (step.on ?? {})) && walked.every((branch) => branch.ends),
+    ends:
+      exits.every((exit) => Object.hasOwn(step.on ?? {}, exit)) &&
+      walked.every((branch) => branch.ends),
   };
 };
 
@@ -3174,7 +3195,7 @@ const checkScopeFailures = (
 
     // Its routes run after it, outside its scope.
     for (const [exit, branch] of branchesOf(step)) {
-      checkSaid(checking, branch.failure ?? {}, `${at}.on.${exit}.failure`);
+      checkScopeSaid(checking, branch.failure ?? {}, branch.steps, `${at}.on.${exit}.failure`);
       walk(branch.steps, `${at}.on.${exit}.steps`, [
         ...scopes,
         { where: `on ${step.id}'s ${exit} exit`, said: branch.failure ?? {} },
@@ -3649,7 +3670,8 @@ export const describe = (stages: ReadonlyArray<StageDefinition> = []): Schema.Js
     opens: [...block.opens, ...Object.values(block.opensOn).flat()],
     closes: [...block.closes],
     waits: block.waits,
-    // Whether it runs only on a run's way out, so in a repeat it takes no round.
+    // For a round limit, the input a repeat's round is wired to, which bounds
+    // the repeat when every way to its next passes it (ADR 25, decision 12).
     ...Option.match(block.boundsRounds, {
       onNone: () => ({}),
       onSome: (input) => ({ boundsRounds: input }),

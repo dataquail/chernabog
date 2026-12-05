@@ -45,6 +45,33 @@ export type NodeStates = ReadonlyMap<string, NodeState>;
 // The id of a block's outcome label, which the arrows to its branch pass through.
 export const outcomeNode = (node: string, outcome: string) => `${node}:${outcome}`;
 
+// The exits a repeat's rounds take: in their branches and an if's steps, and
+// in the routes of a repeat inside, but not in its own rounds or in lanes.
+const exitsIn = (steps: ReadonlyArray<PlanNode>): ReadonlyArray<string> =>
+  steps.flatMap((step): ReadonlyArray<string> => {
+    switch (step.kind) {
+      case "exit":
+        return [step.exit];
+      case "use":
+      case "stage":
+        return step.branches.flatMap((branch) => exitsIn(branch.steps));
+      case "repeat":
+        return (step.branches ?? []).flatMap((branch) => exitsIn(branch.steps));
+      case "if":
+        return exitsIn(step.steps);
+      default:
+        return [];
+    }
+  });
+
+// Whether a repeat goes on to the step after it from its frame: by an exit
+// none of its routes takes. Each route goes on by its own steps.
+export const leavesUnrouted = (repeat: PlanNode): boolean =>
+  repeat.kind === "repeat" &&
+  exitsIn(repeat.steps).some(
+    (exit) => !(repeat.branches ?? []).some((branch) => branch.outcome === exit),
+  );
+
 // A chain of steps: the arrows within it, and the nodes an arrow leaves it
 // from for whatever comes after it, none when it ends.
 type Chain = { readonly edges: ReadonlyArray<PlanEdge>; readonly exits: ReadonlyArray<string> };
@@ -152,7 +179,10 @@ const walkNode = (walkChain: WalkChain, node: PlanNode, loop: Loop, opened: Open
           { from: node.id, to: node.id, kind: "loop" },
           ...routes.flatMap((route) => route.edges),
         ],
-        exits: [node.id, ...routes.flatMap((route) => route.exits)],
+        exits: [
+          ...Arr.filter([node.id], () => leavesUnrouted(node)),
+          ...routes.flatMap((route) => route.exits),
+        ],
       };
     }
   }

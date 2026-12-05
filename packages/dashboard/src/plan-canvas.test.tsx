@@ -239,6 +239,53 @@ describe("the arrows, worked out by walking the plan", () => {
     ]);
   });
 
+  test("a repeat goes on from its frame only by an exit it doesn't route", () => {
+    const use = (id: string) => ({
+      id,
+      path: id,
+      kind: "use",
+      block: "b",
+      in: {},
+      with: {},
+      branches: [],
+    });
+
+    const exit = (name: string) => ({
+      id: `x-${name}`,
+      path: `x-${name}`,
+      kind: "exit",
+      exit: name,
+      with: {},
+    });
+
+    const repeating = (exits: ReadonlyArray<string>) =>
+      Schema.decodeUnknownSync(FlowPlan)({
+        flow: "f",
+        subject: "issue",
+        hash: "h",
+        steps: [
+          {
+            id: "loop",
+            path: "loop",
+            kind: "repeat",
+            state: {},
+            steps: [
+              {
+                ...use("read"),
+                branches: exits.map((name) => ({ outcome: name, steps: [exit(name)] })),
+              },
+            ],
+            branches: [{ outcome: "a", steps: [use("routed")] }],
+          },
+          use("after"),
+        ],
+      }).steps;
+
+    expect(planEdges(repeating(["a"]))).not.toContainEqual(edge("loop", "after", "next"));
+    expect(planEdges(repeating(["a"]))).toContainEqual(edge("routed", "after", "next"));
+    expect(planEdges(repeating(["a", "b"]))).toContainEqual(edge("loop", "after", "next"));
+  });
+
   test("a frame is one box in its chain: in from the step before, on to the step after", () => {
     const edges = planEdges(EPIC.steps);
 

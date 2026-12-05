@@ -1586,6 +1586,28 @@ describe("a document with a loop and lanes", () => {
     ]);
   });
 
+  test("refuses a way round past an inner repeat that leaves at once", () => {
+    const throughInner = editing("ready", (step) => ({
+      ...step,
+      on: {
+        none: {
+          as: "waiting",
+          steps: [
+            {
+              id: "inner",
+              repeat: { state: {}, steps: [{ exit: "now" }] },
+              on: { now: { steps: [{ next: { tasks: "waiting" } }] } },
+            },
+          ],
+        },
+      },
+    }));
+
+    expect(messages(throughInner)).toEqual([
+      "this round neither waits nor changes anything, so the loop would spin",
+    ]);
+  });
+
   test("counts a change as going round: an outcome that moved something is no spin", () => {
     expect(messages(epic)).not.toContain(
       "this round neither waits nor changes anything, so the loop would spin",
@@ -3314,6 +3336,39 @@ describe("the plan document", () => {
       path: "steps[1].on.approved.steps[3]",
       message: "exit leaves a repeat, and means something only inside one",
     });
+  });
+
+  test("routes an exit only by a route of its own name, never one every object has", () => {
+    // An end after the repeat, which only its unrouted toString exit reaches.
+    const unrouted = documentOf(
+      `${PLAN_DOCUMENT.replace("                - exit: questions\n", "                - exit: toString\n")}  - end: needs-human\n    reason: unrouted\n`,
+    );
+
+    expect(Compose.check(unrouted).map((problem) => problem.message)).not.toContain(
+      "no run can reach this step",
+    );
+  });
+
+  test("takes the repeat's name in its routes", () => {
+    const shadowing = planWith("          - id: cleared\n", "          - id: rounds\n");
+
+    expect(Compose.check(shadowing)).toEqual([
+      { path: "steps[1].on.questions.steps[0].id", message: "rounds is already a step here" },
+    ]);
+  });
+
+  test("refuses a route's failure for an error nothing in it raises", () => {
+    const unraised = planWith(
+      "      questions:\n        as: asked\n",
+      "      questions:\n        as: asked\n        failure: { CiTimedOut: person }\n",
+    );
+
+    expect(Compose.check(unraised)).toEqual([
+      {
+        path: "steps[1].on.questions.failure.CiTimedOut",
+        message: "nothing here can raise CiTimedOut: its steps raise NeedsHuman, Skip, StepFailed",
+      },
+    ]);
   });
 
   test("refuses a route for an exit no round takes", () => {

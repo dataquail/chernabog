@@ -25,7 +25,7 @@ import {
   type RunOnPlanFacts,
 } from "#daemon/protocol";
 
-import { outcomeNode, type PlanEdge } from "./plan-graph.ts";
+import { leavesUnrouted, outcomeNode, type PlanEdge } from "./plan-graph.ts";
 import type { NodePlace } from "./routes.ts";
 import { span } from "./time.tsx";
 
@@ -304,7 +304,10 @@ const walkNode = (
           { from: key, to: key, kind: "loop" },
           ...routes.flatMap((route) => route.edges),
         ],
-        exits: [key, ...routes.flatMap((route) => route.exits)],
+        exits: [
+          ...Arr.filter([key], () => leavesUnrouted(node.node)),
+          ...routes.flatMap((route) => route.exits),
+        ],
       };
     }
 
