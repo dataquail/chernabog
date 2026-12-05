@@ -756,7 +756,7 @@ steps:
         .replace(
           "  - id: ci\n",
           `  - id: checked
-    use: pr.checked
+    use: "@chernabog/recipes/pr.checked@0"
     in: { pr: attempt.pr.number, round: attempt.pr.number }
     failure: { CiTimedOut: person }
     on:
@@ -797,7 +797,7 @@ outcomes:
   handed: the hand-off
 steps:
   - id: attempt
-    use: implement.attempt
+    use: "${ATTEMPT}"
     in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
     on:
       questions:
@@ -815,7 +815,7 @@ steps:
         Molecules.compileMolecules([...sources.molecules, flat].map(moleculeOf)),
       );
 
-      const module = modules.find((each) => each.name === "attempt.flat");
+      const module = modules.find((each) => each.name === "@chernabog/recipes/attempt.flat@0");
 
       expect(module?.source).toContain('if (attempt.$outcome !== "opened")');
       expect(module?.contract.closesOn).toEqual({ asked: [], handed: ["hand-off"] });
@@ -832,7 +832,7 @@ steps:
       );
 
       expect(problemsOf({ ...sources, molecules: chosen }, [])).toContain(
-        "implement.attempt can come to opened, and this doesn't say what then",
+        `${ATTEMPT} can come to opened, and this doesn't say what then`,
       );
     }),
   );
@@ -850,7 +850,7 @@ steps:
 
       expect(fallsThrough).not.toBe(sources.organism);
       expect(problemsOf(sources, [], fallsThrough)).toContain(
-        "implement.attempt can come to opened, and this doesn't say what then",
+        `${ATTEMPT} can come to opened, and this doesn't say what then`,
       );
     }),
   );
