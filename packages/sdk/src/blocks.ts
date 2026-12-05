@@ -61,6 +61,7 @@ import {
   ToPerson,
   WorktreePath,
 } from "./block.ts";
+import { ciAtomBlocks } from "./ci-atom-blocks.ts";
 import * as Epic from "./epic.ts";
 import {
   epicBlocks,
@@ -241,7 +242,8 @@ const elsewhere = gather("block", "epic-blocks.ts", epicBlocks)
   .and("resolve-conflicts-blocks.ts", resolveConflictsBlocks)
   .and("post-merge-blocks.ts", postMergeBlocks)
   .and("human-initiated-blocks.ts", humanInitiatedBlocks)
-  .and("plan-blocks.ts", planBlocks);
+  .and("plan-blocks.ts", planBlocks)
+  .and("ci-atom-blocks.ts", ciAtomBlocks);
 
 // Everything a document can use, by the name it uses it by.
 export const catalogue = elsewhere.and("blocks.ts", {
@@ -791,6 +793,9 @@ export const catalogue = elsewhere.and("blocks.ts", {
     },
     outputKinds: "a summary of the hand-off, for `end`'s summary",
     outcomeKinds: {},
+    // Spike #816: the hand-off is a run's way out, so an organism's CI loop
+    // can hand off from inside its rounds, as a repeat has no break.
+    last: true,
     closes: ["hand-off"],
     stepNames: [HAND_OFF_STEPS],
     inputs: { issue: "required", pr: "required", outcome: "required", lane: "optional" },

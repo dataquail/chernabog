@@ -1,0 +1,39 @@
+# The agent implements the issue in a fresh worktree on the claimed branch,
+# and its change is published. It reports what happened: the agent's
+# questions, or the pull request it opened. What to do about either is the
+# organism's.
+molecule: implement.attempt
+about: The agent implements the issue in a worktree on the claimed branch, and the change is checked, pushed and opened as a pull request.
+input:
+  issue: IssueNumber
+  queued: how the issue was queued
+  branch: BranchName
+  base: Option<BaseBranch>
+outcomes:
+  questions: what the agent asked
+  opened: the pull request, the worktree it was made in, and what the agent said
+steps:
+  - id: worktree
+    use: worktree.prepare
+    in: { branch: input.branch, base: input.base }
+  - id: agent
+    use: agent.implement
+    in: { issue: input.issue, worktree: worktree, base: input.base }
+    on:
+      needs-clarification:
+        as: asked
+        steps:
+          - return: questions
+            with: { outcome: asked }
+  - id: published
+    use: change.publish
+    in:
+      issue: input.issue
+      worktree: worktree
+      branch: input.branch
+      base: input.base
+      committed: agent.committed
+      outcome: agent.outcome
+      queued: input.queued
+  - return: opened
+    with: { pr: published.pr, worktree: worktree, outcome: agent.outcome }
