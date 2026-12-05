@@ -33,6 +33,7 @@ import {
   catalogue,
   laneScopes,
   loopStates,
+  parkingSubjects,
   parkSites,
   sourceDescriptions,
   sources,
@@ -42,9 +43,11 @@ import {
 import { type FlowEvents, type WakingEvent } from "./events.ts";
 import { aliasOf, namesMolecule, parseReference, REFERENCE_FORM } from "./molecule-reference.ts";
 import {
+  expiredPhase,
   type ItemKind,
   misplacedOn,
   NO_RECORD,
+  PARKS,
   PHASE_NAME,
   phasesOf,
   type Reading,
@@ -122,6 +125,26 @@ export type ExitStep = {
   readonly with?: { readonly [field: string]: string };
 };
 
+// Ends the run at a phase boundary (ADR 25, decision 11): records `park`, the
+// phase, on the run's item with what `carry` lists, and ends the run there.
+// A later run takes the item up once `until`, a reader wired only from what
+// is carried and the trigger, says it settled: it starts at `resume`, with
+// each carried value bound at its own name. Past `within` from the first
+// park on the phase, it runs `expired`'s steps instead, which leave the
+// phase. Only an organism parks.
+export type ParkStep = {
+  readonly park: string;
+  readonly until: {
+    readonly use: string;
+    readonly in?: { readonly [input: string]: Schema.Json };
+    readonly with?: { readonly [input: string]: Schema.Json };
+  };
+  readonly within: string;
+  readonly carry: ReadonlyArray<string>;
+  readonly resume: string;
+  readonly expired: ReadonlyArray<Step>;
+};
+
 // Runs its steps once for each item, as lines of work beside each other, `as`
 // naming the item. Each ends for itself, in `scope`, and its output is how
 // each one ended.
@@ -154,6 +177,7 @@ export type Step =
   | RepeatStep
   | NextStep
   | ExitStep
+  | ParkStep
   | ForEachStep
   | FirstStep
   | ReturnStep;
@@ -186,6 +210,18 @@ const Step: Schema.Codec<Step> = Schema.Union([
   Schema.Struct({
     exit: Schema.String,
     with: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  }),
+  Schema.Struct({
+    park: Schema.String,
+    until: Schema.Struct({
+      use: Schema.String,
+      in: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
+      with: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
+    }),
+    within: Schema.String,
+    carry: Schema.Array(Schema.String),
+    resume: Schema.String,
+    expired: Steps,
   }),
   Schema.Struct({ id: Schema.String, first: Schema.Array(Schema.String) }),
   Schema.Struct({
@@ -261,7 +297,7 @@ const TRIGGER_OR_START =
   "name where the flow's work comes from, or say start: true for a flow a person starts with chernabog start <issue>";
 
 const STEP_KINDS =
-  "use (a block, with an id), stage (a step of the repo's own, with an id), end, next, exit, first, repeat, forEach or, in a molecule, return";
+  "use (a block, with an id), stage (a step of the repo's own, with an id), end, next, exit, first, repeat, forEach, park or, in a molecule, return";
 
 type StepsAt = (value: Option.Option<Schema.Json>, path: string) => ReadonlyArray<Problem>;
 
@@ -291,7 +327,12 @@ const nestedProblems = (step: JsonObject, at: string, stepsAt: StepsAt): Readonl
       }),
   });
 
-  return [...lanes, ...rounds, ...branches];
+  const expired = Option.match(fieldOf(step, "park"), {
+    onNone: () => [],
+    onSome: () => stepsAt(fieldOf(step, "expired"), `${at}.expired`),
+  });
+
+  return [...lanes, ...rounds, ...branches, ...expired];
 };
 
 const stepProblems = (step: JsonObject, at: string, stepsAt: StepsAt): ReadonlyArray<Problem> => {
@@ -304,6 +345,7 @@ const stepProblems = (step: JsonObject, at: string, stepsAt: StepsAt): ReadonlyA
     "first",
     "repeat",
     "forEach",
+    "park",
     "return",
   ].filter((key) => key in step);
 
@@ -316,7 +358,7 @@ const stepProblems = (step: JsonObject, at: string, stepsAt: StepsAt): ReadonlyA
   }
 
   if (
-    !("end" in step || "next" in step || "exit" in step || "return" in step) &&
+    !("end" in step || "next" in step || "exit" in step || "park" in step || "return" in step) &&
     !Predicate.isString(step.id)
   ) {
     return [{ path: at, message: `a ${kinds[0]} step needs an id, which later steps name it by` }];
@@ -631,6 +673,8 @@ const isNext = (step: Step): step is NextStep => "next" in step;
 
 export const isExit = (step: Step): step is ExitStep => "exit" in step;
 
+export const isPark = (step: Step): step is ParkStep => "park" in step;
+
 export const isRepeat = (step: Step): step is RepeatStep => "repeat" in step;
 
 export const isForEach = (step: Step): step is ForEachStep => "forEach" in step;
@@ -684,6 +728,10 @@ const inside = (step: Step): ReadonlyArray<Step> => {
     return branchesOf(step).flatMap(([, branch]) => branch.steps);
   }
 
+  if (isPark(step)) {
+    return step.expired;
+  }
+
   return [];
 };
 
@@ -712,6 +760,10 @@ const usedIn = (steps: ReadonlyArray<Step>): ReadonlyArray<string> =>
   steps.flatMap((step) => {
     if (isUse(step)) {
       return [step.use, ...usedIn(inside(step))];
+    }
+
+    if (isPark(step)) {
+      return [step.until.use, ...usedIn(inside(step))];
     }
 
     return usedIn(inside(step));
@@ -1107,7 +1159,7 @@ const checkBinding = (
 const leaves = (steps: ReadonlyArray<Step>) =>
   Option.exists(
     Option.fromUndefinedOr(steps.at(-1)),
-    (step) => isEnd(step) || isNext(step) || isExit(step) || isReturn(step),
+    (step) => isEnd(step) || isNext(step) || isExit(step) || isPark(step) || isReturn(step),
   );
 
 // Whether a step always runs where it is: it has no `if`.
@@ -1313,7 +1365,7 @@ const checkSpin = (
       return false;
     }
 
-    if (isEnd(step) || isExit(step)) {
+    if (isEnd(step) || isExit(step) || isPark(step)) {
       return false;
     }
 
@@ -1384,7 +1436,9 @@ const checkBounded = (
       return;
     }
 
-    if (isEnd(step) || isExit(step) || isReturn(step)) {
+    // A park ends the run; the run that takes it up goes on in this round,
+    // with the round it carries.
+    if (isEnd(step) || isExit(step) || isPark(step) || isReturn(step)) {
       return;
     }
 
@@ -1872,6 +1926,117 @@ const checkWayOut = (
   }
 };
 
+// "1 day": how long a park waits, as a document writes it.
+const DURATION_TEXT = /^\d+(?:\.\d+)? (?:second|minute|hour|day|week)s?$/;
+
+// What a park's until gives: whether its item has settled, and why it waits
+// while it hasn't (Resume.Settled).
+const SETTLED_FIELDS = ["settled", "why"];
+
+// A park's until is an atom whose output is a Settled, such as ci.settled:
+// its source asks it on every tick, outside any run, so a molecule's steps
+// can't run there.
+const checkUntil = (checking: Checking, step: ParkStep, at: string) => {
+  const atom = Record.get(contractsByName, step.until.use);
+
+  if (Option.isNone(atom)) {
+    say(
+      checking,
+      `${at}.until.use`,
+      Option.match(blockNamed(checking.library, step.until.use), {
+        onNone: () => `no block named ${step.until.use}`,
+        onSome: () =>
+          `${step.until.use} is a molecule, and until is asked outside any run: name an atom, such as ci.settled`,
+      }),
+    );
+
+    return;
+  }
+
+  const output = atom.value.outputKinds;
+
+  if (
+    Predicate.isString(output) ||
+    Object.keys(output).toSorted().join(",") !== SETTLED_FIELDS.join(",")
+  ) {
+    say(
+      checking,
+      `${at}.until.use`,
+      `${step.until.use} doesn't say whether the item has settled: until names an atom whose output is settled and why, such as ci.settled`,
+    );
+  }
+};
+
+// What a park says on its own (ADR 25, decision 11): its phase, how long it
+// waits, what it carries, what it waits for, and its expired steps, which a
+// run past `within` runs with only the trigger and what is carried. Where its
+// run starts again, and what the steps from there read, is checkParks's.
+const checkPark = (
+  checking: Checking,
+  step: ParkStep,
+  names: ReadonlySet<string>,
+  place: Place,
+  walk: Walk,
+  at: string,
+) => {
+  if (checking.molecule) {
+    say(checking, at, "only an organism parks: a molecule returns, and its caller decides");
+  }
+
+  if (place.inLane) {
+    say(checking, at, "a park ends the run, and a lane can't: wait inside the run instead");
+  }
+
+  if (!PHASE_NAME.test(step.park)) {
+    say(
+      checking,
+      `${at}.park`,
+      "must be a phase's name: lower-case words joined by hyphens, such as awaiting-ci",
+    );
+  }
+
+  if (!DURATION_TEXT.test(step.within)) {
+    say(checking, `${at}.within`, "must be how long, such as 1 day or 6 hours");
+  }
+
+  for (const [index, carried] of step.carry.entries()) {
+    checkReference(checking, names, carried, `${at}.carry[${index}]`);
+  }
+
+  checkUntil(checking, step, at);
+
+  for (const [input, wired] of Object.entries(step.until.in ?? {})) {
+    if (Predicate.isString(wired)) {
+      checkReference(checking, names, wired, `${at}.until.in.${input}`);
+    } else {
+      say(
+        checking,
+        `${at}.until.in.${input}`,
+        "must be a reference to what the park carries, or the trigger's, such as opened.number",
+      );
+    }
+  }
+
+  if (step.expired.length === 0) {
+    say(checking, `${at}.expired`, `must say what a run past ${step.within} does, and end`);
+
+    return;
+  }
+
+  // Run with only the trigger and what the park carries.
+  const expired = walk(
+    step.expired,
+    `${at}.expired`,
+    new Set(["trigger", ...step.carry.map(rootOf)]),
+    new Map(),
+    { inLoop: false, inLane: false },
+  );
+
+  if (!expired.ends) {
+    say(checking, `${at}.expired`, "a run past within must end: say how, with end");
+  }
+};
+
 // Checks a step that leaves the sequence it is in, whatever comes after it:
 // an end, a return, a next or an exit. Says whether it is one.
 const checkLeaving = (
@@ -1879,8 +2044,16 @@ const checkLeaving = (
   step: Step,
   names: ReadonlySet<string>,
   place: Place,
+  walk: Walk,
   at: string,
 ) => {
+  // A park ends the run there.
+  if (isPark(step)) {
+    checkPark(checking, step, names, place, walk, at);
+
+    return true;
+  }
+
   if (isEnd(step) || isReturn(step)) {
     checkWayOut(checking, step, names, at);
 
@@ -1923,7 +2096,7 @@ const checkSteps =
     for (const [index, step] of steps.entries()) {
       const at = `${path}[${index}]`;
 
-      if (checkLeaving(checking, step, names, place, at)) {
+      if (checkLeaving(checking, step, names, place, walk, at)) {
         return stopsAt(index);
       }
 
@@ -2193,6 +2366,19 @@ const walkOrder: OrderWalk = (ordering, items, way) => {
 
   if (isExit(step)) {
     orderExit(walkOrder, ordering, step, way);
+
+    return;
+  }
+
+  // A park ends the run where nothing is finished; a run past its within
+  // runs its expired steps with what was left to do.
+  if (isPark(step)) {
+    walkOrder(ordering, placed(step.expired, `${at}.expired`), {
+      ...way,
+      endsAt: Option.none(),
+      round: Option.none(),
+      leave: Option.none(),
+    });
 
     return;
   }
@@ -2760,6 +2946,14 @@ const referencesIn = (steps: ReadonlyArray<Step>): ReadonlyArray<string> =>
       return Object.values(step.with ?? {});
     }
 
+    if (isPark(step)) {
+      return [
+        ...step.carry,
+        ...Object.values(step.until.in ?? {}).filter(Predicate.isString),
+        ...referencesIn(step.expired),
+      ];
+    }
+
     if (isFirst(step)) {
       return step.first;
     }
@@ -3281,6 +3475,11 @@ const sayFailures = (
   scopes: ReadonlyArray<FailureScope>,
 ): ReadonlyArray<Step> =>
   steps.map((step): Step => {
+    // A park's expired steps say what errors mean in the park's scopes.
+    if (isPark(step)) {
+      return { ...step, expired: sayFailures(library, step.expired, scopes) };
+    }
+
     if (isUse(step) || isStage(step)) {
       const failure = saidAt(scopes, step, raisedBy(library, step));
 
@@ -3378,6 +3577,373 @@ const checkMoleculeFailures = (checking: Checking, step: Step, at: string) => {
   }
 };
 
+// The subjects whose items a park's source can offer again: those that say
+// how a record's item is work again (subjects' `parked`).
+const PARKING_SUBJECTS: ReadonlyArray<string> = parkingSubjects;
+
+// Where a step sits: each sequence around it, outermost first, with the
+// index of the step that leads in, what kind of sequence it is, and what it
+// binds on the way in. The last is the step's own sequence, at its index.
+type Level = {
+  readonly steps: ReadonlyArray<Step>;
+  readonly path: string;
+  readonly index: number;
+  readonly kind: "top" | "branch" | "round" | "route" | "lane" | "expired";
+  readonly binds: ReadonlyArray<string>;
+};
+
+type Located = {
+  readonly step: Step;
+  readonly path: string;
+  readonly levels: ReadonlyArray<Level>;
+};
+
+const asOf = (branch: Branch) => Option.toArray(Option.fromUndefinedOr(branch.as));
+
+// Every step, deep in branches, rounds, routes, lanes and expired steps, with
+// where it sits.
+const locate = (
+  steps: ReadonlyArray<Step>,
+  path: string,
+  kind: Level["kind"],
+  binds: ReadonlyArray<string>,
+  outer: ReadonlyArray<Level>,
+): ReadonlyArray<Located> =>
+  steps.flatMap((step, index) => {
+    const at = `${path}[${index}]`;
+    const levels = [...outer, { steps, path, index, kind, binds }];
+
+    const deeper = (): ReadonlyArray<Located> => {
+      if (isRepeat(step)) {
+        return [
+          ...locate(step.repeat.steps, `${at}.repeat.steps`, "round", ["round", "state"], levels),
+          ...branchesOf(step).flatMap(([exit, branch]) =>
+            locate(branch.steps, `${at}.on.${exit}.steps`, "route", asOf(branch), levels),
+          ),
+        ];
+      }
+
+      if (isForEach(step)) {
+        return locate(step.steps, `${at}.steps`, "lane", [step.as], levels);
+      }
+
+      if (isPark(step)) {
+        return locate(step.expired, `${at}.expired`, "expired", [], levels);
+      }
+
+      if (isCall(step)) {
+        return branchesOf(step).flatMap(([outcome, branch]) =>
+          locate(branch.steps, `${at}.on.${outcome}.steps`, "branch", asOf(branch), levels),
+        );
+      }
+
+      return [];
+    };
+
+    return [{ step, path: at, levels }, ...deeper()];
+  });
+
+// The names bound on the way to where `levels` lead, and those bound outside
+// the innermost round among them, which a later round still has.
+const boundOnTheWay = (levels: ReadonlyArray<Level>) => {
+  const all = new Set<string>();
+  const outside = new Set<string>();
+  const lastRound = levels.findLastIndex((level) => level.kind === "round");
+
+  for (const [depth, level] of levels.entries()) {
+    const names = [
+      ...level.binds,
+      ...level.steps.slice(0, level.index).flatMap((step) => [...idOf(step)]),
+    ];
+
+    for (const name of names) {
+      all.add(name);
+
+      // A later round binds its round again; its state is the last next's.
+      if (depth < lastRound || (depth === lastRound && name === "state")) {
+        outside.add(name);
+      }
+    }
+  }
+
+  return { all, outside };
+};
+
+// Whether a reference reads only what the park carries: a carried path, or
+// a field of one.
+const carriedBy = (carry: ReadonlyArray<string>, reference: string) =>
+  carry.some((carried) => reference === carried || reference.startsWith(`${carried}.`));
+
+// The references a run that takes a park up at `resume` makes from there on,
+// each with the names from before the resume node it may not read uncarried:
+// the resume node's own sequence from it, the rest of each sequence around
+// it, and for a round, the later rounds and the repeat's routes.
+const readsFrom = (resume: Located) => {
+  const before = boundOnTheWay(resume.levels);
+  const reads: Array<{ readonly reference: string; readonly before: ReadonlySet<string> }> = [];
+
+  const note = (steps: ReadonlyArray<Step>, names: ReadonlySet<string>) => {
+    for (const reference of referencesIn(steps)) {
+      reads.push({ reference, before: names });
+    }
+  };
+
+  for (const [depth, level] of resume.levels.entries()) {
+    // The resume node's own sequence from it; any around it, after the step
+    // that leads in.
+    const from = Option.getOrElse(
+      Option.liftPredicate(level.index, () => depth === resume.levels.length - 1),
+      () => level.index + 1,
+    );
+
+    note(level.steps.slice(from), before.all);
+
+    if (level.kind === "round") {
+      note(level.steps, before.outside);
+    }
+  }
+
+  // A repeat's routes run after its rounds, whose names they don't have.
+  for (const level of resume.levels.slice(0, -1)) {
+    const owner = level.steps[level.index];
+
+    if (Predicate.isNotUndefined(owner) && isRepeat(owner)) {
+      note(
+        branchesOf(owner).flatMap(([, branch]) => branch.steps),
+        before.outside,
+      );
+    }
+  }
+
+  return reads;
+};
+
+// The longest phase a park may record: its expired phase adds eight
+// characters, and a phase is at most 64.
+const PARK_PHASE_MOST = 56;
+
+// A park's phase is the item's like any a block records (checkRecordedPhase):
+// the subject's item's kind's, no slip away from one of the SDK's, and no
+// block's park's (Phases.PARKS), whose source would offer the item as its
+// own. Its expired phase too.
+const checkParkPhase = (
+  checking: Checking,
+  document: FlowDocument,
+  step: ParkStep,
+  path: string,
+) => {
+  if (step.park.length > PARK_PHASE_MOST) {
+    say(
+      checking,
+      `${path}.park`,
+      `must be at most ${PARK_PHASE_MOST} characters, so its expired phase fits a record`,
+    );
+  }
+
+  for (const item of Option.toArray(Record.get(subjectItems, document.subject))) {
+    for (const phase of [step.park, expiredPhase(step.park)]) {
+      for (const wrong of Option.toArray(wrongPhaseOn(item, phase))) {
+        say(checking, `${path}.park`, wrong);
+      }
+
+      for (const site of PARKS.filter((each) => each.item === item && each.phase === phase)) {
+        say(
+          checking,
+          `${path}.park`,
+          `${phase} is where ${site.site} parks, whose source would offer the item as its own: name a phase of the park's own`,
+        );
+      }
+    }
+  }
+};
+
+// A run that takes a park up passes every step before its resume node,
+// restoring what each gave, and a forEach's lanes restore nothing: they would
+// all run again. So no forEach comes before the resume node on its way.
+const checkPassedLanes = (checking: Checking, resume: Located, step: ParkStep, path: string) => {
+  for (const level of resume.levels) {
+    for (const [index, passed] of level.steps.slice(0, level.index).entries()) {
+      if (isForEach(passed)) {
+        say(
+          checking,
+          `${path}.resume`,
+          `a run that takes ${step.park} up passes ${level.path}[${index}], whose lanes would all run again: start it after them, or wait inside the run`,
+        );
+      }
+    }
+  }
+};
+
+// The resume node of a park at `path`, whose sequences are `levels`.
+const checkResume = (
+  checking: Checking,
+  located: ReadonlyArray<Located>,
+  levels: ReadonlyArray<Level>,
+  step: ParkStep,
+  path: string,
+) => {
+  const resume = Arr.findFirst(
+    located,
+    (each) =>
+      (isCall(each.step) || isRepeat(each.step)) &&
+      "id" in each.step &&
+      each.step.id === step.resume,
+  );
+
+  if (Option.isNone(resume)) {
+    say(checking, `${path}.resume`, `no step of the flow is named ${step.resume}`);
+
+    return;
+  }
+
+  const at = resume.value;
+  const own = at.levels.at(-1);
+
+  if (
+    Predicate.isUndefined(own) ||
+    !levels.some((level) => level.path === own.path) ||
+    at.levels.some((level) => level.kind === "lane" || level.kind === "expired")
+  ) {
+    say(
+      checking,
+      `${path}.resume`,
+      `a run that takes ${step.park} up can't start at ${step.resume}: name a step in the park's own sequence, one around it, or its repeat's round`,
+    );
+
+    return;
+  }
+
+  if (at.levels.filter((level) => level.kind === "round").length > 1) {
+    say(
+      checking,
+      `${path}.resume`,
+      `${step.resume} is in a repeat within a repeat, where a run can't be taken up`,
+    );
+
+    return;
+  }
+
+  // A run that takes the park up goes from its resume node on to the park
+  // again: the node comes before it, or holds it.
+  const leadsIn = levels.find((level) => level.path === own.path);
+
+  if (Predicate.isNotUndefined(leadsIn) && own.index > leadsIn.index) {
+    say(
+      checking,
+      `${path}.resume`,
+      `${step.resume} comes after the step that leads to ${step.park}: a run that takes it up starts at or before it`,
+    );
+
+    return;
+  }
+
+  checkPassedLanes(checking, at, step, path);
+
+  if (at.levels.some((level) => level.kind === "round") && !step.carry.includes("round")) {
+    say(
+      checking,
+      `${path}.carry`,
+      `${step.resume} is in a repeat's round, so the park carries round, which the run that takes it up goes on in`,
+    );
+  }
+
+  const said = new Set<string>();
+
+  for (const { before, reference } of readsFrom(at)) {
+    if (
+      rootOf(reference) !== "trigger" &&
+      before.has(rootOf(reference)) &&
+      !carriedBy(step.carry, reference) &&
+      !said.has(reference)
+    ) {
+      said.add(reference);
+      say(
+        checking,
+        path,
+        `${step.resume} and the steps after it read ${reference}, from before it, and a run that takes up ${step.park} starts at ${step.resume} without it: carry it, or read it again after ${step.resume}`,
+      );
+    }
+  }
+};
+
+// What a park carries and reads, against where a run takes it up (ADR 25,
+// decision 11): its resume node is a step of the organism in the park's own
+// sequence, one around it, or its repeat's round, never in a lane, a repeat
+// within a repeat, or a flow a person starts; what is read from there on of
+// what came before it is carried; `until` reads only what is carried, and
+// `expired` only that and the trigger; and each park has a phase of its own.
+const checkParks = (checking: Checking, document: FlowDocument) => {
+  const located = locate(document.steps, "steps", "top", ["trigger"], []);
+
+  const parks = located.filter((each): each is Located & { readonly step: ParkStep } =>
+    isPark(each.step),
+  );
+
+  const byPhase = new Map<string, ParkStep>();
+
+  for (const { levels, path, step } of parks) {
+    if (document.start === true) {
+      say(checking, path, "a flow a person starts can't park: no trigger offers its item again");
+    }
+
+    if (!PARKING_SUBJECTS.includes(document.subject)) {
+      say(
+        checking,
+        path,
+        `a flow on ${document.subject} can't park yet: only a flow on ${PARKING_SUBJECTS.join(" or ")}`,
+      );
+    }
+
+    if (levels.some((level) => level.kind === "expired")) {
+      say(checking, path, "a park's expired steps end the run; they can't park again");
+    }
+
+    // A run that takes it up goes on in the round it parked in, which the
+    // record keeps for one repeat alone.
+    if (levels.filter((level) => level.kind === "round").length > 1) {
+      say(checking, path, "a park in a repeat within a repeat can't be taken up in its round");
+    }
+
+    if (byPhase.has(step.park)) {
+      say(
+        checking,
+        `${path}.park`,
+        `another park records ${step.park}: the phase alone says where a run that takes it up starts, so name one phase for each park`,
+      );
+    }
+
+    byPhase.set(step.park, step);
+
+    const before = boundOnTheWay(levels).all;
+
+    const uncarried = (reference: string) =>
+      rootOf(reference) !== "trigger" &&
+      before.has(rootOf(reference)) &&
+      !carriedBy(step.carry, reference);
+
+    for (const [input, wired] of Object.entries(step.until.in ?? {})) {
+      if (Predicate.isString(wired) && uncarried(wired)) {
+        say(
+          checking,
+          `${path}.until.in.${input}`,
+          `until reads ${wired}, and its item's source asks it with only the trigger and what ${step.park} carries: carry it`,
+        );
+      }
+    }
+
+    for (const reference of new Set(referencesIn(step.expired).filter(uncarried))) {
+      say(
+        checking,
+        `${path}.expired`,
+        `a run past within reads ${reference}, and has only the trigger and what ${step.park} carries: carry it`,
+      );
+    }
+
+    checkParkPhase(checking, document, step, path);
+    checkResume(checking, located, levels, step, path);
+  }
+};
+
 export const check = (
   document: FlowDocument,
   stages: ReadonlyArray<string> = [],
@@ -3412,6 +3978,7 @@ export const check = (
   checkScopeSaid(checking, document.failure ?? {}, document.steps, "failure");
   checkFailures(checking)(document.steps, "steps", [flowScope(document)]);
   checkOrder(checking, document);
+  checkParks(checking, document);
 
   // Parks compared by what their steps' scopes say too, as a run settles them.
   for (const problem of resumesOf(withFailuresSaid(document, checking.library), checking.library)
@@ -3537,6 +4104,8 @@ Add if: <step.field>, a boolean output, to run a step only sometimes. Its output
 A block whose listing says parks ends the run while it waits, and a later run takes the wait up there, from what the item's record says and GitHub: a step after it may read only the trigger, that block's output and the steps after it, never a step's from before it.
 
 { id: rounds, repeat: { state: { <name>: <a loop state> }, steps: [...] } } loops: its steps have round and state.<name>, and { next: { <name>: <reference> } } starts the next round with that state changed. Some way must end or leave the loop, and every way round must wait or change something, and pass a block whose listing says limits rounds, with its round wired to round (rounds.within, with: { most: 5 }). { exit: <name>, with: { <field>: <reference> } } leaves the repeat, and the repeat's on: { <name>: { as: <name>, steps: [...] } } routes it, after the loop, with no round; an exit it doesn't route goes on past it.
+
+{ park: <phase>, until: { use: <an atom such as ci.settled>, in: { <input>: <carried reference> } }, within: 1 day, carry: [<reference>, ...], resume: <step id>, expired: [...] } ends the run, in an organism, recording <phase> on its item, with the flow and the park and what it carries (ids and scalars, never a worktree). The flow's trigger offers the item again once until says it settled, and a run takes the claim again and starts at resume, a step at or before the one leading to the park in its sequence, one around it, or its repeat's round (carry round then), with no forEach before it, and only what was carried of the steps before it: compile names any read from there on of something not carried. Past within from the first park on the phase, the run records <phase>-expired and runs expired instead, which must end. One park per phase, a phase of its own that no block parks on; never in a repeat within a repeat; only a flow on an issue parks yet.
 
 { id: x, forEach: <list>, as: item, scope: <a lane scope>, atOnce: <number output>, steps: [...] } runs its steps once per item, beside each other; blocks there wire lane.
 
@@ -3740,6 +4309,136 @@ export const describe = (stages: ReadonlyArray<StageDefinition> = []): Schema.Js
 const emitObject = (entries: ReadonlyArray<readonly [string, string]>) =>
   `{ ${entries.map(([key, code]) => `${printJson(key)}: ${code}`).join(", ")} }`;
 
+// The parks whose runs pass a place: those taken up at a node past it, and
+// those taken up expired at a park past it.
+type Phased = { readonly resume: ReadonlyArray<string>; readonly expired: ReadonlyArray<string> };
+
+// How a run that takes an organism's park up goes through the steps before
+// where it starts (ADR 25, decision 11): one body of code serves every run.
+// A step it passes doesn't run, and stands for what the park carried of it;
+// a branch or route on its way is taken without reading the outcome; a
+// repeat it starts in goes on in the round and state it carried; and at its
+// resume node it runs on as any run. A run past its park's within passes
+// every step to the park itself, which runs its expired steps there.
+type Passing = {
+  // By a step's path: the parks whose runs pass it.
+  readonly passed: ReadonlyMap<string, Phased>;
+  // By a branch's or route's steps' path: the parks whose runs take it.
+  readonly taken: ReadonlyMap<string, Phased>;
+  // By a repeat's path: the parks whose runs start in its round.
+  readonly rounds: ReadonlyMap<string, Phased>;
+  // By a step's path: the parks taken up at it.
+  readonly resumes: ReadonlyMap<string, ReadonlyArray<string>>;
+};
+
+const NO_PASSING: Passing = {
+  passed: new Map(),
+  taken: new Map(),
+  rounds: new Map(),
+  resumes: new Map(),
+};
+
+const addPhase = (into: Map<string, Phased>, path: string, phase: string, how: keyof Phased) => {
+  const had = into.get(path) ?? { resume: [], expired: [] };
+  into.set(path, { ...had, [how]: [...had[how], phase] });
+};
+
+// Whether a document claims its item, by a block whose contract says so.
+const claimsIn = (steps: ReadonlyArray<Step>, library: Library) =>
+  usedIn(steps).some((name) => Option.isSome(claimsOf(library, name)));
+
+// What a document's parks pass, take and start in, where each is taken up.
+const passingOf = (document: FlowDocument): Passing => {
+  const located = locate(document.steps, "steps", "top", ["trigger"], []);
+  const passed = new Map<string, Phased>();
+  const taken = new Map<string, Phased>();
+  const rounds = new Map<string, Phased>();
+  const resumes = new Map<string, ReadonlyArray<string>>();
+
+  const toward = (target: Located, phase: string, how: keyof Phased) => {
+    for (const [depth, level] of target.levels.entries()) {
+      for (const index of Array.from({ length: level.index }, (_, each) => each)) {
+        addPhase(passed, `${level.path}[${index}]`, phase, how);
+      }
+
+      const next = target.levels[depth + 1];
+
+      if (Predicate.isUndefined(next)) {
+        continue;
+      }
+
+      const lead = `${level.path}[${level.index}]`;
+
+      if (next.kind === "round") {
+        addPhase(rounds, lead, phase, how);
+      } else {
+        addPhase(passed, lead, phase, how);
+        addPhase(taken, next.path, phase, how);
+      }
+    }
+  };
+
+  for (const park of located) {
+    if (!isPark(park.step)) {
+      continue;
+    }
+
+    const { step } = park;
+
+    toward(park, step.park, "expired");
+
+    for (const resume of located.filter(
+      (each) => "id" in each.step && each.step.id === step.resume,
+    )) {
+      toward(resume, step.park, "resume");
+      resumes.set(resume.path, [...(resumes.get(resume.path) ?? []), step.park]);
+    }
+  }
+
+  return { passed, taken, rounds, resumes };
+};
+
+// The code that says whether this run passes a place, as `phased` says.
+const passesCode = (phased: Phased) =>
+  `($resuming && Resume.passes($taken, ${printJson(phased.resume)}, ${printJson(phased.expired)}))`;
+
+// The name a passed step's test is kept under, so its branches read it once.
+const passedName = (id: string) => `${id}$passed`;
+
+// That name, for a step a run that takes a park up may pass.
+const passedAt = (passing: Passing, path: string, id: string) =>
+  Option.map(Option.fromUndefinedOr(passing.passed.get(path)), () => passedName(id));
+
+// What a passed step stands for: what the park carried of it, with the
+// outcome its branches left, when they always leave.
+// As the generated code types it: what the step gave, which the steps from
+// the resume node read only as much of as was carried (check).
+const restoredAs = (id: string, outcome: Option.Option<string>) =>
+  Option.match(outcome, {
+    onNone: () => `(Resume.restore($taken, ${printJson(id)}) as never)`,
+    onSome: (left) =>
+      `(Resume.restoreLeaving($taken, ${printJson(id)}, ${printJson(left)}) as never)`,
+  });
+
+// A step's value: what it computes, or for a run passing it, what it was.
+const passedValue = (
+  passed: Option.Option<string>,
+  id: string,
+  outcome: Option.Option<string>,
+  value: string,
+) =>
+  Option.match(passed, {
+    onNone: () => value,
+    onSome: (name) => `${name} ? ${restoredAs(id, outcome)} : (${value})`,
+  });
+
+// A line a passing run leaves out, such as recording a branch it didn't read.
+const unlessPassed = (passed: Option.Option<string>, indent: string, line: string) =>
+  Option.match(passed, {
+    onNone: () => [`${indent}${line}`],
+    onSome: (name) => [`${indent}if (!${name}) {`, `${indent}  ${line}`, `${indent}}`],
+  });
+
 type Remembered = { readonly [field: string]: ReadonlyArray<string> };
 
 const emitRemembered = (
@@ -3747,11 +4446,19 @@ const emitRemembered = (
   name: string,
   indent: string,
   reads: (reference: string) => boolean = () => true,
+  passable = false,
 ) =>
   Object.entries(remembered).flatMap(([field, references]) =>
     references
       .filter((reference) => rootOf(reference) === name && reads(reference))
-      .map((reference) => `${indent}failureContext.${field} = Option.some(${reference});`),
+      // A run that passed the step has only what was carried of it.
+      .map(
+        (reference) =>
+          `${indent}failureContext.${field} = ${Option.getOrElse(
+            Option.liftPredicate("Option.fromUndefinedOr", () => passable),
+            () => "Option.some",
+          )}(${reference});`,
+      ),
   );
 
 type ReturnNode = Extract<PlanNode, { readonly kind: "return" }>;
@@ -3776,6 +4483,8 @@ const planChildren = (node: PlanNode): ReadonlyArray<PlanNode> => {
     case "first":
     case "return":
       return [];
+    case "park":
+      return node.expired;
   }
 };
 
@@ -3832,6 +4541,13 @@ const emitExit = (step: ExitStep, indent: string) => [
   `${indent}return { $exit: ${printJson(step.exit)} as const, value: ${emitObject(Object.entries(step.with ?? {}))} };`,
 ];
 
+// How a passing run reads a branch: the one on its way is taken with what
+// the park carried of what it binds, and the rest aren't.
+type BranchPassing = {
+  readonly passed: Option.Option<string>;
+  readonly taken: Option.Option<Phased>;
+};
+
 const emitBranch = (
   remembered: Remembered,
   step: UseStep,
@@ -3840,24 +4556,42 @@ const emitBranch = (
   round: string,
   indent: string,
   body: ReadonlyArray<string>,
+  passing: BranchPassing,
 ): ReadonlyArray<string> => {
   const taken = `${step.id}_${outcome.replaceAll(/\W/g, "_")}`;
   const outcomes = `catalogue[${printJson(step.use)}].outcomes[${printJson(outcome)}]`;
 
-  const reading = Option.match(Option.fromUndefinedOr(step.if), {
+  const readOutcome = Option.match(Option.fromUndefinedOr(step.if), {
     onNone: () => `${outcomes}(${step.id})`,
     onSome: () => `Option.flatMap(${step.id}, ${outcomes})`,
   });
 
+  const unlessPassing = Option.match(passing.passed, {
+    onNone: () => readOutcome,
+    onSome: (name) => `${name} ? Option.none() : ${readOutcome}`,
+  });
+
+  const reading = Option.match(passing.taken, {
+    onNone: () => unlessPassing,
+    onSome: (phased) =>
+      `${passesCode(phased)} ? Option.some(${restoredAs(branch.as ?? "", Option.none())}) : ${unlessPassing}`,
+  });
+
+  const passable = Option.isSome(passing.passed);
+
   const bound = Option.toArray(Option.fromUndefinedOr(branch.as)).flatMap((name) => [
     `${indent}  const ${name} = ${taken}.value;`,
-    ...emitRemembered(remembered, name, `${indent}  `),
+    ...emitRemembered(remembered, name, `${indent}  `, () => true, passable),
   ]);
 
   return [
     `${indent}const ${taken} = ${reading};`,
     `${indent}if (Option.isSome(${taken})) {`,
-    `${indent}  yield* PlanNodes.branched(${printJson(step.id)}, ${round}, ${printJson(outcome)});`,
+    ...unlessPassed(
+      passing.passed,
+      `${indent}  `,
+      `yield* PlanNodes.branched(${printJson(step.id)}, ${round}, ${printJson(outcome)});`,
+    ),
     ...bound,
     ...body,
     `${indent}}`,
@@ -3895,6 +4629,8 @@ const emitCall = (
   round: string,
   indent: string,
   running: Running,
+  passed: Option.Option<string> = Option.none(),
+  remaining: Option.Option<string> = Option.none(),
 ) => {
   const block = `catalogue[${printJson(step.use)}]`;
 
@@ -3921,22 +4657,26 @@ const emitCall = (
 
   const call = `yield* ${settled}.pipe(${pipes})`;
 
-  return Option.match(Option.fromUndefinedOr(step.if), {
-    onNone: () => [`${indent}const ${step.id} = ${call};`],
-    onSome: (flag) => [
-      `${indent}const ${step.id} = ${flag} === true ? Option.some(${call}) : Option.none();`,
-    ],
+  const value = Option.match(Option.fromUndefinedOr(step.if), {
+    onNone: () => call,
+    onSome: (flag) => `${flag} === true ? Option.some(${call}) : Option.none()`,
   });
+
+  return [`${indent}const ${step.id} = ${passedValue(passed, step.id, remaining, value)};`];
 };
 
 const emitUse = (
   emitting: Emitting,
   step: UseStep,
+  path: string,
   round: string,
   indent: string,
   bodyOf: (outcome: string, branch: Branch) => ReadonlyArray<string>,
   running: Running = "run",
 ) => {
+  const passed = passedAt(emitting.passing, path, step.id);
+  const passable = Option.isSome(passed);
+
   const fixed = emitObject(
     Object.entries(step.with ?? {}).map(([key, value]) => [key, printJson(value)] as const),
   );
@@ -3967,7 +4707,11 @@ const emitUse = (
       `${indent}if (${step.id}.$outcome !== ${printJson(outcome)}) {`,
       `${indent}  return yield* Effect.die(${printJson(`unreachable: ${step.id} left ${outcome}`)});`,
       `${indent}}`,
-      `${indent}yield* PlanNodes.branched(${printJson(step.id)}, ${round}, ${printJson(outcome)});`,
+      ...unlessPassed(
+        passed,
+        indent,
+        `yield* PlanNodes.branched(${printJson(step.id)}, ${round}, ${printJson(outcome)});`,
+      ),
     ],
   });
 
@@ -3983,8 +4727,8 @@ const emitUse = (
   });
 
   const rememberedNow = Option.match(remaining, {
-    onNone: () => emitRemembered(remembered, step.id, indent),
-    onSome: () => emitRemembered(remembered, step.id, indent, readsShared(shared)),
+    onNone: () => emitRemembered(remembered, step.id, indent, () => true, passable),
+    onSome: () => emitRemembered(remembered, step.id, indent, readsShared(shared), passable),
   });
 
   return [
@@ -3994,16 +4738,27 @@ const emitUse = (
       round,
       indent,
       running,
+      passed,
+      remaining,
     ),
     ...rememberedNow,
     ...branchesOf(step).flatMap(([outcome, branch]) =>
-      emitBranch(remembered, step, outcome, branch, round, indent, bodyOf(outcome, branch)),
+      emitBranch(remembered, step, outcome, branch, round, indent, bodyOf(outcome, branch), {
+        passed,
+        taken: Option.fromUndefinedOr(emitting.passing.taken.get(`${path}.on.${outcome}.steps`)),
+      }),
     ),
     ...narrowed,
     ...Option.match(remaining, {
       onNone: (): ReadonlyArray<string> => [],
       onSome: () =>
-        emitRemembered(remembered, step.id, indent, (reference) => !readsShared(shared)(reference)),
+        emitRemembered(
+          remembered,
+          step.id,
+          indent,
+          (reference) => !readsShared(shared)(reference),
+          passable,
+        ),
     }),
   ];
 };
@@ -4026,7 +4781,13 @@ const wiresOf = (step: StageStep) =>
     ),
   );
 
-const emitStage = (remembered: Remembered, step: StageStep, round: string, indent: string) => {
+const emitStage = (
+  remembered: Remembered,
+  step: StageStep,
+  round: string,
+  indent: string,
+  passed: Option.Option<string> = Option.none(),
+) => {
   const wires = wiresOf(step);
 
   const input = emitObject([
@@ -4043,16 +4804,22 @@ const emitStage = (remembered: Remembered, step: StageStep, round: string, inden
 
   const call = `yield* runStage(${printJson(step.stage)}, ${stageImport(step.stage)}, ${input}, ${printJson(step.failure ?? {})}, ${key}).pipe(${atNode(step.id, round)})`;
 
-  const ran = Option.match(Option.fromUndefinedOr(step.if), {
-    onNone: () => `${indent}const ${step.id} = ${call};`,
-    onSome: (flag) =>
-      `${indent}const ${step.id} = ${flag} === true ? Option.some(${call}) : Option.none();`,
+  const value = Option.match(Option.fromUndefinedOr(step.if), {
+    onNone: () => call,
+    onSome: (flag) => `${flag} === true ? Option.some(${call}) : Option.none()`,
   });
 
-  return [ran, ...emitRemembered(remembered, step.id, indent)];
+  return [
+    `${indent}const ${step.id} = ${passedValue(passed, step.id, Option.none(), value)};`,
+    ...emitRemembered(remembered, step.id, indent, () => true, Option.isSome(passed)),
+  ];
 };
 
-const emitFirst = (step: FirstStep, indent: string) => {
+const emitFirst = (
+  step: FirstStep,
+  indent: string,
+  passed: Option.Option<string> = Option.none(),
+) => {
   const last = step.first.at(-1) ?? "";
 
   const joined = step.first
@@ -4060,7 +4827,7 @@ const emitFirst = (step: FirstStep, indent: string) => {
     .toReversed()
     .reduce((rest, each) => `Option.getOrElse(${each}, () => ${rest})`, last);
 
-  return [`${indent}const ${step.id} = ${joined};`];
+  return [`${indent}const ${step.id} = ${passedValue(passed, step.id, Option.none(), joined)};`];
 };
 
 // Whether a round can end the run done, which it says wrapped.
@@ -4077,6 +4844,29 @@ const endsDone = (steps: ReadonlyArray<Step>): boolean =>
     return endsDone(inside(step));
   });
 
+// How a run that takes a park up goes through a repeat: passing it, taking
+// one of its routes, or starting in its round.
+type RepeatPassing = {
+  readonly passed: Option.Option<string>;
+  readonly routes: ReadonlyMap<string, Phased>;
+  readonly round: Option.Option<Phased>;
+};
+
+const repeatPassing = (passing: Passing, step: RepeatStep, path: string): RepeatPassing => ({
+  passed: passedAt(passing, path, step.id),
+  routes: new Map(
+    branchesOf(step).flatMap(([exit]) =>
+      Option.toArray(
+        Option.map(
+          Option.fromUndefinedOr(passing.taken.get(`${path}.on.${exit}.steps`)),
+          (phased) => [exit, phased] as const,
+        ),
+      ),
+    ),
+  ),
+  round: Option.fromUndefinedOr(passing.rounds.get(path)),
+});
+
 // A repeat's rounds run as an Effect of their own, which comes out with the
 // exit a round took, or the end it reached. An end ends the run, from the
 // repeat's own Effect if it is in another's round; an exit takes its route,
@@ -4086,17 +4876,52 @@ const emitRepeat = (
   round: string,
   indent: string,
   inRepeat: boolean,
+  passing: RepeatPassing,
   body: ReadonlyArray<string>,
   routes: (exit: string, branch: Branch) => ReadonlyArray<string>,
   first = "1",
 ) => {
-  const state = emitObject(
+  const initial = emitObject(
     Object.entries(step.repeat.state).map(
       ([name, init]) => [name, `loopStates[${printJson(init)}](item)`] as const,
     ),
   );
 
+  // A run that takes a park in a round up goes on in its round, from the
+  // state it carried.
+  const startsIn = Option.map(passing.round, passesCode);
+
+  const state = Option.match(startsIn, {
+    onNone: () => initial,
+    onSome: (code) =>
+      `${code} ? { ...${initial}, ...(Resume.restore($taken, "state") as object) } : ${initial}`,
+  });
+
+  const firstRound = Option.match(startsIn, {
+    onNone: () => first,
+    onSome: (code) => `${code} ? Resume.roundOf($taken, ${first}) : ${first}`,
+  });
+
   const id = step.id;
+
+  const opening = Option.match(passing.passed, {
+    onNone: () => `${indent}const ${id} = yield* Effect.gen(function* () {`,
+    onSome: (name) =>
+      `${indent}const ${id} = ${name} ? ${restoredAs(id, Option.none())} : yield* Effect.gen(function* () {`,
+  });
+
+  const routeTest = (exit: string) =>
+    Option.match(Option.fromUndefinedOr(passing.routes.get(exit)), {
+      onNone: () => `${id}.$exit === ${printJson(exit)}`,
+      onSome: (phased) => `${passesCode(phased)} || ${id}.$exit === ${printJson(exit)}`,
+    });
+
+  const routeValue = (exit: string, name: string) =>
+    Option.match(Option.fromUndefinedOr(passing.routes.get(exit)), {
+      onNone: () => `${id}.value`,
+      onSome: (phased) =>
+        `${passesCode(phased)} ? ${restoredAs(name, Option.none())} : ${id}.value`,
+    });
 
   const ended = Arr.filter(
     [
@@ -4111,23 +4936,27 @@ const emitRepeat = (
   );
 
   const exited = Arr.filter(
-    [`${indent}yield* PlanNodes.branched(${printJson(id)}, ${round}, ${id}.$exit);`],
+    unlessPassed(
+      passing.passed,
+      indent,
+      `yield* PlanNodes.branched(${printJson(id)}, ${round}, ${id}.$exit);`,
+    ),
     () => exitNamesOf(step).length > 0,
   );
 
   return [
-    `${indent}const ${id} = yield* Effect.gen(function* () {`,
+    opening,
     `${indent}  let state = ${state};`,
-    `${indent}  for (let round = ${first}; ; round++) {`,
+    `${indent}  for (let round = ${firstRound}; ; round++) {`,
     ...body,
     `${indent}  }`,
     `${indent}});`,
     ...ended,
     ...exited,
     ...branchesOf(step).flatMap(([exit, branch]) => [
-      `${indent}if (${id}.$exit === ${printJson(exit)}) {`,
+      `${indent}if (${routeTest(exit)}) {`,
       ...Option.toArray(Option.fromUndefinedOr(branch.as)).map(
-        (name) => `${indent}  const ${name} = ${id}.value;`,
+        (name) => `${indent}  const ${name} = ${routeValue(exit, name)};`,
       ),
       ...routes(exit, branch),
       `${indent}}`,
@@ -4179,6 +5008,10 @@ type Emitting = {
   // Whether these are a repeat's rounds, which run as an Effect of their own
   // (emitRepeat).
   readonly inRepeat: boolean;
+  // How a run that takes an organism's park up goes through them.
+  readonly passing: Passing;
+  // The flow they are steps of, which a park records it parked in.
+  readonly flow: string;
 };
 
 // How a block step runs where the document has it: at a node a run can take
@@ -4202,7 +5035,25 @@ type EmitSteps = (
 // A repeat's steps run in its rounds: the generated loop's `round`.
 const IN_ROUND = "Option.some(round)";
 
-const emitStep = (
+const emitPark = (
+  emitSteps: EmitSteps,
+  emitting: Emitting,
+  step: ParkStep,
+  path: string,
+  round: string,
+  indent: string,
+) => [
+  `${indent}if (Resume.expired($taken, ${printJson(step.park)})) {`,
+  `${indent}  yield* Resume.expire(${printJson(step.park)});`,
+  ...emitSteps(emitting, step.expired, `${path}.expired`, round, `${indent}  `),
+  `${indent}}`,
+  `${indent}yield* PlanNodes.ended(${printJson(path)}, ${round});`,
+  `${indent}return yield* Resume.park({ flow: ${printJson(emitting.flow)}, node: ${printJson(path)}, phase: ${printJson(step.park)}, round: ${round}, carried: Resume.carry(${emitObject(
+    step.carry.map((reference) => [reference, reference] as const),
+  )}) });`,
+];
+
+const emitStepItself = (
   emitSteps: EmitSteps,
   emitting: Emitting,
   step: Step,
@@ -4210,6 +5061,10 @@ const emitStep = (
   round: string,
   indent: string,
 ): ReadonlyArray<string> => {
+  if (isPark(step)) {
+    return emitPark(emitSteps, emitting, step, path, round, indent);
+  }
+
   if (isEnd(step)) {
     return emitEnd(step, path, round, indent, emitting.inRepeat);
   }
@@ -4223,7 +5078,7 @@ const emitStep = (
   }
 
   if (isFirst(step)) {
-    return emitFirst(step, indent);
+    return emitFirst(step, indent, passedAt(emitting.passing, path, step.id));
   }
 
   if (isRepeat(step)) {
@@ -4232,6 +5087,7 @@ const emitStep = (
       round,
       indent,
       emitting.inRepeat,
+      repeatPassing(emitting.passing, step, path),
       emitSteps(
         { ...emitting, inRepeat: true },
         step.repeat.steps,
@@ -4256,6 +5112,8 @@ const emitStep = (
           settles: emitting.settles,
           library: emitting.library,
           inRepeat: false,
+          passing: NO_PASSING,
+          flow: emitting.flow,
         },
         step.steps,
         `${path}.steps`,
@@ -4266,7 +5124,13 @@ const emitStep = (
   }
 
   if (isStage(step)) {
-    return emitStage(emitting.remembered, step, round, indent);
+    return emitStage(
+      emitting.remembered,
+      step,
+      round,
+      indent,
+      passedAt(emitting.passing, path, step.id),
+    );
   }
 
   if (isReturn(step)) {
@@ -4276,12 +5140,39 @@ const emitStep = (
   return emitUse(
     emitting,
     step,
+    path,
     round,
     indent,
     (outcome, branch) =>
       emitSteps(emitting, branch.steps, `${path}.on.${outcome}.steps`, round, `${indent}  `),
     runningAt(emitting, step),
   );
+};
+
+// A step as a run that takes a park up goes through it: the test whether it
+// passes the step, kept by name, before the step; and at a resume node, the
+// end of passing.
+const emitStep = (
+  emitSteps: EmitSteps,
+  emitting: Emitting,
+  step: Step,
+  path: string,
+  round: string,
+  indent: string,
+): ReadonlyArray<string> => {
+  const resumed = (emitting.passing.resumes.get(path) ?? []).flatMap((phases) => [
+    `${indent}if (Resume.resumes($taken, ${printJson([phases])})) {`,
+    `${indent}  $resuming = false;`,
+    `${indent}}`,
+  ]);
+
+  const passed = Option.match(Option.fromUndefinedOr(emitting.passing.passed.get(path)), {
+    onNone: (): ReadonlyArray<string> => [],
+    onSome: (phased) =>
+      idOf(step).map((id) => `${indent}const ${passedName(id)} = ${passesCode(phased)};`),
+  });
+
+  return [...resumed, ...passed, ...emitStepItself(emitSteps, emitting, step, path, round, indent)];
 };
 
 // Each step under a comment naming where in the document it came from, which
@@ -4339,6 +5230,7 @@ const emitTakenUp = (emitting: Emitting, node: ResumeNode, round: string, indent
     ...emitUse(
       emitting,
       node.step,
+      node.path,
       round,
       indent,
       (_outcome, branch) =>
@@ -4392,6 +5284,7 @@ const emitResumeLoop = (emitting: Emitting, node: ResumeNode, loop: Loop, indent
       "Option.none()",
       indent,
       false,
+      { passed: Option.none(), routes: new Map(), round: Option.none() },
       [
         `${rounds}if (round === $round) {`,
         ...emitTakenUp(inRounds, node, IN_ROUND, deeper),
@@ -4457,6 +5350,59 @@ const emitResume = (
   ];
 };
 
+// The organism's parks, anywhere in its steps.
+const parksIn = (steps: ReadonlyArray<Step>): ReadonlyArray<ParkStep> =>
+  steps.flatMap((step) => [
+    ...Option.toArray(Option.liftPredicate(step, isPark)),
+    ...parksIn(inside(step)),
+  ]);
+
+// The parks, each with its path, which names its node in the plan and on its
+// record.
+const parksLocated = (steps: ReadonlyArray<Step>) =>
+  locate(steps, "steps", "top", ["trigger"], []).filter(
+    (each): each is Located & { readonly step: ParkStep } => isPark(each.step),
+  );
+
+// The claim a run that takes an organism's park up takes again, as the
+// block that claims says; none where nothing claims.
+const documentClaims = (steps: ReadonlyArray<Step>, library: Library) =>
+  Arr.findFirst(usedIn(steps), (name) => claimsOf(library, name));
+
+// A park's until, as its source asks it: the block, with what the park
+// carried wired into it.
+const emitUntil = (step: ParkStep) => {
+  const input = emitObject([
+    ...Object.entries(step.until.in ?? {}).flatMap(([key, reference]) =>
+      Option.toArray(
+        Option.map(
+          Option.liftPredicate(reference, Predicate.isString),
+          (wired) => [key, `Resume.carriedAt(taken, ${printJson(wired)}) as never`] as const,
+        ),
+      ),
+    ),
+    ...Object.entries(step.until.with ?? {}).map(
+      ([key, value]) => [key, printJson(value)] as const,
+    ),
+  ]);
+
+  return `(_item, taken) => catalogue[${printJson(step.until.use)}].run(${input})`;
+};
+
+// Where the document's parks leave items, for the source that offers them again.
+const emitParks = (flow: string, parks: ReadonlyArray<Located & { readonly step: ParkStep }>) =>
+  Arr.match(parks, {
+    onEmpty: (): ReadonlyArray<string> => [],
+    onNonEmpty: (some) => [
+      "  parks: [",
+      ...some.map(
+        ({ path, step }) =>
+          `    { flow: ${printJson(flow)}, node: ${printJson(path)}, phase: ${printJson(step.park)}, within: ${printJson(step.within)}, until: ${emitUntil(step)} },`,
+      ),
+      "  ],",
+    ],
+  });
+
 // Where the flow's work comes from: its sources, or, for a flow a person
 // starts, none, and the item lookup its subject gives.
 const emitTrigger = (document: FlowDocument) => {
@@ -4471,8 +5417,26 @@ const emitTrigger = (document: FlowDocument) => {
       `    ${emitSource(source)},`,
     ]),
     "  ],",
+    ...emitParks(document.flow, parksLocated(document.steps)),
   ];
 };
+
+// What a run of a document with parks knows before its steps: the park it
+// takes up, if any, and whether it is still passing the steps before where
+// it starts; and, as it takes one up, its item's claim again.
+const emitTakingUp = (document: FlowDocument, library: Library, indent: string) =>
+  Arr.match(parksIn(document.steps), {
+    onEmpty: (): ReadonlyArray<string> => [],
+    onNonEmpty: () => [
+      `${indent}const $taken = Resume.takenUp(item);`,
+      `${indent}let $resuming = true;`,
+      ...Option.toArray(documentClaims(document.steps, library)).flatMap((claims) => [
+        `${indent}if (Option.isSome($taken)) {`,
+        `${indent}  yield* ${claimAgainOf(claims)};`,
+        `${indent}}`,
+      ]),
+    ],
+  });
 
 // A flow's plan: its document's tree as data, which a run is drawn on. Each
 // node has its step's id, or for a step with none (an end, a next, an if) its
@@ -4535,7 +5499,22 @@ export type PlanNode =
     >
   | NodeOf<"if", { readonly condition: string; readonly steps: ReadonlyArray<PlanNode> }>
   | NodeOf<"first", { readonly first: ReadonlyArray<string> }>
-  | NodeOf<"return", { readonly return: string; readonly with: Wiring }>;
+  | NodeOf<"return", { readonly return: string; readonly with: Wiring }>
+  // An organism's park: the phase it records, what it waits for, how long,
+  // what it carries, the node a run that takes it up starts at, whether that
+  // run takes its item's claim again first, and what a run past within does.
+  | NodeOf<
+      "park",
+      {
+        readonly park: string;
+        readonly until: string;
+        readonly within: string;
+        readonly carry: ReadonlyArray<string>;
+        readonly resume: string;
+        readonly claimsAgain: boolean;
+        readonly expired: ReadonlyArray<PlanNode>;
+      }
+    >;
 
 // A molecule as a flow's plan records it (ADR 25, decision 7): the version
 // it resolved to, the hashes of its contract and its body, and its steps,
@@ -4662,7 +5641,28 @@ const planEnd = (step: EndStep, path: string): PlanNode => {
 
 type PlanSteps = (steps: ReadonlyArray<Step>, path: string) => ReadonlyArray<PlanNode>;
 
-const planStep = (library: Library, planSteps: PlanSteps, step: Step, path: string): PlanNode => {
+const planStep = (
+  library: Library,
+  planSteps: PlanSteps,
+  step: Step,
+  path: string,
+  claims: boolean,
+): PlanNode => {
+  if (isPark(step)) {
+    return {
+      id: path,
+      path,
+      kind: "park",
+      park: step.park,
+      until: step.until.use,
+      within: step.within,
+      carry: step.carry,
+      resume: step.resume,
+      claimsAgain: claims,
+      expired: planSteps(step.expired, `${path}.expired`),
+    };
+  }
+
   if (isReturn(step)) {
     return { id: path, path, kind: "return", return: step.return, with: step.with ?? {} };
   }
@@ -4710,9 +5710,11 @@ const planStep = (library: Library, planSteps: PlanSteps, step: Step, path: stri
   return planCall(library, planSteps, step, path);
 };
 
-const planStepsWith = (library: Library): PlanSteps => {
+// `claims`: whether the document claims its item, which a run taking a park
+// up claims again.
+const planStepsWith = (library: Library, claims = false): PlanSteps => {
   const planSteps: PlanSteps = (steps, path) =>
-    steps.map((step, index) => planStep(library, planSteps, step, `${path}[${index}]`));
+    steps.map((step, index) => planStep(library, planSteps, step, `${path}[${index}]`, claims));
 
   return planSteps;
 };
@@ -4777,7 +5779,10 @@ const moleculePlans = (
 // of those (ADR 25, decision 7): a fix to a molecule's body is a new plan of
 // exactly the flows that reach it, and a release that changes no body is none.
 export const plan = (document: FlowDocument, library: Library = NO_MOLECULES): FlowPlan => {
-  const steps = planStepsWith(library)(withFailuresSaid(document, library).steps, "steps");
+  const steps = planStepsWith(library, claimsIn(document.steps, library))(
+    withFailuresSaid(document, library).steps,
+    "steps",
+  );
 
   const molecules = Option.liftPredicate(
     moleculePlans(library, steps),
@@ -4881,6 +5886,8 @@ const emit = (
     settles: true,
     library,
     inRepeat: false,
+    passing: passingOf(document),
+    flow: document.flow,
   };
 
   const tellsPullRequest = Option.exists(Record.get(subjectsByName, document.subject), (found) => {
@@ -4890,7 +5897,14 @@ const emit = (
   });
 
   const resumes = Option.liftPredicate(nodes, (found) => found.length > 0);
-  const resumeImport = Option.match(resumes, { onNone: () => "", onSome: () => ", Resume" });
+
+  const usesResume = Option.isSome(resumes) || parksIn(document.steps).length > 0;
+
+  const resumeImport = Option.getOrElse(
+    Option.liftPredicate(", Resume", () => usesResume),
+    () => "",
+  );
+
   const staged = [...new Set(stagesIn(document.steps))];
   const subject = `subjects[${printJson(document.subject)}]`;
 
@@ -4948,6 +5962,7 @@ const emit = (
     "",
     `      return yield* ${subject}.scope(trigger, { claims: ${blocks.some((block) => Option.isSome(claimsOf(library, block)))} }, (failureContext) =>`,
     "        Effect.gen(function* () {",
+    ...emitTakingUp(document, library, "          "),
     ...nodes.flatMap((node) => emitResume(emitting, node, tellsPullRequest, "          ")),
     ...emitSteps(emitting, document.steps, "steps", "Option.none()", "          "),
     "        }),",
@@ -5299,7 +6314,15 @@ export const emitMoleculeSteps = (
   library: Library = NO_MOLECULES,
 ) =>
   emitSteps(
-    { remembered: {}, parkable: new Set(), settles: false, library, inRepeat: false },
+    {
+      remembered: {},
+      parkable: new Set(),
+      settles: false,
+      library,
+      inRepeat: false,
+      passing: NO_PASSING,
+      flow: "",
+    },
     steps,
     "steps",
     "Option.none()",

@@ -34,9 +34,10 @@ import {
 export type PlanEdge = {
   readonly from: string;
   readonly to: string;
-  // On along a chain, out of a block to one of its outcomes, or back to the
-  // start of a repeat.
-  readonly kind: "next" | "branch" | "loop";
+  // On along a chain, out of a block to one of its outcomes, back to the
+  // start of a repeat, from a park to where a run that takes it up starts,
+  // or to what a run past its within does.
+  readonly kind: "next" | "branch" | "loop" | "park" | "expired";
 };
 
 // Each node's state in a run, by its id.
@@ -160,6 +161,23 @@ const walkNode = (walkChain: WalkChain, node: PlanNode, loop: Loop, opened: Open
     case "exit":
     case "return":
       return EMPTY;
+    // A park ends the run: a run that takes it up starts at its resume node,
+    // and one past its within runs its expired steps.
+    case "park":
+      return {
+        edges: [
+          { from: node.id, to: node.resume, kind: "park" },
+          ...Option.toArray(
+            Option.map(Arr.head(node.expired), (first): PlanEdge => ({
+              from: node.id,
+              to: first.id,
+              kind: "expired",
+            })),
+          ),
+          ...walkChain(node.expired, Option.none()).edges,
+        ],
+        exits: [],
+      };
     case "next":
       return { edges: loopBack(node.id, loop), exits: [] };
     case "first":
@@ -225,6 +243,8 @@ export const childrenOf = (
     case "forEach":
     case "if":
       return node.steps;
+    case "park":
+      return node.expired;
     case "end":
     case "next":
     case "exit":

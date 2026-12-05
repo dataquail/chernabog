@@ -20,9 +20,11 @@ import {
   NeedsHuman,
   Repo,
   reportAs,
+  type ReportedError,
   Skip,
   StepFailed,
   type StillValid,
+  type TriggerServices,
   type WorkflowServices,
   type WorkItem,
 } from "@chernabog/core";
@@ -1375,6 +1377,24 @@ export const checked =
       ]),
     )(handingBack(trigger));
 
+// How a subject's item a park left is offered again: its record's item as
+// work, routed, or none. Only these subjects' flows can park (Compose.check).
+type ParkedItem = (
+  name: string,
+) => Effect.Effect<Option.Option<WorkItem>, FlowError | ReportedError, TriggerServices>;
+
+export const parkingSubjects: ReadonlyArray<SubjectName> = ["issue"];
+
+const parkedItemOf =
+  (subject: SubjectName): ParkedItem =>
+  (name) => {
+    if (subject === "issue") {
+      return Implement.parkedIssue(name).pipe(reportAs("trigger"));
+    }
+
+    return Effect.succeedNone;
+  };
+
 // How the engine tells whether a subject's run is still wanted, when it can.
 const stillValidOf = (subject: SubjectName): Option.Option<StillValid> =>
   subjects[subject].stillValid;
@@ -1400,6 +1420,9 @@ export const assemble = (flow: {
     readonly flow: string;
     readonly blocks: ReadonlyArray<BlockName>;
   };
+  // The organism's parks (ADR 25, decision 11): the items they left, which
+  // the subject offers again once each park's until says so, or past within.
+  readonly parks?: ReadonlyArray<Resume.ParkedSite>;
   readonly workflow: (item: WorkItem) => Effect.Effect<string | void, FlowError, WorkflowServices>;
 }) => {
   const flowSources = flow.sources ?? [];
@@ -1411,6 +1434,11 @@ export const assemble = (flow: {
       resumes.flow,
       resumes.blocks.flatMap((block) => Option.toArray(parkSites[block] ?? Option.none())),
     ).pipe(reportAs("trigger")),
+  );
+
+  const organismParked = Option.map(
+    Option.filter(Option.fromUndefinedOr(flow.parks), (parks) => parks.length > 0),
+    (parks) => Resume.parkedOn(parks, parkedItemOf(flow.subject)).pipe(reportAs("trigger")),
   );
 
   const contributions: ReadonlyArray<Contribution> = [
@@ -1428,6 +1456,7 @@ export const assemble = (flow: {
 
   const triggers = [
     ...Option.toArray(parked),
+    ...Option.toArray(organismParked),
     ...flowSources.map((source) => source.trigger),
     ...unique(contributions.flatMap((each) => Option.toArray(Option.fromUndefinedOr(each.wakes)))),
   ];

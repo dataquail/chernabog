@@ -3,6 +3,7 @@
 // rounds, what red means, when to give up. These only read, check or act,
 // and say what happened; the organism's `repeat` decides.
 
+import { reportAs } from "@chernabog/core";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -14,7 +15,9 @@ import {
   type PullRequestNumber,
   type WorktreePath,
 } from "./block.ts";
+import * as Ci from "./ci.ts";
 import * as Implement from "./implement.ts";
+import type { Settled } from "./resume.ts";
 import * as Settings from "./settings.ts";
 
 // What one round's reading of CI says: red with the checks that failed, or
@@ -60,6 +63,76 @@ export const ciAtomBlocks = {
     },
     mustRoute: ["clear"],
     exhaustive: true,
+  }),
+
+  // One reading, now, which never waits: an organism that parks while CI
+  // pends (ADR 25, decision 11) reads it again in the run that takes the
+  // park up.
+  "ci.read": defineAtom({
+    name: "ci.read",
+    about:
+      "Reads the pull request's CI once, now, and says whether it is pending, red, with the checks that failed, or clear: green, or conflicting with its base, where CI won't run.",
+    inputKinds: { pr: "PullRequestNumber" },
+    outputKinds: {
+      state: "pending, red or clear",
+      failedChecks: "the checks that failed",
+    },
+    outcomeKinds: { pending: "nothing", red: "the checks that failed", clear: "nothing" },
+    stepNames: [],
+    inputs: { pr: "required" },
+    run: (input: { readonly pr: PullRequestNumber }) =>
+      Effect.gen(function* () {
+        const reading = yield* Ci.pullRequestState(input.pr);
+
+        if (reading.state === "pending" && !(yield* Ci.conflicting(input.pr))) {
+          return { state: "pending", failedChecks: [] };
+        }
+
+        return readingOf(reading);
+      }).pipe(reportAs("ci-read")),
+    raises: ["StepFailed"],
+    contributes: { settings: Settings.Ci.fields },
+    outcomes: {
+      pending: (read: { readonly state: string }) =>
+        Option.liftPredicate(read, () => read.state === "pending"),
+      red: (read: { readonly state: string; readonly failedChecks: ReadonlyArray<string> }) =>
+        Option.liftPredicate(read.failedChecks, () => read.state === "red"),
+      clear: (read: { readonly state: string }) =>
+        Option.liftPredicate(read, () => read.state === "clear"),
+    },
+    mustRoute: ["pending", "clear"],
+    exhaustive: true,
+  }),
+
+  // A park's until (ADR 25, decision 11): the parked item's source asks it,
+  // outside any run, whether CI on the pull request has settled, so the item
+  // is offered again; while it pends, the item is held, saying why.
+  "ci.settled": defineAtom({
+    name: "ci.settled",
+    about:
+      "Says whether the pull request's CI has settled: green, red, or conflicting with its base, where CI won't run. A park's until: its item is held while CI pends.",
+    inputKinds: { pr: "PullRequestNumber" },
+    outputKinds: {
+      settled: "whether CI has settled",
+      why: "why the item waits, while it does; empty once settled",
+    },
+    outcomeKinds: {},
+    stepNames: [],
+    inputs: { pr: "required" },
+    run: (input: { readonly pr: PullRequestNumber }) =>
+      Implement.waitingOnCi(input.pr).pipe(
+        Effect.map((pending): Settled =>
+          Option.match(pending, {
+            onNone: () => ({ settled: true, why: "" }),
+            onSome: (why) => ({ settled: false, why }),
+          }),
+        ),
+        reportAs("ci-settled"),
+      ),
+    raises: ["StepFailed"],
+    contributes: { settings: Settings.Ci.fields },
+    outcomes: {},
+    mustRoute: [],
   }),
 
   "ci.withinRounds": defineAtom({

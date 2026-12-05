@@ -338,7 +338,8 @@ h3 {
   stroke-width: 1.5;
 }
 
-.plan-canvas .edges path.loop {
+.plan-canvas .edges path.loop,
+.plan-canvas .edges path.park {
   stroke-dasharray: 4 3;
 }
 

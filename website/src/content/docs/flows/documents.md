@@ -574,6 +574,38 @@ A park is a phase boundary: nothing a step gave before it reaches the run after 
 
 `if` runs a step only when a boolean output is true. The step's output is then optional, and `first` joins it with what stands in for it. `first: [landed, carried]` is the first of those that ran.
 
+### An organism's park
+
+An organism can park itself, where a block can't take the wait up (ADR 25, decision 11). A `park:` step records its phase on the run's item, with the values it `carry`s, and ends the run there:
+
+```yaml
+- id: checks
+  use: ci.read
+  in: { pr: opened.number }
+  on:
+    pending:
+      steps:
+        - park: checks-pending
+          until: { use: ci.settled, in: { pr: opened.number } }
+          within: 1 day
+          carry: [opened.number, round]
+          resume: checks
+          expired:
+            - id: late
+              use: pr.handToPerson
+              in: { pr: opened.number }
+              with: { reason: "CI didn't settle within a day." }
+            - end: needs-human
+              reason: late
+```
+
+- The record names the flow and the park that wrote it. The flow's trigger reads it, holds the item while `until` says it hasn't settled, saying why, and offers it once it has; a record on the phase that another flow, or anything but this park, wrote isn't offered. `until` is an atom whose output says whether the item settled and why it waits, such as `ci.settled`, wired only from what the park carries or the trigger.
+- The run that takes it up takes the claim again, as the claiming block says, and starts at `resume`: a step at or before the one that leads to the park in its own sequence, one around it, or its repeat's round, which goes on in the round it carried. The steps before `resume` don't run again; each stands for what was carried of it. A `forEach` can't come before `resume`, since its lanes would all run again. Compile names any step from `resume` on that reads something from before it the park doesn't carry.
+- A park carries ids and scalars, lists of them and options of those, in its record's 4 KB. A worktree is the run's own, and a run that takes the park up makes its own: compile refuses to carry one.
+- `within` is a duration, such as `1 day`, from the first park on the phase: a run that parks again on it keeps that time. Past it, the trigger offers the item expired, and the run records the park's expired phase (`checks-pending-expired`) before anything else, then runs `expired` at the park, with what was carried. Its steps must end; however they end, no source offers the item again.
+- One park records each phase, in its round past the first (`checks-pending-2`). A park's phase is checked as a recorded phase is: its item's kind's, no slip away from one of the SDK's, at most 56 characters, and not the phase a block parks on, such as `awaiting-ci`. Only an organism parks, never in a molecule, a lane, a repeat within a repeat or a flow a person starts, and only on an issue for now.
+- The chart draws a dashed arrow from the park to `resume`, labelled with the phase, through a `claim again` node when the organism claims, and the steps a run past `within` runs.
+
 ### Leaving a loop
 
 `exit: <name>` leaves the innermost `repeat`, with what its optional `with:` gives, each field a reference, as a molecule's `return` does. The repeat's `on:` routes each exit as a block's outcomes are routed, binding its value with `as:`; an exit it doesn't route goes on to the step after the repeat. A route runs after the loop, with the names from before it: nothing a round bound is there but what the exit gives. Its steps run once, so they take no `round`, such as `plan.create`, which makes a plan's issues once a person approves it. The chart draws each exit as an edge out of the loop, labelled with its name. An `exit` outside a `repeat`, or a route for an exit no round takes, is refused.

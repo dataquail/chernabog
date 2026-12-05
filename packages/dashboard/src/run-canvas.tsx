@@ -330,6 +330,23 @@ const Step = ({
           ⇥ exit {plan.exit}
         </Box>
       );
+    // A park ends the run; a run past its within runs its expired steps.
+    case "park":
+      return (
+        <>
+          <Box {...box} className="park">
+            ⏸ park {plan.park}
+          </Box>
+          {shownIf(node.body.length > 0, () => (
+            <div className="plan-fork">
+              <div className="plan-branch">
+                <span className="plan-outcome">past {plan.within}</span>
+                <canvas.Chain canvas={canvas} steps={node.body} />
+              </div>
+            </div>
+          ))}
+        </>
+      );
     case "repeat":
       return (
         <>

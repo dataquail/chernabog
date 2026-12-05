@@ -1506,6 +1506,8 @@ const nameOf = (node: NodeOnPlan) => {
       return "next round";
     case "exit":
       return `exit ${node.node.exit}`;
+    case "park":
+      return `park ${node.node.park}`;
     case "first":
       return `first of ${node.node.first.join(", ")}`;
     case "if":
