@@ -440,6 +440,30 @@ Each block says what it does, the subjects it suits, what it gives, the outcomes
 
 A document that names a block, source, outcome or stage that isn't there is refused with the nearest names, at most three: a few edits away, such as `gate.local` for `gate.locl`, the same name under another prefix, such as `gate.local` for `ci.local`, or, when its prefix has no more than three names, those, such as `gate.local` for `gate.lint`. `chernabog recipes blocks` lists them all.
 
+## Molecules
+
+A molecule is a document that composes blocks, and other molecules, into a widget with one job, such as publishing the agent's change, and comes back with one of its outcomes for the flow to route (ADR 25). A flow document uses one by name, as it uses a block:
+
+```yaml
+- id: attempt
+  use: implement.attempt
+  in: { issue: trigger.issue, queued: trigger.queued, branch: claim.branch, base: claim.base }
+  on:
+    questions: { as: asked, steps: [...] }
+    opened: { as: work, steps: [...] }
+```
+
+A molecule comes from one of two places:
+
+- the repo's own `.chernabog/molecules/<name>.yaml`;
+- a package `.chernabog/package.json` depends on that lists it under `chernabog.molecules` ([recipe packages](/chernabog/recipes/packages/#molecules)). `@chernabog/recipes` ships `implement.attempt` and `change.publish`, with the implement organism over them in `documents/implement.yaml`.
+
+Two molecules of one name, the repo's and a package's or two packages', are refused, naming both files.
+
+`chernabog recipes compile` compiles the molecules a document reaches, nested ones too, then the document. It writes each molecule's module to `.chernabog/flows/molecules/<name>.ts`, which the flow file imports. A problem in a molecule is reported at its line in the molecule's file, a type problem included. A flow is out of date when one of its molecules' modules is. A compile of every document, all without problems, removes the modules no flow uses any more, but only files it generated.
+
+A molecule never ends a run, parks, says what an error means or loops: its caller does. The flow's plan carries each molecule's plan, and its hash covers them, so a change to a molecule is a new plan of each flow that uses it. A run records a step inside a molecule under its call, `attempt/published/gate`.
+
 ## Compiling
 
 ```sh

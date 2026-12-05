@@ -12,6 +12,8 @@
   "files": [
     "flows",
     "prompts",
+    "molecules",
+    "documents",
     "README.md"
   ],
   "peerDependencies": {
@@ -87,6 +89,16 @@
         "description": "Watches CI on the merge commit of the persona's merged pull request, and files an auto:eligible follow-up issue when it goes red",
         "flow": "flows/post-merge.ts",
         "docs": "https://dataquail.github.io/chernabog/recipes/post-merge/"
+      }
+    },
+    "molecules": {
+      "change.publish": {
+        "description": "Runs the local gate on the agent's change, pushes the branch and opens the pull request",
+        "file": "molecules/change.publish.yaml"
+      },
+      "implement.attempt": {
+        "description": "The agent implements the issue in a worktree on the claimed branch, and the change is checked, pushed and opened as a pull request",
+        "file": "molecules/implement.attempt.yaml"
       }
     }
   },

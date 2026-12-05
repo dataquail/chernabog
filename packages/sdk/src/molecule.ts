@@ -25,6 +25,7 @@ import {
   catalogueLines,
   checkMolecule,
   emitMoleculeSteps,
+  type FlowDocument,
   generate,
   inCatalogue,
   isReturn,
@@ -33,6 +34,8 @@ import {
   type Library,
   type Molecule,
   moleculeImport,
+  NO_MOLECULES,
+  phaseGaps as composePhaseGaps,
   planOfSteps,
   type Problem,
   problemsOfIssue,
@@ -743,6 +746,35 @@ export const compileFlow = (input: {
       ),
     ),
   );
+};
+
+// The phases a repo's flow documents read and record, as Compose.phaseGaps
+// says, with what the molecules they reach record counted at their steps.
+// Molecules with problems count for nothing: compiling says what is wrong.
+export const phaseGaps = (
+  documents: ReadonlyArray<FlowDocument>,
+  undeclared: ReadonlyArray<string>,
+  molecules: ReadonlyArray<MoleculeSource>,
+) => {
+  const library = Result.getOrElse(
+    Result.flatMap(
+      reached(
+        documents.flatMap((document) => usesOf(document.steps)),
+        molecules,
+      ),
+      (found) =>
+        Result.map(
+          Result.mapError(
+            compileMolecules(found.map((each) => each.document)),
+            (problems): ReadonlyArray<FlowProblem> => problems,
+          ),
+          libraryOf,
+        ),
+    ),
+    (): Library => NO_MOLECULES,
+  );
+
+  return composePhaseGaps(documents, undeclared, library);
 };
 
 // What a generated molecule module's code calls.

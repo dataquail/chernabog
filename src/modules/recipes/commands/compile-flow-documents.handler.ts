@@ -17,31 +17,80 @@ export const compileFlowDocumentsHandler = Effect.fn("compileFlowDocumentsHandle
 
     const chosen = documents.filter((flow) => names.length === 0 || names.includes(flow));
 
-    const flows = yield* Effect.forEach(chosen, (flow) =>
+    const results = yield* Effect.forEach(chosen, (flow) =>
       Effect.gen(function* () {
         const compiled = yield* compiler.compile(root, flow);
-        const { problems, typeChecked } = compiled;
+        const { modules, problems, typeChecked } = compiled;
 
         if (Option.isNone(compiled.source)) {
-          return new CompiledFlow({ flow, outcome: "problems", problems, typeChecked });
+          return {
+            flow: new CompiledFlow({ flow, outcome: "problems", problems, typeChecked }),
+            modules: [],
+          };
         }
 
         const source = compiled.source.value;
-        const same = Option.contains(yield* compiler.written(root, flow), source);
+        const flowSame = Option.contains(yield* compiler.written(root, flow), source);
 
-        if (same) {
-          return new CompiledFlow({ flow, outcome: "unchanged", problems, typeChecked });
+        const modulesSame = yield* Effect.forEach(modules, (each) =>
+          Effect.map(compiler.writtenModule(root, each.module), (written) =>
+            Option.contains(written, each.source),
+          ),
+        );
+
+        const used = modules.map((each) => each.module);
+
+        if (flowSame && modulesSame.every(Boolean)) {
+          return {
+            flow: new CompiledFlow({ flow, outcome: "unchanged", problems, typeChecked }),
+            modules: used,
+          };
         }
 
         if (check) {
-          return new CompiledFlow({ flow, outcome: "stale", problems, typeChecked });
+          return {
+            flow: new CompiledFlow({ flow, outcome: "stale", problems, typeChecked }),
+            modules: used,
+          };
         }
 
         yield* compiler.write(root, flow, source);
 
-        return new CompiledFlow({ flow, outcome: "wrote", problems, typeChecked });
+        for (const each of modules) {
+          yield* compiler.writeModule(root, each.module, each.source);
+        }
+
+        return {
+          flow: new CompiledFlow({ flow, outcome: "wrote", problems, typeChecked }),
+          modules: used,
+        };
       }),
     );
+
+    const flows = results.map((each) => each.flow);
+
+    // A module no flow uses is a molecule a document stopped using. Only a
+    // compile of every document, each without problems, knows every use.
+    const everyUse = names.length === 0 && flows.every((each) => each.outcome !== "problems");
+
+    const used = new Set(results.flatMap((each) => each.modules));
+
+    const unusedModules = yield* Option.match(
+      Option.liftPredicate(root, () => everyUse),
+      {
+        onNone: () => Effect.succeed<ReadonlyArray<string>>([]),
+        onSome: (checkout) =>
+          Effect.map(compiler.generatedModules(checkout), (modules) =>
+            modules.filter((module) => !used.has(module)),
+          ),
+      },
+    );
+
+    if (!check) {
+      for (const module of unusedModules) {
+        yield* compiler.removeModule(root, module);
+      }
+    }
 
     // Across every flow, whichever documents were named: a phase is written
     // by one flow and read by another. The check only advises, so a failure
@@ -53,6 +102,7 @@ export const compileFlowDocumentsHandler = Effect.fn("compileFlowDocumentsHandle
     return new FlowDocumentsCompiled({
       flows,
       unknown,
+      unusedModules,
       ...Option.match(gaps, {
         onNone: () => ({}),
         onSome: (phaseGaps) => ({ phaseGaps }),

@@ -58,6 +58,26 @@ The files keep the layout of a repo's `.chernabog/`. A copy lands at the same pa
 
 A flow imports `@chernabog/sdk` and `effect` like any flow. At runtime it runs on the SDK the repo installed, and chernabog substitutes its own copies of `@chernabog/core` and `effect`, whatever is installed. Any other package a recipe imports goes in its `dependencies`.
 
+## Molecules
+
+A package can ship [molecules](/chernabog/flows/documents/#molecules) too, or only molecules, under `chernabog.molecules`. Each is a YAML document under `molecules/`, listed by its name, which its `molecule:` must say too:
+
+```json
+{
+  "files": ["molecules"],
+  "chernabog": {
+    "molecules": {
+      "deploy.smoke": {
+        "description": "Runs the smoke test against a deploy and says whether it passed",
+        "file": "molecules/deploy.smoke.yaml"
+      }
+    }
+  }
+}
+```
+
+A repo that depends on the package uses a molecule by its name in its flow documents. `chernabog recipes compile` reads it from `.chernabog/node_modules` and writes its compiled module into the repo, beside the flows. A molecule's name is the package's to keep apart from others' for now: a repo with two molecules of one name refuses both.
+
 ## The SDK range
 
 The `@chernabog/sdk` peer dependency says which SDK versions the package's flows are written against. It's the contract between your package and the repos that install it:

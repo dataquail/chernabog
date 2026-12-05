@@ -260,6 +260,13 @@ writes `flows.<name>.from` in config.yaml), and it runs from the package.
   `AddRecipesCommand`, `ImportRecipesCommand`, `EjectRecipeCommand`,
   `UpdateRecipesCommand`, `UpgradeRepoCommand` and
   `CompileFlowDocumentsCommand`.
+- **Molecules (ADR 25, #819)** are YAML a flow document uses by name, from
+  the repo's `.chernabog/molecules/` or a package's `chernabog.molecules`
+  (`packages/recipes/molecules/`). `recipes compile` (`FlowCompilerClientLive`)
+  hands them to the SDK's `Molecules.compileFlow`, which compiles those the
+  document reaches, then the document, and writes each module to
+  `.chernabog/flows/molecules/`. The SDK keeps no module state: compiled
+  molecules are passed to `Compose.check`, `plan` and `generate` as a `Library`.
 - **Copied files record where they came from**, under `chernabog.copied` in
   `.chernabog/package.json`. `recipes diff` compares a copy with that version;
   `recipes update` merges the package's changes in 3-way (`git merge-file`).

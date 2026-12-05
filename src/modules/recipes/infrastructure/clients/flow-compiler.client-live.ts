@@ -14,19 +14,23 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import YAML from "yaml";
 
+import { RecipePackageManifest } from "../../../../kernel/recipe-package.value-object.ts";
 import { HostEnvironment } from "../../../../platform/environment.ts";
 import { Exec } from "../../../../platform/exec.ts";
 import {
   type DocumentCompiler,
+  type FlowIssue,
   flowNames,
   loadRepoSdk,
   loadStage,
+  type MoleculeSource,
 } from "../../../../platform/flow-loader.ts";
 import { bunExecutable } from "../../../../platform/self.ts";
 import {
   type CompiledDocument,
   DocumentProblem,
   FlowCompilerClient,
+  type GeneratedModule,
   PhaseGap,
 } from "../../domain/ports/clients/flow-compiler.client.ts";
 import { RecipeFilesFailed } from "../../domain/recipe/recipe.errors.ts";
@@ -36,6 +40,50 @@ const DOCUMENT = /^(.+)\.ya?ml$/;
 const documentsOf = (root: string) => `${root}/.chernabog/documents`;
 
 const stagesOf = (root: string) => `${root}/.chernabog/stages`;
+
+// A repo's own molecules (ADR 25), beside its documents.
+const moleculesOf = (root: string) => `${root}/.chernabog/molecules`;
+
+// Where a compile writes the molecules' modules, beside the flows that import them.
+const modulesOf = (root: string) => `${root}/.chernabog/flows/molecules`;
+
+// How a molecule's generated module starts, which says a compile wrote it.
+const GENERATED_MODULE = "// Generated from the molecule ";
+
+const DependencyNames = Schema.fromJsonString(
+  Schema.Struct({
+    dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  }),
+);
+
+const InstalledPackage = Schema.fromJsonString(RecipePackageManifest);
+
+// A molecule document's name, which says which molecule it is.
+const decodeMoleculeName = Schema.decodeUnknownOption(Schema.Struct({ molecule: Schema.String }));
+
+const YAML_FILE = /\.ya?ml$/;
+
+// A molecule document as read: its source, with where it is, as a problem in
+// it is shown, and its text, for the problem's line.
+type MoleculeFile = MoleculeSource & { readonly text: string };
+
+// What a molecule file holds, as plain data, or why it can't be read.
+const parseMolecule = (origin: string, text: string) => {
+  const parsed = YAML.parseDocument(text, { prettyErrors: false });
+
+  return Option.match(
+    Option.liftPredicate(parsed.errors, (errors) => errors.length === 0),
+    {
+      onNone: () => Option.none<MoleculeFile>(),
+      onSome: () =>
+        Option.map(Schema.decodeUnknownOption(Schema.Json)(parsed.toJS()), (contents) => ({
+          origin,
+          contents,
+          text,
+        })),
+    },
+  );
+};
 
 // An Effect stage's file, as a run finds one; anything else there is a shell stage.
 const EFFECT_STAGE = /^(.+)\.(?:ts|js|mts|mjs)$/;
@@ -93,7 +141,29 @@ export const positionOf = (text: string, path: string) => {
   });
 };
 
-const DIAGNOSTIC = /^flow\.ts\((\d+),(\d+)\): error TS\d+: (.*)$/;
+// A package's molecule is the one its package.json lists it as.
+const namedAs = (pkg: string, listed: string, file: MoleculeFile) =>
+  Option.match(
+    Option.filter(decodeMoleculeName(file.contents), (named) => named.molecule !== listed),
+    {
+      onNone: () => Result.succeed(file),
+      onSome: (named) => {
+        const { column, line } = positionOf(file.text, "molecule");
+
+        return Result.fail(
+          new DocumentProblem({
+            file: file.origin,
+            line,
+            column,
+            path: "molecule",
+            message: `says it is ${named.molecule}, but ${pkg}'s package.json lists it as ${listed}: the two must agree`,
+          }),
+        );
+      },
+    },
+  );
+
+const DIAGNOSTIC = /^(flow\.ts|molecules\/[^(/]+\.ts)\((\d+),(\d+)\): error TS\d+: (.*)$/;
 
 const LOCATION_COMMENT = /^\s*\/\/ ((?:steps|trigger)\S*)$/;
 
@@ -137,14 +207,16 @@ export const pathOfLine = (source: string, text: string, line: number, column: n
   });
 };
 
-// What `tsc` said of the generated flow, as lines about it.
+// What `tsc` said of the generated flow and its molecules' modules, as lines
+// about them: `file` is `flow.ts` or `molecules/<module>`.
 export const diagnosticsOf = (output: string) =>
   output.split("\n").flatMap((each) =>
     Option.toArray(
       Option.map(Option.fromNullishOr(DIAGNOSTIC.exec(each)), (match) => ({
-        line: Number(match[1]),
-        column: Number(match[2]),
-        message: match[3],
+        file: match[1],
+        line: Number(match[2]),
+        column: Number(match[3]),
+        message: match[4],
       })),
     ),
   );
@@ -251,7 +323,13 @@ export const FlowCompilerClientLive = Layer.effect(
 
     // Checks the flow beside the repo's, in a directory of its own that goes
     // with this check, so that resolving what it imports is as the repo's flows do.
-    const typeProblems = (root: string, tsc: string, source: string) =>
+    // Its molecules' modules sit beside it, as they will in flows/molecules/.
+    const typeProblems = (
+      root: string,
+      tsc: string,
+      source: string,
+      modules: ReadonlyArray<GeneratedModule>,
+    ) =>
       Effect.scoped(
         Effect.gen(function* () {
           const directory = yield* fs.makeTempDirectoryScoped({
@@ -260,6 +338,12 @@ export const FlowCompilerClientLive = Layer.effect(
           });
 
           yield* fs.writeFileString(`${directory}/flow.ts`, source);
+          yield* fs.makeDirectory(`${directory}/molecules`);
+
+          for (const each of modules) {
+            yield* fs.writeFileString(`${directory}/molecules/${each.module}`, each.source);
+          }
+
           yield* fs.writeFileString(`${directory}/tsconfig.json`, printJson(TSCONFIG));
 
           const result = yield* exec.run(
@@ -278,6 +362,115 @@ export const FlowCompilerClientLive = Layer.effect(
           };
         }),
       );
+
+    const readIfThere = (path: string) =>
+      Effect.flatMap(fs.exists(path), (there) =>
+        Option.match(
+          Option.liftPredicate(path, () => there),
+          {
+            onNone: () => Effect.succeed(Option.none<string>()),
+            onSome: (found) => Effect.asSome(fs.readFileString(found)),
+          },
+        ),
+      );
+
+    // A molecule file as read, or the problem that it won't parse.
+    const moleculeFile = (path: string, origin: string) =>
+      Effect.map(readIfThere(path), (text) =>
+        Option.map(text, (found) =>
+          Option.match(parseMolecule(origin, found), {
+            onNone: () =>
+              Result.fail(
+                new DocumentProblem({
+                  file: origin,
+                  line: 1,
+                  column: 1,
+                  path: "",
+                  message: "isn't a molecule document chernabog can read: its YAML won't parse",
+                }),
+              ),
+            onSome: Result.succeed,
+          }),
+        ),
+      );
+
+    // The repo's own molecules, in .chernabog/molecules/.
+    const ownMolecules = (root: string) =>
+      Effect.gen(function* () {
+        if (!(yield* fs.exists(moleculesOf(root)))) {
+          return [];
+        }
+
+        const files = (yield* fs.readDirectory(moleculesOf(root)))
+          .filter((file) => YAML_FILE.test(file))
+          .toSorted();
+
+        const read = yield* Effect.forEach(files, (file) =>
+          moleculeFile(`${moleculesOf(root)}/${file}`, `.chernabog/molecules/${file}`),
+        );
+
+        return read.flatMap(Option.toArray);
+      });
+
+    // The molecules each package .chernabog/package.json depends on lists
+    // under chernabog.molecules, as installed, by its path there.
+    const packagedMolecules = (root: string) =>
+      Effect.gen(function* () {
+        const manifest = yield* readIfThere(`${root}/.chernabog/package.json`);
+
+        const names = Option.match(
+          Option.flatMap(manifest, Schema.decodeUnknownOption(DependencyNames)),
+          {
+            onNone: () => [],
+            onSome: (found) => Object.keys(found.dependencies ?? {}).toSorted(),
+          },
+        );
+
+        const read = yield* Effect.forEach(names, (name) =>
+          Effect.gen(function* () {
+            const directory = `${root}/.chernabog/node_modules/${name}`;
+
+            const installed = Option.flatMap(
+              yield* readIfThere(`${directory}/package.json`),
+              Schema.decodeUnknownOption(InstalledPackage),
+            );
+
+            const listed = Option.match(installed, {
+              onNone: () => [],
+              onSome: (found) => Object.entries(found.chernabog.molecules),
+            });
+
+            const files = yield* Effect.forEach(listed, ([molecule, entry]) =>
+              Effect.map(
+                moleculeFile(
+                  `${directory}/${entry.file}`,
+                  `.chernabog/node_modules/${name}/${entry.file}`,
+                ),
+                (file) =>
+                  Option.map(file, (each) =>
+                    Result.flatMap(each, (one) => namedAs(name, molecule, one)),
+                  ),
+              ),
+            );
+
+            return files.flatMap(Option.toArray);
+          }),
+        );
+
+        return read.flat();
+      });
+
+    // Every molecule document the repo can use, its own and its packages',
+    // and the problems of those that won't read.
+    const moleculeFiles = (root: string) =>
+      Effect.map(Effect.all([ownMolecules(root), packagedMolecules(root)]), ([own, packaged]) => {
+        const all = [...own, ...packaged];
+
+        return {
+          files: all.flatMap((each) => Option.toArray(Result.getSuccess(each))),
+          problems: all.flatMap((each) => Option.toArray(Result.getFailure(each))),
+        };
+      });
 
     // Each document's flow name, in name order.
     const documents = (root: string) =>
@@ -359,10 +552,23 @@ export const FlowCompilerClientLive = Layer.effect(
           .filter((flow) => !names.has(flow))
           .toSorted();
 
-        const gaps = across.value(
-          declared.map(({ document }) => document),
-          undeclared,
-        );
+        // What the molecules the documents use record counts at their steps,
+        // in an SDK that has molecules.
+        const { files: molecules } = yield* moleculeFiles(root);
+
+        const gaps = Option.match(compose.molecules, {
+          onNone: () =>
+            across.value(
+              declared.map(({ document }) => document),
+              undeclared,
+            ),
+          onSome: (compiler) =>
+            compiler.phaseGaps(
+              declared.map(({ document }) => document),
+              undeclared,
+              molecules.map(({ contents, origin }) => ({ origin, contents })),
+            ),
+        });
 
         return Option.some(yield* Schema.decodeUnknownEffect(PhaseGaps)(gaps));
       }).pipe(Effect.mapError(failed));
@@ -381,6 +587,7 @@ export const FlowCompilerClientLive = Layer.effect(
 
         const onlyProblems = (problems: ReadonlyArray<DocumentProblem>): CompiledDocument => ({
           source: Option.none(),
+          modules: [],
           problems,
           typeChecked: false,
         });
@@ -435,21 +642,86 @@ export const FlowCompilerClientLive = Layer.effect(
           ]);
         }
 
-        const generated = compose.generate(read.success, "@chernabog/sdk", yield* stageFiles(root));
+        const stages = yield* stageFiles(root);
+        const { files: molecules, problems: unreadable } = yield* moleculeFiles(root);
 
-        if (Result.isFailure(generated)) {
-          return onlyProblems(generated.failure.map((each) => problemAt(each.path, each.message)));
+        // A molecule file that won't read can't be told apart from one the
+        // document doesn't use.
+        if (unreadable.length > 0) {
+          return onlyProblems(unreadable);
         }
 
-        const source = generated.success;
+        const texts = new Map(molecules.map((each) => [each.origin, each.text]));
+
+        // A problem where it is: in the document, or in a molecule's file.
+        const placed = (issue: FlowIssue) =>
+          Option.match(
+            Option.flatMap(Option.fromUndefinedOr(issue.origin), (origin) =>
+              Option.map(Option.fromUndefinedOr(texts.get(origin)), (found) => ({
+                origin,
+                found,
+              })),
+            ),
+            {
+              onNone: () => problemAt(issue.path, issue.message),
+              onSome: ({ found, origin }) => {
+                const { column, line } = positionOf(found, issue.path);
+
+                return new DocumentProblem({
+                  file: origin,
+                  line,
+                  column,
+                  path: issue.path,
+                  message: issue.message,
+                });
+              },
+            },
+          );
+
+        // An SDK from before molecules compiles the document alone.
+        const generated = Option.match(compose.molecules, {
+          onNone: () =>
+            Result.map(compose.generate(read.success, "@chernabog/sdk", stages), (alone) => ({
+              flow: alone,
+              modules: [],
+            })),
+          onSome: (compiler) =>
+            compiler.compileFlow({
+              document: contents.value,
+              molecules: molecules.map(({ contents: each, origin }) => ({
+                origin,
+                contents: each,
+              })),
+              sdk: "@chernabog/sdk",
+              stages,
+            }),
+        });
+
+        if (Result.isFailure(generated)) {
+          return onlyProblems(generated.failure.map(placed));
+        }
+
+        const { flow: source, modules } = generated.success;
+
+        // Where each module's molecule is, for a type problem in it.
+        const moleculeAt = new Map<string, MoleculeFile>(
+          molecules.flatMap((each) =>
+            Option.toArray(
+              Option.map(
+                decodeMoleculeName(each.contents),
+                (declared) => [`${declared.molecule}.ts`, each] as const,
+              ),
+            ),
+          ),
+        );
 
         const tsc = yield* findTsc(root);
 
         if (Option.isNone(tsc)) {
-          return { source: Option.some(source), problems: [], typeChecked: false };
+          return { source: Option.some(source), modules, problems: [], typeChecked: false };
         }
 
-        const { found, notChecked } = yield* typeProblems(root, tsc.value, source);
+        const { found, notChecked } = yield* typeProblems(root, tsc.value, source, modules);
 
         // Saying nothing of the types would pass as having checked them.
         if (Option.isSome(notChecked)) {
@@ -458,24 +730,50 @@ export const FlowCompilerClientLive = Layer.effect(
           ]);
         }
 
+        // A type problem in a molecule's module is in the molecule's file.
+        const typeProblemOf = (each: (typeof found)[number]) =>
+          Option.match(
+            Option.flatMap(
+              Option.liftPredicate(each.file, (diagnosed) => diagnosed.startsWith("molecules/")),
+              (diagnosed) =>
+                Option.flatMap(
+                  Arr.findFirst(modules, (module) => `molecules/${module.module}` === diagnosed),
+                  (module) =>
+                    Option.map(Option.fromUndefinedOr(moleculeAt.get(module.module)), (at) => ({
+                      module,
+                      at,
+                    })),
+                ),
+            ),
+            {
+              onNone: () =>
+                problemAt(pathOfLine(source, text, each.line, each.column), each.message),
+              onSome: ({ at, module }) =>
+                placed({
+                  origin: at.origin,
+                  path: pathOfLine(module.source, at.text, each.line, each.column),
+                  message: each.message,
+                }),
+            },
+          );
+
         if (found.length > 0) {
           return {
             source: Option.none(),
+            modules: [],
             // A step a run can take a park up at is in the generated flow
             // twice, where the run takes it up and on its path, whose types
             // TypeScript words apart: one problem in the document, the first.
             problems: Arr.dedupeWith(
-              found.map((each) =>
-                problemAt(pathOfLine(source, text, each.line, each.column), each.message),
-              ),
-              (one, other) => one.path === other.path,
+              found.map(typeProblemOf),
+              (one, other) => one.file === other.file && one.path === other.path,
             ),
             // These are what the check of its types found.
             typeChecked: true,
           };
         }
 
-        return { source: Option.some(source), problems: [], typeChecked: true };
+        return { source: Option.some(source), modules, problems: [], typeChecked: true };
       }).pipe(Effect.mapError(failed));
 
     return FlowCompilerClient.of({
@@ -510,6 +808,35 @@ export const FlowCompilerClientLive = Layer.effect(
             Effect.andThen(fs.writeFileString(`${root}/.chernabog/flows/${flow}.ts`, source)),
             Effect.mapError(failed),
           ),
+
+      writtenModule: (root, module) =>
+        readIfThere(`${modulesOf(root)}/${module}`).pipe(Effect.mapError(failed)),
+
+      writeModule: (root, module, source) =>
+        fs
+          .makeDirectory(modulesOf(root), { recursive: true })
+          .pipe(
+            Effect.andThen(fs.writeFileString(`${modulesOf(root)}/${module}`, source)),
+            Effect.mapError(failed),
+          ),
+
+      generatedModules: (root) =>
+        Effect.gen(function* () {
+          if (!(yield* fs.exists(modulesOf(root)))) {
+            return [];
+          }
+
+          const files = (yield* fs.readDirectory(modulesOf(root))).toSorted();
+
+          return yield* Effect.filter(files, (file) =>
+            Effect.map(fs.readFileString(`${modulesOf(root)}/${file}`), (text) =>
+              text.startsWith(GENERATED_MODULE),
+            ),
+          );
+        }).pipe(Effect.mapError(failed)),
+
+      removeModule: (root, module) =>
+        fs.remove(`${modulesOf(root)}/${module}`).pipe(Effect.mapError(failed)),
     });
   }),
 );
