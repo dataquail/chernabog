@@ -290,7 +290,10 @@ const COMPILE_OUTCOME = {
     `.chernabog/flows/${flow}.ts: not what its document compiles to; chernabog recipes compile ${flow} writes it`,
 };
 
-const describeCompiled = ({ flows, phaseGaps, unknown }: FlowDocumentsCompiled) => [
+const describeCompiled = (
+  { flows, phaseGaps, unknown, unusedModules }: FlowDocumentsCompiled,
+  check: boolean,
+) => [
   ...Option.toArray(
     Option.liftPredicate(
       "no flow documents in .chernabog/documents/",
@@ -298,7 +301,9 @@ const describeCompiled = ({ flows, phaseGaps, unknown }: FlowDocumentsCompiled) 
     ),
   ),
   ...unknown.map((name) => `no document named ${name} in .chernabog/documents/`),
-  ...flows.flatMap(({ flow, outcome, problems }) => {
+  ...flows.flatMap((compiled) => {
+    const { flow, outcome, problems } = compiled;
+
     if (outcome === "problems") {
       return problems.map((problem) =>
         [
@@ -310,8 +315,31 @@ const describeCompiled = ({ flows, phaseGaps, unknown }: FlowDocumentsCompiled) 
       );
     }
 
-    return [COMPILE_OUTCOME[outcome](flow)];
+    // The molecules' modules that made it stale or written, and why a
+    // document not named compiled.
+    const modules = Option.match(Option.fromUndefinedOr(compiled.modules), {
+      onNone: () => "",
+      onSome: (differ) =>
+        ` (${differ.map((module) => `.chernabog/flows/molecules/${module}`).join(", ")} too)`,
+    });
+
+    const because = Option.match(Option.fromUndefinedOr(compiled.because), {
+      onNone: () => "",
+      onSome: (why) => `, as ${why}`,
+    });
+
+    return [`${COMPILE_OUTCOME[outcome](flow)}${modules}${because}`];
   }),
+  ...unusedModules.map((module) =>
+    Option.match(
+      Option.liftPredicate(module, () => check),
+      {
+        onNone: () => `.chernabog/flows/molecules/${module}: removed, as no flow uses it`,
+        onSome: () =>
+          `.chernabog/flows/molecules/${module}: no flow uses it; chernabog recipes compile removes it`,
+      },
+    ),
+  ),
   // A gap across the flows is a warning, which fails nothing: one a flow
   // without a document may fill is only a note.
   ...(phaseGaps ?? []).map(
@@ -337,14 +365,36 @@ const describeCompiled = ({ flows, phaseGaps, unknown }: FlowDocumentsCompiled) 
   ),
 ];
 
-const refusal = ({ flows, unknown }: FlowDocumentsCompiled) => {
+const refusal = ({ flows, unknown, unusedModules }: FlowDocumentsCompiled, check: boolean) => {
   const wrong = flows.filter((flow) => flow.outcome === "problems" || flow.outcome === "stale");
 
-  return Option.liftPredicate(
-    new FlowDocumentsRefused({
-      message: `${wrong.length + unknown.length} of the flow documents named need attention`,
-    }),
-    () => wrong.length + unknown.length > 0,
+  // Checking, a module left to remove is out of date like a stale flow.
+  const left = Option.match(
+    Option.liftPredicate(unusedModules, () => check),
+    {
+      onNone: () => 0,
+      onSome: (modules) => modules.length,
+    },
+  );
+
+  const said = [
+    ...Option.toArray(
+      Option.liftPredicate(
+        `${wrong.length + unknown.length} of the flow documents named need attention`,
+        () => wrong.length + unknown.length > 0,
+      ),
+    ),
+    ...Option.toArray(
+      Option.liftPredicate(
+        `${left} of the molecules' modules no flow uses are left to remove`,
+        () => left > 0,
+      ),
+    ),
+  ];
+
+  return Option.map(
+    Option.liftPredicate(said, (each) => each.length > 0),
+    (each) => new FlowDocumentsRefused({ message: each.join("; ") }),
   );
 };
 
@@ -378,10 +428,10 @@ const recipesCompile = Command.make(
       if (json) {
         yield* Console.log(yield* Schema.encodeEffect(CompiledText)(compiled).pipe(Effect.orDie));
       } else {
-        yield* printLines(describeCompiled(compiled));
+        yield* printLines(describeCompiled(compiled, check));
       }
 
-      for (const refused of Option.toArray(refusal(compiled))) {
+      for (const refused of Option.toArray(refusal(compiled, check))) {
         return yield* refused;
       }
     }),

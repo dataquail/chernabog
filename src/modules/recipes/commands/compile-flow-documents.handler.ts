@@ -9,6 +9,14 @@ import {
   FlowDocumentsCompiled,
 } from "./compile-flow-documents.command.ts";
 
+// One document compiled: what became of its flow file, the modules it uses,
+// and those of them that weren't what they compile to.
+type Compiled = {
+  readonly flow: CompiledFlow;
+  readonly used: ReadonlyArray<string>;
+  readonly changed: ReadonlyArray<string>;
+};
+
 export const compileFlowDocumentsHandler = Effect.fn("compileFlowDocumentsHandler")(
   function* ({ check, names, root }: CompileFlowDocumentsPayload) {
     const compiler = yield* FlowCompilerClient;
@@ -17,31 +25,127 @@ export const compileFlowDocumentsHandler = Effect.fn("compileFlowDocumentsHandle
 
     const chosen = documents.filter((flow) => names.length === 0 || names.includes(flow));
 
-    const flows = yield* Effect.forEach(chosen, (flow) =>
+    // What each flow file imports, before anything is written.
+    const imports = yield* compiler.flowImports(root);
+
+    const compileOne = (flow: string, because: Option.Option<string>) =>
       Effect.gen(function* () {
         const compiled = yield* compiler.compile(root, flow);
-        const { problems, typeChecked } = compiled;
+        const { modules, problems, typeChecked } = compiled;
+
+        const result = (
+          outcome: CompiledFlow["outcome"],
+          changed: ReadonlyArray<string>,
+        ): Compiled => ({
+          flow: new CompiledFlow({
+            flow,
+            outcome,
+            problems,
+            typeChecked,
+            ...Option.match(
+              Option.liftPredicate(changed, (each) => each.length > 0),
+              {
+                onNone: () => ({}),
+                onSome: (differ) => ({ modules: differ }),
+              },
+            ),
+            ...Option.match(because, { onNone: () => ({}), onSome: (why) => ({ because: why }) }),
+          }),
+          used: modules.map((each) => each.module),
+          changed,
+        });
 
         if (Option.isNone(compiled.source)) {
-          return new CompiledFlow({ flow, outcome: "problems", problems, typeChecked });
+          return result("problems", []);
         }
 
         const source = compiled.source.value;
-        const same = Option.contains(yield* compiler.written(root, flow), source);
+        const flowSame = Option.contains(yield* compiler.written(root, flow), source);
 
-        if (same) {
-          return new CompiledFlow({ flow, outcome: "unchanged", problems, typeChecked });
+        const changed = yield* Effect.filter(modules, (each) =>
+          Effect.map(
+            compiler.writtenModule(root, each.module),
+            (written) => !Option.contains(written, each.source),
+          ),
+        );
+
+        const differ = changed.map((each) => each.module);
+
+        if (flowSame && differ.length === 0) {
+          return result("unchanged", []);
         }
 
         if (check) {
-          return new CompiledFlow({ flow, outcome: "stale", problems, typeChecked });
+          return result("stale", differ);
+        }
+
+        // The modules first, which the flow imports, so a flow file is never
+        // there before what it needs.
+        for (const each of changed) {
+          yield* compiler.writeModule(root, each.module, each.source);
         }
 
         yield* compiler.write(root, flow, source);
 
-        return new CompiledFlow({ flow, outcome: "wrote", problems, typeChecked });
-      }),
+        return result("wrote", differ);
+      });
+
+    const named = yield* Effect.forEach(chosen, (flow) => compileOne(flow, Option.none()));
+
+    // A module a named document's compile changed is in every flow that
+    // imports it, whose documents compile again, as theirs changed too.
+    const changed = new Set(named.flatMap((each) => each.changed));
+
+    const dependents = documents.filter(
+      (flow) =>
+        !chosen.includes(flow) &&
+        imports.some(
+          (each) => each.flow === flow && each.modules.some((module) => changed.has(module)),
+        ),
     );
+
+    const followed = yield* Effect.forEach(dependents, (flow) =>
+      compileOne(
+        flow,
+        Option.some(
+          `its flow imports ${[...changed]
+            .filter((module) =>
+              imports.some((each) => each.flow === flow && each.modules.includes(module)),
+            )
+            .join(", ")}, which changed`,
+        ),
+      ),
+    );
+
+    const results = [...named, ...followed];
+    const flows = results.map((each) => each.flow);
+
+    // A module no flow uses is a molecule a document stopped using. Only a
+    // compile of every document, each without problems, knows every use; a
+    // flow with no document uses what its file imports.
+    const everyUse = names.length === 0 && flows.every((each) => each.outcome !== "problems");
+
+    const used = new Set([
+      ...results.flatMap((each) => each.used),
+      ...imports.filter((each) => !documents.includes(each.flow)).flatMap((each) => each.modules),
+    ]);
+
+    const unusedModules = yield* Option.match(
+      Option.liftPredicate(root, () => everyUse),
+      {
+        onNone: () => Effect.succeed<ReadonlyArray<string>>([]),
+        onSome: (checkout) =>
+          Effect.map(compiler.generatedModules(checkout), (modules) =>
+            modules.filter((module) => !used.has(module)),
+          ),
+      },
+    );
+
+    if (!check) {
+      for (const module of unusedModules) {
+        yield* compiler.removeModule(root, module);
+      }
+    }
 
     // Across every flow, whichever documents were named: a phase is written
     // by one flow and read by another. The check only advises, so a failure
@@ -53,6 +157,7 @@ export const compileFlowDocumentsHandler = Effect.fn("compileFlowDocumentsHandle
     return new FlowDocumentsCompiled({
       flows,
       unknown,
+      unusedModules,
       ...Option.match(gaps, {
         onNone: () => ({}),
         onSome: (phaseGaps) => ({ phaseGaps }),

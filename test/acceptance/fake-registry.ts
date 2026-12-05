@@ -56,7 +56,13 @@ const officialRecipes = (version: string, change: (files: Record<string, string>
     version,
   };
 
-  const files = { ...filesUnder(RECIPES, "flows"), ...filesUnder(RECIPES, "prompts") };
+  const files = {
+    ...filesUnder(RECIPES, "flows"),
+    ...filesUnder(RECIPES, "prompts"),
+    ...filesUnder(RECIPES, "molecules"),
+    ...filesUnder(RECIPES, "documents"),
+  };
+
   change(files);
 
   return { manifest, files };

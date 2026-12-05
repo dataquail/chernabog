@@ -1,11 +1,13 @@
 // The recipe package format: an npm package whose package.json has a
-// `chernabog.recipes` key naming its recipes. @chernabog/recipes is one, and a
+// `chernabog.recipes` key naming its recipes, a `chernabog.molecules` key
+// naming its molecules, or both. @chernabog/recipes is one, and a
 // company's own package is another, read the same way. Its files keep the
 // layout of a repo's .chernabog/ (flows/, prompts/, stages/), so a copy lands
 // at the same path, and an imported flow finds its prompts and steps where a
 // copied one would. The recipes module copies from packages in this format,
 // and the loader imports flows from them (config.yaml's flows.<name>.from).
 
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -39,13 +41,37 @@ const RecipeName = Schema.String.pipe(
   Schema.check(Schema.isPattern(/^[a-z0-9][\w.-]*$/, { message: "must be a flow name" })),
 );
 
-// What chernabog reads of a recipe package's package.json.
+// One molecule (ADR 25): the YAML document a repo's flow documents use it
+// from, by path in the package. Its name is its key, which the document's
+// `molecule:` must say too.
+export const MoleculeManifest = Schema.Struct({
+  // One line, for a listing.
+  description: Schema.String,
+  file: under("molecules", "\\.ya?ml"),
+});
+
+export type MoleculeManifest = typeof MoleculeManifest.Type;
+
+const MoleculeName = Schema.String.pipe(
+  Schema.check(Schema.isPattern(/^[A-Za-z0-9][\w.-]*$/, { message: "must be a molecule name" })),
+);
+
+// What chernabog reads of a recipe package's package.json. A package may
+// ship recipes, molecules, or both.
 export const RecipePackageManifest = Schema.Struct({
   name: Schema.String,
   version: Schema.String,
   // The @chernabog/sdk versions its flows are written against.
   peerDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  chernabog: Schema.Struct({ recipes: Schema.Record(RecipeName, RecipeManifest) }),
+  chernabog: Schema.Struct({
+    // None when it ships only molecules, or only recipes.
+    recipes: Schema.Record(RecipeName, RecipeManifest).pipe(
+      Schema.withDecodingDefaultKey(Effect.succeed({})),
+    ),
+    molecules: Schema.Record(MoleculeName, MoleculeManifest).pipe(
+      Schema.withDecodingDefaultKey(Effect.succeed({})),
+    ),
+  }),
 });
 
 export type RecipePackageManifest = typeof RecipePackageManifest.Type;

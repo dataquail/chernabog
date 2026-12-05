@@ -126,6 +126,46 @@ export type DocumentCompiler = {
   ) => ReadonlyArray<Core.Json>;
 };
 
+// A molecule document as a repo has it, and the file it is in, which a
+// problem in it names.
+export type MoleculeSource = { readonly origin: string; readonly contents: Core.Json };
+
+// A problem compiling a flow: in its document, or, with an origin, in the
+// molecule document there.
+export type FlowIssue = DocumentIssue & { readonly origin?: string };
+
+// What an organism compiles to: its flow file, and the module of each
+// molecule it reaches, by file name, which the flow imports from molecules/
+// beside it.
+export type CompiledOrganism = {
+  readonly flow: string;
+  readonly modules: ReadonlyArray<{ readonly module: string; readonly source: string }>;
+};
+
+// What compiling a flow document over molecules (ADR 25) takes of the
+// repo's SDK; none in an SDK from before molecules.
+export type MoleculeCompiler = {
+  readonly compileFlow: (input: {
+    readonly document: Core.Json;
+    readonly molecules: ReadonlyArray<MoleculeSource>;
+    readonly sdk?: string;
+    readonly stages?: ReadonlyArray<string>;
+  }) => Result.Result<CompiledOrganism, ReadonlyArray<FlowIssue>>;
+  readonly phaseGaps: (
+    documents: ReadonlyArray<Core.Json>,
+    undeclared: ReadonlyArray<string>,
+    molecules: ReadonlyArray<MoleculeSource>,
+  ) => ReadonlyArray<Core.Json>;
+};
+
+const isMoleculeCompiler = (molecules: unknown): molecules is MoleculeCompiler =>
+  Predicate.hasProperty(molecules, "compileFlow") &&
+  Predicate.hasProperty(molecules, "phaseGaps") &&
+  Predicate.isFunction(molecules.compileFlow) &&
+  Predicate.isFunction(molecules.phaseGaps);
+
+// An SDK's Molecules of another shape than this binary knows is read as none,
+// so its documents compile alone rather than not at all.
 const CompilingSdk = Schema.Struct({
   Compose: Schema.declare(
     (compose): compose is DocumentCompiler =>
@@ -151,7 +191,8 @@ const importRepoSdk = (configDir: string) =>
       }),
   });
 
-// The flow document compiler of the SDK a repo pins, from its node_modules.
+// The flow document compiler of the SDK a repo pins, from its node_modules,
+// with its molecules' compiler when it has one.
 export const loadRepoSdk = (configDir: string) =>
   importRepoSdk(configDir).pipe(
     Effect.flatMap((module) =>
@@ -163,9 +204,18 @@ export const loadRepoSdk = (configDir: string) =>
               message: `the @chernabog/sdk in ${configDir} can't compile flow documents; chernabog recipes upgrade moves it to one that can`,
             }),
         ),
+        Effect.map((sdk) => ({
+          ...sdk.Compose,
+          molecules: Option.filter(
+            Option.flatMap(
+              Option.liftPredicate(module, (found) => Predicate.hasProperty(found, "Molecules")),
+              (found) => Option.some(found.Molecules),
+            ),
+            isMoleculeCompiler,
+          ),
+        })),
       ),
     ),
-    Effect.map((sdk) => sdk.Compose),
   );
 
 // One of a repo's CI flows as its SDK's Events.workflowOn takes it: its name,

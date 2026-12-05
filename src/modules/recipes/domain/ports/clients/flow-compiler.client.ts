@@ -30,12 +30,18 @@ export class PhaseGap extends Schema.Class<PhaseGap, { readonly brand: "PhaseGap
   message: Schema.String,
 }) {}
 
+// A molecule's generated module (ADR 25), by its file name in
+// .chernabog/flows/molecules/, which a flow file imports it from.
+export type GeneratedModule = { readonly module: string; readonly source: string };
+
 // What compiling one document came to: the flow file it compiles to, none when
-// it has problems, and whether its wires' types were checked, which takes
-// TypeScript installed beside the repo and a document with no other problems:
-// with problems, true says they are what the types' check found.
+// it has problems, with the modules of the molecules it uses; and whether its
+// wires' types were checked, which takes TypeScript installed beside the repo
+// and a document with no other problems: with problems, true says they are
+// what the types' check found.
 export type CompiledDocument = {
   readonly source: Option.Option<string>;
+  readonly modules: ReadonlyArray<GeneratedModule>;
   readonly problems: ReadonlyArray<DocumentProblem>;
   readonly typeChecked: boolean;
 };
@@ -66,7 +72,31 @@ export type FlowCompilerClientService = {
     flow: string,
     source: string,
   ) => Effect.Effect<void, RecipeFilesFailed>;
+  // A molecule's module as it stands; none when there is none.
+  readonly writtenModule: (
+    root: string,
+    module: string,
+  ) => Effect.Effect<Option.Option<string>, RecipeFilesFailed>;
+  readonly writeModule: (
+    root: string,
+    module: string,
+    source: string,
+  ) => Effect.Effect<void, RecipeFilesFailed>;
+  // The molecules' modules a compile generated, by file name: a file there
+  // that doesn't say it was generated is a person's, and never listed.
+  readonly generatedModules: (
+    root: string,
+  ) => Effect.Effect<ReadonlyArray<string>, RecipeFilesFailed>;
+  readonly removeModule: (root: string, module: string) => Effect.Effect<void, RecipeFilesFailed>;
+  // Each flow file in .chernabog/flows/, by flow, with the molecules'
+  // modules it imports, by file name: what a flow uses, whether a document
+  // compiles to it or not.
+  readonly flowImports: (
+    root: string,
+  ) => Effect.Effect<ReadonlyArray<FlowImports>, RecipeFilesFailed>;
 };
+
+export type FlowImports = { readonly flow: string; readonly modules: ReadonlyArray<string> };
 
 export class FlowCompilerClient extends Context.Service<
   FlowCompilerClient,

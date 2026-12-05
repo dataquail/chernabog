@@ -1,5 +1,5 @@
-// The implement organism (ADR 25), written over molecules in
-// packages/recipes/layers/, compiles to an ordinary flow file and runs each of
+// The implement organism (ADR 25), written over the molecules
+// @chernabog/recipes ships in packages/recipes/molecules/, compiles to an ordinary flow file and runs each of
 // the implement recipe's scenarios as the recipe does.
 
 import { Chart, Compose, type Flow, Molecules } from "@chernabog/sdk";
@@ -26,12 +26,12 @@ const moleculeOf = (source: string) =>
     Schema.decodeUnknownSync(Schema.Json)(YAML.parse(source)),
   );
 
-// The layers as packages/recipes/layers/ holds them: each molecule's source,
-// and the organism's.
+// The layers as @chernabog/recipes holds them: each molecule's source, and
+// the organism's, in documents/.
 const layers = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* path.fromFileUrl(new URL("../packages/recipes/layers", import.meta.url));
+  const root = yield* path.fromFileUrl(new URL("../packages/recipes", import.meta.url));
   const files = yield* fs.readDirectory(path.join(root, "molecules"));
 
   const molecules = yield* Effect.forEach(
@@ -39,7 +39,7 @@ const layers = Effect.gen(function* () {
     (file) => fs.readFileString(path.join(root, "molecules", file)),
   );
 
-  const organism = yield* fs.readFileString(path.join(root, "organisms", "implement.yaml"));
+  const organism = yield* fs.readFileString(path.join(root, "documents", "implement.yaml"));
 
   return { molecules, organism };
 });
