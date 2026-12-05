@@ -182,6 +182,13 @@ export type MoleculeCompiler = {
     undeclared: ReadonlyArray<string>,
     molecules: ReadonlyArray<MoleculeSource>,
   ) => ReadonlyArray<Core.Json>;
+  // The package majors the documents reach through these molecules, as the
+  // aliases .chernabog/package.json installs them by; none in an SDK whose
+  // molecules have no majors.
+  readonly aliasesReached?: (
+    documents: ReadonlyArray<Core.Json>,
+    molecules: ReadonlyArray<MoleculeSource>,
+  ) => ReadonlyArray<string>;
 };
 
 const isMoleculeCompiler = (molecules: unknown): molecules is MoleculeCompiler =>

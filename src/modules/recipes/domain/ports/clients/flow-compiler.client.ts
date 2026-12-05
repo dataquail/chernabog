@@ -44,7 +44,24 @@ export type CompiledDocument = {
   readonly modules: ReadonlyArray<GeneratedModule>;
   readonly problems: ReadonlyArray<DocumentProblem>;
   readonly typeChecked: boolean;
+  // The contract of each package's molecule it reaches, by the name a flow
+  // uses it by, for the next compile to hold its major to; and where one of
+  // them grew its contract since the last compile recorded it.
+  readonly contracts: RecordedContracts;
+  readonly grown: ReadonlyArray<DocumentProblem>;
 };
+
+// The contracts a compile recorded of the package molecules the flows reach
+// (ADR 25, decision 7), by the name a flow uses each by, as the repo's SDK
+// writes them: this binary only keeps them.
+// The majors reached, and whether every document and molecule read, so
+// nothing a major is reached through went unseen.
+export type AliasesReached = {
+  readonly aliases: ReadonlyArray<string>;
+  readonly complete: boolean;
+};
+
+export type RecordedContracts = { readonly [name: string]: Schema.Json };
 
 // The flow documents in a checkout's .chernabog/documents/, compiled by the
 // @chernabog/sdk the repo pins, which is the one its flows run with.
@@ -53,10 +70,26 @@ export type FlowCompilerClientService = {
   readonly catalogue: (root: string) => Effect.Effect<Schema.Json, RecipeFilesFailed>;
   // Each document's flow name, in name order.
   readonly documents: (root: string) => Effect.Effect<ReadonlyArray<string>, RecipeFilesFailed>;
+  // Compiles a document, holding each package molecule's major to the
+  // contract `recorded` has of it.
   readonly compile: (
     root: string,
     flow: string,
+    recorded: RecordedContracts,
   ) => Effect.Effect<CompiledDocument, RecipeFilesFailed>;
+  // The package majors the documents reach through the molecules installed,
+  // as the aliases .chernabog/package.json installs them by (`acme-ci@2`);
+  // none from an SDK whose molecules have no majors.
+  readonly aliasesReached: (
+    root: string,
+  ) => Effect.Effect<Option.Option<AliasesReached>, RecipeFilesFailed>;
+  // The contracts the last compile recorded, in
+  // .chernabog/flows/molecules/contracts.json; none recorded is empty.
+  readonly recordedContracts: (root: string) => Effect.Effect<RecordedContracts, RecipeFilesFailed>;
+  readonly writeContracts: (
+    root: string,
+    contracts: RecordedContracts,
+  ) => Effect.Effect<void, RecipeFilesFailed>;
   // The gaps across the repo's flows in what they read and record of phases;
   // none from an SDK from before phases, which can't say.
   readonly phaseGaps: (

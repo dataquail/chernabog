@@ -76,9 +76,9 @@ A package can ship [molecules](/chernabog/flows/documents/#molecules) too, or on
 }
 ```
 
-A flow document uses a molecule by the package's name, the molecule's and the major it was written against: `acme-ci/deploy.smoke@2`. Inside the package, one molecule uses another as `./deploy.verify`, which is the same package at the same version. `chernabog recipes compile` reads it from `.chernabog/node_modules` and writes its compiled module into the repo, beside the flows.
+A flow document uses a molecule by the package's name, the molecule's and the major it was written against: `acme-ci/deploy.smoke@2`. Inside the package, one molecule uses another as `./deploy.verify`, which is the same package at the same version. `chernabog recipes compile` installs each major a repo's flows reach under an alias, `acme-ci@2`, reads the molecule from there and writes its compiled module into the repo, beside the flows.
 
-Release a molecule's fixes with semver. Within a major its contract may only grow: its inputs, the types they take, its step names, what it raises and the outcomes its callers must route stay as they were. A change to any of those is a new major, which a team moves to one call site at a time.
+Release a molecule's fixes with semver. Within a major its contract may only grow: its inputs, the types they take, its step names, what it raises and the outcomes its callers must route stay as they were. A change to any of those is a new major, which a team moves to one call site at a time. A repo records each molecule's contract when it compiles, and a later release that breaks it within the major fails that repo's compile, naming the change.
 
 ## The SDK range
 

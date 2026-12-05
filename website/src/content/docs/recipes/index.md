@@ -86,7 +86,7 @@ A copied recipe doesn't change on its own. Two commands bring over what the pack
 - **`chernabog recipes diff`** shows how each copied file differs from the version of the recipe it came from: the repo's own edits. A file from before versions were recorded is compared with the version installed. Name recipes, as in `chernabog recipes diff review re-review`, to compare only those.
 - **`chernabog recipes update`** moves each recipe package to its newest version that supports the repo's SDK, then brings each copied file along. A file you haven't edited is replaced. An edited one is merged 3-way, from the version it was copied from, so your edits stay. Where you and the package changed the same lines, the file gets conflict markers and the command says so. It writes to the working tree only and commits nothing. Review the changes, resolve any conflicts, and merge them.
 
-An imported flow needs no update of its own: it runs whatever version of the package `.chernabog/bun.lock` pins. `recipes update` moves that pin too.
+An imported flow needs no update of its own: it runs whatever version of the package `.chernabog/bun.lock` pins. `recipes update` moves that pin too, and each major of a package whose [molecules](/chernabog/flows/documents/#majors) your flow documents use, within the major, then compiles the documents again.
 
 `chernabog recipes upgrade` is for a new SDK. It moves the repo to the SDK released with this binary and pins its core, then updates the copied recipes to the newest versions for that SDK. See [Versions](/chernabog/operate/versions/).
 

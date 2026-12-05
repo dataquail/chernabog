@@ -15,9 +15,11 @@ import {
   supportsSdk,
 } from "../../domain/recipe/recipe-package.value-object.ts";
 import {
+  aliasesIn,
   declaredPackages,
   decodeRepoManifest,
   type DependencyKind,
+  type MoleculeAlias,
 } from "../../domain/recipe/repo-manifest.value-object.ts";
 
 // One version of a package in the fake registry.
@@ -35,11 +37,15 @@ const PackageText = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Js
 // A registry in memory, and a checkout's files in `files` (as
 // ChernabogDirClientFake holds them): a package is installed at the version
 // its .chernabog/package.json pins, and installing one rewrites that pin, as
-// bun add does. `offline` fails every call that would reach the registry.
+// bun add does. An alias of a package's major is locked, in `locked`, at its
+// newest release within the major when it is first synced, and moved to the
+// newest by updateAliases. `offline` fails every call that would reach the
+// registry.
 export const RecipePackagesClientFake = (
   registry: FakeRegistry,
   files: Record<string, string>,
   offline = false,
+  locked = new Map<string, string>(),
 ) => {
   const manifestOf = (root: string) =>
     Option.flatMap(Record.get(files, `${root}/.chernabog/package.json`), (text) =>
@@ -67,6 +73,23 @@ export const RecipePackagesClientFake = (
       chernabog: { recipes: release.recipes, molecules: {} },
     });
 
+  // The newest release of an alias's package within its major.
+  const newestWithin = (alias: MoleculeAlias) =>
+    Option.fromUndefinedOr(
+      newestFirst(
+        Object.keys(Option.getOrElse(Record.get(registry, alias.package), () => ({}))),
+      ).find((version) => version.split(".")[0] === String(alias.major)),
+    );
+
+  const aliasesOf = (root: string) =>
+    Option.match(manifestOf(root), { onNone: () => [], onSome: aliasesIn });
+
+  const lock = (alias: MoleculeAlias) => {
+    for (const version of Option.toArray(newestWithin(alias))) {
+      locked.set(alias.alias, version);
+    }
+  };
+
   const unavailable = (name: string) =>
     Effect.fail(new RecipePackageUnavailable({ package: name, message: "offline" }));
 
@@ -82,21 +105,48 @@ export const RecipePackagesClientFake = (
     RecipePackagesClient,
     RecipePackagesClient.of({
       restore: () => Effect.void,
-      sync: () => Effect.void,
+      sync: (root) =>
+        online(
+          "package.json",
+          Effect.sync(() => {
+            for (const alias of aliasesOf(root).filter((each) => !locked.has(each.alias))) {
+              lock(alias);
+            }
+          }),
+        ),
+      updateAliases: (root, aliases) =>
+        online(
+          aliases.join(", "),
+          Effect.sync(() => {
+            for (const alias of aliasesOf(root).filter((each) => aliases.includes(each.alias))) {
+              lock(alias);
+            }
+          }),
+        ),
+      installedVersion: (root, name) =>
+        Effect.sync(() =>
+          Option.orElse(Option.fromUndefinedOr(locked.get(name)), () =>
+            Option.filter(pinOf(root, name), () =>
+              aliasesOf(root).every((each) => each.alias !== name),
+            ),
+          ),
+        ),
       installed: (root) =>
         Effect.sync(() =>
           Option.match(manifestOf(root), {
             onNone: () => [],
             onSome: (manifest) =>
-              declaredPackages(manifest).flatMap((name) =>
-                Option.toArray(
-                  Option.flatMap(pinOf(root, name), (version) =>
-                    Option.map(releaseOf(name, version), (release) =>
-                      describe(name, version, release),
+              declaredPackages(manifest)
+                .filter((name) => aliasesIn(manifest).every((each) => each.alias !== name))
+                .flatMap((name) =>
+                  Option.toArray(
+                    Option.flatMap(pinOf(root, name), (version) =>
+                      Option.map(releaseOf(name, version), (release) =>
+                        describe(name, version, release),
+                      ),
                     ),
                   ),
                 ),
-              ),
           }),
         ),
       file: (root, name, path) =>

@@ -15,7 +15,10 @@ import { listFlag } from "../../../../interface/cli/list.arguments.ts";
 import { jsonFlag } from "../../../../interface/cli/output.arguments.ts";
 import { VERSION } from "../../../../platform/version.ts";
 import { type RecipesAdded } from "../../commands/add-recipes.command.ts";
-import { FlowDocumentsCompiled } from "../../commands/compile-flow-documents.command.ts";
+import {
+  type CompiledFlow,
+  FlowDocumentsCompiled,
+} from "../../commands/compile-flow-documents.command.ts";
 import { type RecipeEjected } from "../../commands/eject-recipe.command.ts";
 import { type RecipesImported } from "../../commands/import-recipes.command.ts";
 import { type RecipesUpdated, type Unrecorded } from "../../commands/update-recipes.command.ts";
@@ -290,82 +293,129 @@ const COMPILE_OUTCOME = {
     `.chernabog/flows/${flow}.ts: not what its document compiles to; chernabog recipes compile ${flow} writes it`,
 };
 
-const describeCompiled = (
-  { flows, phaseGaps, unknown, unusedModules }: FlowDocumentsCompiled,
-  check: boolean,
-) => [
-  ...Option.toArray(
-    Option.liftPredicate(
-      "no flow documents in .chernabog/documents/",
-      () => flows.length + unknown.length === 0,
-    ),
-  ),
-  ...unknown.map((name) => `no document named ${name} in .chernabog/documents/`),
-  ...flows.flatMap((compiled) => {
-    const { flow, outcome, problems } = compiled;
+const ALIASES = {
+  installed: { added: "added and installed", removed: "removed" },
+  stale: {
+    added: "the flows reach it, but it isn't listed; chernabog recipes compile adds it",
+    removed: "no flow reaches it; chernabog recipes compile removes it",
+  },
+};
 
-    if (outcome === "problems") {
-      return problems.map((problem) =>
-        [
-          `${problem.file}:${problem.line}:${problem.column}`,
-          // A problem of the document as a whole has no path to say.
-          ...Option.toArray(Option.liftPredicate(problem.path, (path) => path !== "")),
-          problem.message,
-        ].join(": "),
-      );
-    }
+const CONTRACTS = {
+  wrote: "written",
+  unchanged: "up to date",
+  stale: "not what the flows reach; chernabog recipes compile writes it",
+};
 
-    // The molecules' modules that made it stale or written, and why a
-    // document not named compiled.
-    const modules = Option.match(Option.fromUndefinedOr(compiled.modules), {
-      onNone: () => "",
-      onSome: (differ) =>
-        ` (${differ.map((module) => `.chernabog/flows/molecules/${module}`).join(", ")} too)`,
-    });
-
-    const because = Option.match(Option.fromUndefinedOr(compiled.because), {
-      onNone: () => "",
-      onSome: (why) => `, as ${why}`,
-    });
-
-    return [`${COMPILE_OUTCOME[outcome](flow)}${modules}${because}`];
+// The aliases a compile changed or would, the contracts that grew, and the
+// record the next compile holds each major to.
+const describeMolecules = ({ aliases, contracts, grown }: FlowDocumentsCompiled) => [
+  ...Option.match(Option.fromUndefinedOr(aliases), {
+    onNone: () => [],
+    onSome: ({ added, complete, outcome, removed }) => [
+      ...added.map((alias) => `.chernabog/package.json: ${alias}: ${ALIASES[outcome].added}`),
+      ...removed.map((alias) => `.chernabog/package.json: ${alias}: ${ALIASES[outcome].removed}`),
+      ...Option.toArray(
+        Option.liftPredicate(
+          "note: not every alias the flows need is known yet: a document or molecule that won't read, or an alias not installed, may reach more",
+          () => !complete,
+        ),
+      ),
+    ],
   }),
-  ...unusedModules.map((module) =>
-    Option.match(
-      Option.liftPredicate(module, () => check),
-      {
-        onNone: () => `.chernabog/flows/molecules/${module}: removed, as no flow uses it`,
-        onSome: () =>
-          `.chernabog/flows/molecules/${module}: no flow uses it; chernabog recipes compile removes it`,
-      },
-    ),
-  ),
-  // A gap across the flows is a warning, which fails nothing: one a flow
-  // without a document may fill is only a note.
-  ...(phaseGaps ?? []).map(
-    (gap) =>
-      `${Option.getOrElse(
-        Option.liftPredicate("warning", () => gap.certain),
-        () => "note",
-      )}: ${gap.message}`,
-  ),
+  ...grown.map((problem) => `note: ${problem.file}: ${problem.message}`),
   ...Option.toArray(
-    Option.liftPredicate(
-      "Types not checked: install typescript in .chernabog/ to have each wire's checked too.",
-      () => flows.some((flow) => flow.outcome !== "problems" && !flow.typeChecked),
-    ),
-  ),
-  // The check of a document's types waits on its other problems, so fixing
-  // these can show more.
-  ...Option.toArray(
-    Option.liftPredicate(
-      "Types not checked: a document's wires are checked once its other problems are fixed, so compile again after fixing these.",
-      () => flows.some((flow) => flow.outcome === "problems" && !flow.typeChecked),
+    Option.map(
+      Option.fromUndefinedOr(contracts),
+      (outcome) => `.chernabog/flows/molecules/contracts.json: ${CONTRACTS[outcome]}`,
     ),
   ),
 ];
 
-const refusal = ({ flows, unknown, unusedModules }: FlowDocumentsCompiled, check: boolean) => {
+// One flow compiled: its problems, or what became of its file, with the
+// molecules' modules that made it stale or written, and why a document not
+// named compiled.
+const describeFlow = (compiled: CompiledFlow) => {
+  const { flow, outcome, problems } = compiled;
+
+  if (outcome === "problems") {
+    return problems.map((problem) =>
+      [
+        `${problem.file}:${problem.line}:${problem.column}`,
+        // A problem of the document as a whole has no path to say.
+        ...Option.toArray(Option.liftPredicate(problem.path, (path) => path !== "")),
+        problem.message,
+      ].join(": "),
+    );
+  }
+
+  const modules = Option.match(Option.fromUndefinedOr(compiled.modules), {
+    onNone: () => "",
+    onSome: (differ) =>
+      ` (${differ.map((module) => `.chernabog/flows/molecules/${module}`).join(", ")} too)`,
+  });
+
+  const because = Option.match(Option.fromUndefinedOr(compiled.because), {
+    onNone: () => "",
+    onSome: (why) => `, as ${why}`,
+  });
+
+  return [`${COMPILE_OUTCOME[outcome](flow)}${modules}${because}`];
+};
+
+const describeCompiled = (compiled: FlowDocumentsCompiled, check: boolean) => {
+  const { flows, phaseGaps, unknown, unusedModules } = compiled;
+
+  return [
+    ...describeMolecules(compiled),
+    ...Option.toArray(
+      Option.liftPredicate(
+        "no flow documents in .chernabog/documents/",
+        () => flows.length + unknown.length === 0,
+      ),
+    ),
+    ...unknown.map((name) => `no document named ${name} in .chernabog/documents/`),
+    ...flows.flatMap(describeFlow),
+    ...unusedModules.map((module) =>
+      Option.match(
+        Option.liftPredicate(module, () => check),
+        {
+          onNone: () => `.chernabog/flows/molecules/${module}: removed, as no flow uses it`,
+          onSome: () =>
+            `.chernabog/flows/molecules/${module}: no flow uses it; chernabog recipes compile removes it`,
+        },
+      ),
+    ),
+    // A gap across the flows is a warning, which fails nothing: one a flow
+    // without a document may fill is only a note.
+    ...(phaseGaps ?? []).map(
+      (gap) =>
+        `${Option.getOrElse(
+          Option.liftPredicate("warning", () => gap.certain),
+          () => "note",
+        )}: ${gap.message}`,
+    ),
+    ...Option.toArray(
+      Option.liftPredicate(
+        "Types not checked: install typescript in .chernabog/ to have each wire's checked too.",
+        () => flows.some((flow) => flow.outcome !== "problems" && !flow.typeChecked),
+      ),
+    ),
+    // The check of a document's types waits on its other problems, so fixing
+    // these can show more.
+    ...Option.toArray(
+      Option.liftPredicate(
+        "Types not checked: a document's wires are checked once its other problems are fixed, so compile again after fixing these.",
+        () => flows.some((flow) => flow.outcome === "problems" && !flow.typeChecked),
+      ),
+    ),
+  ];
+};
+
+const refusal = (
+  { aliases, contracts, flows, unknown, unusedModules }: FlowDocumentsCompiled,
+  check: boolean,
+) => {
   const wrong = flows.filter((flow) => flow.outcome === "problems" || flow.outcome === "stale");
 
   // Checking, a module left to remove is out of date like a stale flow.
@@ -375,6 +425,11 @@ const refusal = ({ flows, unknown, unusedModules }: FlowDocumentsCompiled, check
       onNone: () => 0,
       onSome: (modules) => modules.length,
     },
+  );
+
+  const aliasesLeft = Option.match(
+    Option.filter(Option.fromUndefinedOr(aliases), (each) => each.outcome === "stale"),
+    { onNone: () => 0, onSome: (each) => each.added.length + each.removed.length },
   );
 
   const said = [
@@ -388,6 +443,18 @@ const refusal = ({ flows, unknown, unusedModules }: FlowDocumentsCompiled, check
       Option.liftPredicate(
         `${left} of the molecules' modules no flow uses are left to remove`,
         () => left > 0,
+      ),
+    ),
+    ...Option.toArray(
+      Option.liftPredicate(
+        `${aliasesLeft} of the aliases in .chernabog/package.json are left to change`,
+        () => aliasesLeft > 0,
+      ),
+    ),
+    ...Option.toArray(
+      Option.liftPredicate(
+        ".chernabog/flows/molecules/contracts.json is left to write",
+        () => contracts === "stale",
       ),
     ),
   ];
@@ -810,10 +877,29 @@ const updateHere = (names: ReadonlyArray<string>, unrecorded: Unrecorded) =>
     const lines = describeUpdate(updated);
 
     if (lines.length === 0) {
-      return lines;
+      return { lines, refused: Option.none<FlowDocumentsRefused>() };
     }
 
-    return [...lines, ...(yield* refreshSchemas(root))];
+    // A package that moved may bring its molecules' fixes, and contracts
+    // that grew, which compiling the documents takes up and names.
+    const compiled = yield* (yield* RecipesCommands).CompileFlowDocumentsCommand({
+      root,
+      names: [],
+      check: false,
+    });
+
+    const flows = compiled.flows.length > 0;
+
+    // A molecule's release that breaks its contract within the major
+    // fails the compile, and so the update.
+    return {
+      lines: [
+        ...lines,
+        ...Arr.filter(describeCompiled(compiled, false), () => flows),
+        ...(yield* refreshSchemas(root)),
+      ],
+      refused: refusal(compiled, false),
+    };
   });
 
 const recipesUpdate = Command.make(
@@ -821,7 +907,7 @@ const recipesUpdate = Command.make(
   { names: recipeNames("update", "every one the repo has copied") },
   ({ names }) =>
     Effect.gen(function* () {
-      const lines = yield* updateHere(names, "adopt");
+      const { lines, refused } = yield* updateHere(names, "adopt");
 
       if (lines.length === 0) {
         return yield* Console.log("The copied recipes are up to date; nothing changed");
@@ -829,6 +915,10 @@ const recipesUpdate = Command.make(
 
       yield* printLines(lines);
       yield* Console.log(NOTHING_COMMITTED);
+
+      for (const refusing of Option.toArray(refused)) {
+        return yield* refusing;
+      }
     }),
 ).pipe(
   Command.withDescription(
@@ -857,7 +947,8 @@ const recipesUpgrade = Command.make("upgrade", {}, () =>
   Effect.gen(function* () {
     const root = yield* rootOf(Option.none());
     const upgraded = yield* (yield* RecipesCommands).UpgradeRepoCommand({ root });
-    const lines = [...describeUpgrade(upgraded), ...(yield* updateHere([], "replace"))];
+    const updated = yield* updateHere([], "replace");
+    const lines = [...describeUpgrade(upgraded), ...updated.lines];
 
     if (lines.length === 0) {
       return yield* Console.log(`.chernabog/ is already on chernabog ${VERSION}; nothing changed`);
@@ -867,6 +958,10 @@ const recipesUpgrade = Command.make("upgrade", {}, () =>
     yield* Console.log(
       "Nothing is committed. Review the changes (git diff .chernabog/), then commit and merge them to the base branch and chernabog trust the repo.",
     );
+
+    for (const refusing of Option.toArray(updated.refused)) {
+      return yield* refusing;
+    }
   }),
 ).pipe(
   Command.withDescription(
