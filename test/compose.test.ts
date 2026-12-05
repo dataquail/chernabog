@@ -1226,6 +1226,27 @@ describe("a document's parks", () => {
     );
     expect(flow).not.toContain("kept");
   });
+
+  // ADR 25, decision 13: the claiming atom's contract says what it claims and
+  // how a run takes the claim again, and the compiler reads nothing else.
+  test("takes the claim again, as the claiming block's contract says, before the node", () => {
+    const flow = generated(implement);
+    const resumed = flow.indexOf('if (Option.contains($resumed, "awaiting-ci")) {');
+
+    expect(flow).toContain("{ claims: true }");
+    expect(flow.indexOf("yield* Resume.claimAgainKeeping([]);", resumed)).toBeGreaterThan(resumed);
+    expect(flow.indexOf("yield* Resume.claimAgainKeeping([]);", resumed)).toBeLessThan(
+      flow.indexOf('Resume.takeUp(catalogue["ci.waitAndFix"]', resumed),
+    );
+  });
+
+  test("takes no claim again, and lets none go, where nothing claimed the item", () => {
+    const flow = generated(reReview);
+
+    expect(flow).toContain("if (Option.contains($resumed, ");
+    expect(flow).not.toContain("claimAgainKeeping");
+    expect(flow).toContain("{ claims: false }");
+  });
 });
 
 // Bad wiring `check` can't see, since it needs the outputs' types.
@@ -3466,6 +3487,57 @@ describe("the plan document", () => {
         message.startsWith("rounds goes round again here with no round limit on the way"),
       ),
     ).toBe(true);
+  });
+
+  test("says which blocks claim their run's item", () => {
+    const { blocks } = Schema.decodeUnknownSync(
+      Schema.Struct({
+        blocks: Schema.Array(
+          Schema.Struct({
+            name: Schema.String,
+            claims: Schema.optionalKey(
+              Schema.Struct({ item: Schema.String, keepOn: Schema.Array(Schema.String) }),
+            ),
+          }),
+        ),
+      }),
+    )(Compose.describe());
+
+    expect(
+      blocks.flatMap((block) =>
+        Option.toArray(
+          Option.map(Option.fromUndefinedOr(block.claims), (claims) => [block.name, claims]),
+        ),
+      ),
+    ).toEqual([
+      ["epic.claim", { item: "epic", keepOn: [] }],
+      ["hybrid.claim", { item: "issue", keepOn: ["failed"] }],
+      ["issue.claim", { item: "issue", keepOn: [] }],
+    ]);
+  });
+
+  test("refuses a claim on an item other than its flow's, outside a lane", () => {
+    const claimsAnIssue = documentOf(
+      EPIC_DOCUMENT.replace(
+        `  - id: claimed
+    use: epic.claim
+    in: { epic: trigger.epic }`,
+        `  - id: claimed
+    use: epic.claim
+    in: { epic: trigger.epic }
+  - id: taken
+    use: issue.claim
+    in: { issue: trigger.epic }`,
+      ),
+    );
+
+    expect(Compose.check(claimsAnIssue)).toContainEqual({
+      path: "steps[1].use",
+      message:
+        "issue.claim claims the run's issue, and a flow on epic runs on its epic: a run that takes a park up claims its own item again",
+    });
+    // In a lane, issue.claim claims each task's issue, which is the epic's way.
+    expect(Compose.check(documentOf(EPIC_DOCUMENT))).toEqual([]);
   });
 
   test("says which blocks limit rounds, and by which input", () => {

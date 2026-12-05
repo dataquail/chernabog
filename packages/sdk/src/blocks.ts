@@ -278,6 +278,8 @@ export const catalogue = elsewhere.and("blocks.ts", {
         "an object: with as: adopted, adopted.number (PullRequestNumber), adopted.url, adopted.draft",
     },
     opensOn: { adopted: ["hand-off"] },
+    // A run that takes the issue up after a park claims it again.
+    claims: { item: "issue", keepOn: [] },
     stepNames: [CLAIM_STEPS],
     inputs: {
       issue: "required",

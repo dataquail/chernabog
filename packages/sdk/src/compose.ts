@@ -27,7 +27,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import type * as SchemaIssue from "effect/SchemaIssue";
 
-import type { Contract } from "./block.ts";
+import type { Claims, Contract } from "./block.ts";
 import {
   blockSubjects,
   catalogue,
@@ -999,6 +999,24 @@ const wrongPhaseOn = (item: ItemKind, phase: string): Option.Option<string> => {
   );
 };
 
+// A claim outside a lane is on the run's own item, which a run that takes a
+// park up claims again: a block that claims another kind of item can't be
+// there. In a lane it claims the lane's item, as issue.claim does each task
+// of an epic, which no run takes again, since a lane never parks.
+const checkClaimedItem = (checking: Checking, block: Contract, place: Place, at: string) => {
+  for (const claims of Option.toArray(Option.filter(block.claims, () => !place.inLane))) {
+    for (const item of Option.toArray(Record.get(subjectItems, checking.subject))) {
+      if (claims.item !== item) {
+        say(
+          checking,
+          `${at}.use`,
+          `${block.name} claims the run's ${claims.item}, and a flow on ${checking.subject} runs on its ${item}: a run that takes a park up claims its own item again`,
+        );
+      }
+    }
+  }
+};
+
 // The phase a block such as progress.advance records, as its document names
 // it. A team's own phase may be any name of its own, but one a slip away from
 // one of the SDK's would pass for it nowhere, and leave the flow that reads
@@ -1785,6 +1803,12 @@ const checkUse = (
 
   checkInputs(checking, step, block, names, at);
   checkRecordedPhase(checking, step, block, at);
+
+  // On a subject it doesn't suit, that is already its problem.
+  if (suits.includes(checking.subject)) {
+    checkClaimedItem(checking, block, place, at);
+  }
+
   checkRouting(checking, step, block, at);
   checkStepKey(checking, step, block, place, at);
 
@@ -2468,8 +2492,10 @@ const checkTrigger = (checking: Checking, document: FlowDocument) => {
 // What is wrong with a document, short of what only its types can say.
 // `stages` are the files in the repo's .chernabog/stages/, which a stage step
 // names.
-// The blocks that claim the subject's issue, which its scope lets go however the run ends.
-const CLAIMING = ["issue.claim", "hybrid.claim"];
+// What a block claims, by its contract (ADR 25, decision 13): none for one
+// that claims nothing, or that the library doesn't have.
+const claimsOf = (library: Library, name: string): Option.Option<Claims> =>
+  Option.flatMap(blockNamed(library, name), (block) => block.claims);
 
 // The steps a run that takes a park up runs, a level at a time, innermost
 // first: from the node itself, then the rest of each sequence it is in.
@@ -2519,9 +2545,10 @@ type ResumeNode = {
   readonly park: ParkSite;
   readonly frames: ReadonlyArray<Frame>;
   readonly loop: Option.Option<Loop>;
-  // The block that claimed the item before it, if one did, which the run
-  // that takes the park up claims it again as (Resume.claimAgain).
-  readonly claims: Option.Option<string>;
+  // What the block that claimed the item before it claims, if one did: the
+  // run that takes the park up takes that claim again
+  // (Resume.claimAgainKeeping).
+  readonly claims: Option.Option<Claims>;
 };
 
 // The frames a run that takes a park up reaches: up to the first whose steps
@@ -2964,9 +2991,11 @@ const resumesOf = (document: FlowDocument, library: Library) => {
       park,
       frames: candidate.frames,
       loop: candidate.loop,
-      claims: Arr.findFirst([...candidate.bound.values()], (block) =>
-        Option.exists(block, (name) => CLAIMING.includes(name)),
-      ).pipe(Option.flatten),
+      claims: Option.firstSomeOf(
+        [...candidate.bound.values()].map((block) =>
+          Option.flatMap(block, (name) => claimsOf(library, name)),
+        ),
+      ),
     });
   }
 
@@ -3676,6 +3705,12 @@ export const describe = (stages: ReadonlyArray<StageDefinition> = []): Schema.Js
       onNone: () => ({}),
       onSome: (input) => ({ boundsRounds: input }),
     }),
+    // The item it claims, for a block that claims its run's item, which a run
+    // that takes a park up after it claims again.
+    ...Option.match(block.claims, {
+      onNone: () => ({}),
+      onSome: (claims) => ({ claims: { item: claims.item, keepOn: [...claims.keepOn] } }),
+    }),
     // The phases it may record, and the input naming one it records as its
     // document says; and the phases its wakes find parked runs by.
     records: block.records.map((recorded) => ({ ...recorded })),
@@ -4384,15 +4419,9 @@ const emitResumeLoop = (emitting: Emitting, node: ResumeNode, loop: Loop, indent
   ];
 };
 
-// How a run that takes a park up claims the item again, for the block that
-// claimed it: as hybrid.claim, it keeps the claim's markers on failed too.
-const claimAgainOf = (claim: string) => {
-  if (claim === "hybrid.claim") {
-    return `Resume.claimAgainKeeping(["failed"])`;
-  }
-
-  return "Resume.claimAgain";
-};
+// How a run that takes a park up claims the item again, as its claiming
+// block's contract says: keeping the markers on what that claim kept them on.
+const claimAgainOf = (claims: Claims) => `Resume.claimAgainKeeping(${printJson(claims.keepOn)})`;
 
 // Where a run whose item came from a record parked on the node's phase
 // starts: it claims the item again, if the steps before held a claim, and
@@ -4917,7 +4946,7 @@ const emit = (
     `      const trigger = yield* ${subject}.read(item);`,
     ...Option.toArray(resumes).map(() => `      const ${RESUMED} = Resume.resumedAt(item);`),
     "",
-    `      return yield* ${subject}.scope(trigger, { claims: ${blocks.some((block) => CLAIMING.includes(block))} }, (failureContext) =>`,
+    `      return yield* ${subject}.scope(trigger, { claims: ${blocks.some((block) => Option.isSome(claimsOf(library, block)))} }, (failureContext) =>`,
     "        Effect.gen(function* () {",
     ...nodes.flatMap((node) => emitResume(emitting, node, tellsPullRequest, "          ")),
     ...emitSteps(emitting, document.steps, "steps", "Option.none()", "          "),

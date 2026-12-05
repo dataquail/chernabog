@@ -913,6 +913,7 @@ export const epicBlocks = {
   "epic.claim": defineAtom({
     name: "epic.claim",
     about: "Claims the epic, so only this run works through it.",
+    claims: { item: "epic", keepOn: [] },
     inputKinds: { epic: "EpicNumber" },
     outputKinds: "nothing",
     outcomeKinds: {},

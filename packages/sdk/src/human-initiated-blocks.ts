@@ -59,6 +59,9 @@ export const humanInitiatedBlocks = {
     inputKinds: { issue: "IssueNumber" },
     outputKinds: { branch: "BranchName", base: "Option<BaseBranch>" },
     outcomeKinds: {},
+    // A run that takes the issue up after a park claims it again, keeping
+    // its markers on failed too, as a session the person closed keeps it.
+    claims: { item: "issue", keepOn: ["failed"] },
     stepNames: ["claim"],
     inputs: { issue: "required" },
     run: (input: { readonly issue: IssueNumber }) =>

@@ -57,6 +57,21 @@ describe("a molecule's contract within a major", () => {
     ]);
   });
 
+  test("breaks a caller by claiming otherwise, a record from before claims claiming nothing", () => {
+    expect(changes({ claims: "issue" }).breaking).toEqual([
+      "what it claims changed, from none to issue",
+    ]);
+    expect(
+      Molecules.contractChanges(
+        { ...CONTRACT, claims: "issue" },
+        {
+          ...CONTRACT,
+          claims: "issue keeps on failed",
+        },
+      ).breaking,
+    ).toEqual(["what it claims changed, from issue to issue keeps on failed"]);
+  });
+
   test("breaks a caller by an input of another type", () => {
     expect(
       changes({

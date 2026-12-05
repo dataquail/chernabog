@@ -8,6 +8,7 @@ import {
   type FlowError,
   type FlowLabel,
   type Json,
+  type Markers,
   NeedsHuman,
   NothingCommitted,
   type Repo,
@@ -374,6 +375,10 @@ type BlockSpec<Input, Output, E, R, Outcomes> = {
   // rounds (ADR 25, decision 12): it fails once that round passes a limit, so
   // a repeat with it on every way to `next` is bounded.
   readonly boundsRounds?: keyof Input & string;
+  // For a block that claims its run's item (ADR 25, decision 13): the
+  // subject's item it claims, and how a run that takes a park up takes the
+  // claim again, keeping its markers on `keepOn` too, as the claim did.
+  readonly claims?: Claims;
   // The outcomes that changed something, so a loop taking one doesn't spin.
   readonly progressOn?: ReadonlyArray<keyof Outcomes & string>;
   // The outcome it comes to when it changed nothing: any other way past it,
@@ -402,6 +407,14 @@ type BlockSpec<Input, Output, E, R, Outcomes> = {
   // For a block that parks: how a document's run takes its wait up (resume.ts).
   readonly parks?: Parks<Input, Output, E, R>;
   readonly contributes: Contribution;
+};
+
+// What a claiming block claims, and how a run that takes the item up after a
+// park takes the claim again (Resume.claimAgainKeeping): it re-takes only the
+// claim ref and the markers, and binds nothing.
+export type Claims = {
+  readonly item: string;
+  readonly keepOn: ReadonlyArray<Markers.Ending>;
 };
 
 // Where a flow's work comes from.
@@ -550,6 +563,8 @@ export type Contract = {
   readonly waits: boolean;
   // The input a round limit's round is wired to; none for any other block.
   readonly boundsRounds: Option.Option<string>;
+  // What it claims, for a block that claims its run's item; none otherwise.
+  readonly claims: Option.Option<Claims>;
   readonly progressOn: ReadonlyArray<string>;
   readonly progressUnless: Option.Option<string>;
   readonly stepNames: ReadonlyArray<string>;
@@ -585,6 +600,7 @@ const described = <Input, Output, E extends Tagged, R, Outcomes>(
   exhaustive: spec.exhaustive === true,
   waits: spec.waits === true,
   boundsRounds: Option.fromUndefinedOr(spec.boundsRounds),
+  claims: Option.fromUndefinedOr(spec.claims),
   progressOn: spec.progressOn ?? [],
   progressUnless: Option.fromUndefinedOr(spec.progressUnless),
   stepNames: spec.stepNames ?? [spec.name],
