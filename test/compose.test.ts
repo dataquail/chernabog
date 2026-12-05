@@ -189,7 +189,7 @@ describe("Compose.read", () => {
       {
         path: "steps[0]",
         message:
-          "must be a step: use (a block, with an id), stage (a step of the repo's own, with an id), end, next, first, repeat or forEach",
+          "must be a step: use (a block, with an id), stage (a step of the repo's own, with an id), end, next, first, repeat, forEach or, in a molecule, return",
       },
     ]);
   });
@@ -3217,7 +3217,13 @@ describe("the plan document", () => {
         .filter(([, block]) => Predicate.hasProperty(block, "last") && block.last === true)
         .map(([name]) => name)
         .toSorted(),
-    ).toEqual(["plan.askClarification", "plan.becomeEpic", "plan.create", "plan.doneDrafting"]);
+    ).toEqual([
+      "issue.handOff",
+      "plan.askClarification",
+      "plan.becomeEpic",
+      "plan.create",
+      "plan.doneDrafting",
+    ]);
 
     expect(messages(plan)).not.toContain(
       "plan.create names its steps the same in every round, so it can't run in a repeat",
