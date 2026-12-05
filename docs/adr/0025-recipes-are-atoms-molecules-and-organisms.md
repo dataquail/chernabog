@@ -139,21 +139,37 @@ all three are in the same files.
    the official ones with others it trusts.
    - A molecule's name is scoped by its package, and `use:` names its
      major: `use: acme-ci/change.publish@2`. The YAML is the only place a
-     major is written.
+     major is written. A major is a whole number, and `@0` is everything
+     before `1.0.0` (`^0`), whose breaks the contract check below still
+     catches. A repo's own molecules, in `.chernabog/molecules/`, are
+     `./<name>` and have no major: the trust gate already shows a person
+     each change to them. Inside a package's molecule, `./<name>` is a
+     molecule of the same package at the same version. A block's name
+     never holds a `/`, so a `use:` with one names a molecule, and an
+     atom's `@2` (decision 8) never reads as one.
    - One flow may use several majors of a molecule, so a team moves call
      sites to a new major one at a time. Chernabog writes an npm alias for
      each major a flow names into `.chernabog/package.json`
      (`"acme-ci@2": "npm:acme-ci@^2"`) and drops one nothing names;
-     `bun.lock` pins each to an exact version and its integrity.
+     `bun.lock` pins each to an exact version and its integrity. The alias
+     is the package's name and its major (`@chernabog/recipes@0` for a
+     scoped one), which bun installs to `node_modules/<alias>`.
    - The plan records, for each molecule at each major, its resolved
      version, its subgraph, a hash of its contract (inputs and their types,
      outcomes, what each leaves to do, subjects, failures, step names) and
      a hash of its body (its normalized steps and the body hashes of what
      it uses). The plan hash covers the organism and the body hashes it
      uses, so a fix to a molecule changes the plan hash of exactly the
-     flows that use it, and a run is drawn on the plan it ran.
-   - The compiler checks the author's claim: a contract that changed
-     within a major is refused. A body that changed is a new hash, which
+     flows that use it, and a run is drawn on the plan it ran. The resolved
+     version and the contract hash are recorded beside the hash, not in it,
+     so a release that changes no body is the same plan.
+   - The compiler checks the author's claim: a contract that broke within
+     a major is refused, naming the change, against the contract the last
+     compile recorded beside the generated modules
+     (`.chernabog/flows/molecules/contracts.json`). As an atom's may
+     (decision 8), a contract may grow within a major: a new outcome a
+     caller needn't route, an error no longer raised, a new description.
+     The compiler accepts that and says it, as `recipes update` does. A body that changed is a new hash, which
      the trust gate shows a person before the daemon runs it, since an
      upgrade changes `bun.lock` and so the `.chernabog/` tree.
    - Two majors of a molecule on one path would take the same step names,

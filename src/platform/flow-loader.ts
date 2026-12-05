@@ -126,9 +126,24 @@ export type DocumentCompiler = {
   ) => ReadonlyArray<Core.Json>;
 };
 
-// A molecule document as a repo has it, and the file it is in, which a
-// problem in it names.
-export type MoleculeSource = { readonly origin: string; readonly contents: Core.Json };
+// Where a molecule is from (ADR 25, decision 7): the repo's own
+// .chernabog/molecules/, or a package at the major a flow names it by.
+export type MoleculeScope =
+  | { readonly kind: "local" }
+  | {
+      readonly kind: "package";
+      readonly package: string;
+      readonly major: number;
+      readonly version: string;
+    };
+
+// A molecule document as a repo has it, the file it is in, which a problem
+// in it names, and where it is from.
+export type MoleculeSource = {
+  readonly origin: string;
+  readonly contents: Core.Json;
+  readonly scope: MoleculeScope;
+};
 
 // A problem compiling a flow: in its document, or, with an origin, in the
 // molecule document there.
@@ -139,7 +154,17 @@ export type FlowIssue = DocumentIssue & { readonly origin?: string };
 // beside it.
 export type CompiledOrganism = {
   readonly flow: string;
-  readonly modules: ReadonlyArray<{ readonly module: string; readonly source: string }>;
+  readonly modules: ReadonlyArray<{
+    readonly module: string;
+    readonly source: string;
+    // The molecule's file, which a type problem in its module is placed in.
+    readonly origin?: string;
+  }>;
+  // The contract of each package's molecule it reaches, as the next compile
+  // holds its major to, and what grew in one; none from an SDK before
+  // molecules had majors.
+  readonly contracts?: { readonly [name: string]: Core.Json };
+  readonly notices?: ReadonlyArray<FlowIssue>;
 };
 
 // What compiling a flow document over molecules (ADR 25) takes of the
@@ -148,6 +173,7 @@ export type MoleculeCompiler = {
   readonly compileFlow: (input: {
     readonly document: Core.Json;
     readonly molecules: ReadonlyArray<MoleculeSource>;
+    readonly recorded?: { readonly [name: string]: Core.Json };
     readonly sdk?: string;
     readonly stages?: ReadonlyArray<string>;
   }) => Result.Result<CompiledOrganism, ReadonlyArray<FlowIssue>>;
