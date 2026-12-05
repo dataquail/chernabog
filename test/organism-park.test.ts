@@ -5,7 +5,7 @@
 // again and starts at the park's resume node, with what was carried, or runs
 // the park's expired steps.
 
-import { Compose, DEFAULT_LABELS, type Flow, Phases, Resume } from "@chernabog/sdk";
+import { Compose, DEFAULT_LABELS, type Flow, type Json, Phases, Resume } from "@chernabog/sdk";
 import { describe, expect, test } from "bun:test";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
@@ -38,6 +38,10 @@ const ISSUE_ITEM = Phases.issueItem(ISSUE);
 const POOL = { reviewers: ["zach", "data-quail"] };
 
 const parking = documentOf(PARKING_DOCUMENT);
+
+// The park's node, which its record names with its flow.
+const PARK_NODE = "steps[6].repeat.steps[0].on.pending.steps[0]";
+const PARKED_BY = { flow: "implement", node: PARK_NODE };
 
 willCompile(parking);
 
@@ -111,10 +115,10 @@ describe("an organism that parks", () => {
         const { fake, run } = yield* parked(yield* loaded);
 
         expect(run.status).toBe("ended-at-park");
-        expect(fake.phases()[ISSUE_ITEM]).toBe("awaiting-ci");
+        expect(fake.phases()[ISSUE_ITEM]).toBe("checks-pending");
         const data = dataOf(fake);
-        expect(Object.keys(data)).toEqual(["since", "carried"]);
-        expect(data.carried).toEqual({ "opened.number": PULL, round: 1 });
+        expect(Object.keys(data)).toEqual(["since", "flow", "node", "carried"]);
+        expect(data).toMatchObject({ ...PARKED_BY, carried: { "opened.number": PULL, round: 1 } });
       }),
     ENGINE_TIMEOUT,
   );
@@ -137,11 +141,44 @@ describe("an organism that parks", () => {
         expect(mayStart(ready)).toBe(true);
         expect(Resume.takenUp(ready)).toEqual(
           Option.some({
-            phase: "awaiting-ci",
+            phase: "checks-pending",
             carried: { "opened.number": PULL, round: 1 },
             expired: false,
           }),
         );
+      }),
+    ENGINE_TIMEOUT,
+  );
+
+  effect(
+    "offers only what its own park recorded, not another flow's park on the same phase",
+    () =>
+      Effect.gen(function* () {
+        const flow = yield* loaded;
+        const fake = makeFake("approve", POOL);
+        fake.setLabels(ISSUE, [DEFAULT_LABELS.inProgress]);
+        fake.merge.ci = { state: "green" };
+        const now = yield* DateTime.now;
+
+        const recording = (data: { readonly [key: string]: Json }) => {
+          fake.recordPhase(ISSUE_ITEM, "checks-pending", {
+            at: now,
+            data: { since: DateTime.formatIso(now), ...data },
+          });
+        };
+
+        recording({ flow: "other", node: PARK_NODE, carried: { "opened.number": PULL } });
+        expect(yield* takenUp(fake, flow)).toEqual([]);
+
+        recording({ ...PARKED_BY, node: "steps[0]", carried: { "opened.number": PULL } });
+        expect(yield* takenUp(fake, flow)).toEqual([]);
+
+        // A record from anything but a park, such as a block's.
+        recording({ pr: PULL });
+        expect(yield* takenUp(fake, flow)).toEqual([]);
+
+        recording({ ...PARKED_BY, carried: { "opened.number": PULL, round: 1 } });
+        expect((yield* takenUp(fake, flow)).map((found) => found.key)).toEqual([`issue-${ISSUE}`]);
       }),
     ENGINE_TIMEOUT,
   );
@@ -188,7 +225,7 @@ describe("an organism that parks", () => {
         const again = yield* runToEnd(flowHandle(repo, "implement", flow), fake, resumed);
 
         expect(again.status).toBe("ended-at-park");
-        expect(fake.phases()[ISSUE_ITEM]).toBe("awaiting-ci");
+        expect(fake.phases()[ISSUE_ITEM]).toBe("checks-pending");
         expect(dataOf(fake).since).toEqual(since);
       }),
     ENGINE_TIMEOUT,
@@ -203,10 +240,11 @@ describe("an organism that parks", () => {
         fake.setLabels(ISSUE, [DEFAULT_LABELS.inProgress]);
         fake.git.opened = true;
         const now = yield* DateTime.now;
-        fake.recordPhase(ISSUE_ITEM, "awaiting-ci-2", {
+        fake.recordPhase(ISSUE_ITEM, "checks-pending-2", {
           at: now,
           data: {
             since: DateTime.formatIso(now),
+            ...PARKED_BY,
             carried: { "opened.number": PULL, round: 2 },
           },
         });
@@ -217,7 +255,7 @@ describe("an organism that parks", () => {
         const again = yield* runToEnd(flowHandle(repo, "implement", flow), fake, resumed);
 
         expect(again.status).toBe("ended-at-park");
-        expect(fake.phases()[ISSUE_ITEM]).toBe("awaiting-ci-2");
+        expect(fake.phases()[ISSUE_ITEM]).toBe("checks-pending-2");
       }),
     ENGINE_TIMEOUT,
   );
@@ -231,10 +269,11 @@ describe("an organism that parks", () => {
         fake.setLabels(ISSUE, [DEFAULT_LABELS.inProgress]);
         fake.git.opened = true;
         fake.merge.ci = { state: "pending", waitingOn: ["test"] };
-        fake.recordPhase(ISSUE_ITEM, "awaiting-ci", {
+        fake.recordPhase(ISSUE_ITEM, "checks-pending", {
           at: DateTime.makeUnsafe(0),
           data: {
             since: DateTime.formatIso(DateTime.makeUnsafe(0)),
+            ...PARKED_BY,
             carried: { "opened.number": PULL, round: 1 },
           },
         });
@@ -249,6 +288,9 @@ describe("an organism that parks", () => {
         expect(summaryOf(finished)).toContain("CI didn't settle within a day.");
         expect(fake.labelsOf(PULL)).toContain(DEFAULT_LABELS.needsHuman);
         expect(fake.requests).toEqual([]);
+        // It recorded the expired phase first, which no source offers again.
+        expect(fake.phases()[ISSUE_ITEM]).toBe("checks-pending-expired");
+        expect(yield* takenUp(fake, flow)).toEqual([]);
       }),
     ENGINE_TIMEOUT,
   );
@@ -265,7 +307,7 @@ describe("the flow a parking organism compiles to", () => {
 
   test("offers its parked items again through the park's until, with what was carried", () => {
     expect(generated(parking)).toContain(
-      `{ phase: "awaiting-ci", within: "1 day", until: (_item, taken) => catalogue["ci.settled"].run({ "pr": Resume.carriedAt(taken, "opened.number") as never }) }`,
+      `{ flow: "implement", node: "${PARK_NODE}", phase: "checks-pending", within: "1 day", until: (_item, taken) => catalogue["ci.settled"].run({ "pr": Resume.carriedAt(taken, "opened.number") as never }) }`,
     );
   });
 });
@@ -308,28 +350,89 @@ describe("what a park says", () => {
     const problems = problemsOf(edited("carry: [opened.number, round]", "carry: [round]"));
 
     expect(problems).toContain(
-      "steps[6].repeat.steps[0].on.pending.steps[0]: checks and the steps after it read opened.number, from before it, and a run that takes up awaiting-ci starts at checks without it: carry it, or read it again after checks",
+      "steps[6].repeat.steps[0].on.pending.steps[0]: checks and the steps after it read opened.number, from before it, and a run that takes up checks-pending starts at checks without it: carry it, or read it again after checks",
     );
     expect(problems).toContain(
-      "steps[6].repeat.steps[0].on.pending.steps[0].until.in.pr: until reads opened.number, and its item's source asks it with only the trigger and what awaiting-ci carries: carry it",
+      "steps[6].repeat.steps[0].on.pending.steps[0].until.in.pr: until reads opened.number, and its item's source asks it with only the trigger and what checks-pending carries: carry it",
     );
   });
 
-  test("expired steps that end done recording no other phase", () => {
-    const problems = problemsOf(
-      edited(
-        `                    - id: late
-                      use: pr.handToPerson
-                      in: { pr: opened.number }
-                      with: { reason: "CI didn't settle within a day." }
-                    - end: needs-human
-                      reason: late`,
-        `                    - end: done`,
+  test("a run past within records the expired phase before its expired steps, however they end", () => {
+    const flow = generated(parking);
+    const expire = flow.indexOf('yield* Resume.expire("checks-pending");');
+
+    expect(expire).toBeGreaterThan(flow.indexOf('if (Resume.expired($taken, "checks-pending")) {'));
+    expect(expire).toBeLessThan(
+      flow.indexOf("// steps[6].repeat.steps[0].on.pending.steps[0].expired[0]"),
+    );
+  });
+
+  test("a phase a block's park records, whose source would offer the item as its own", () => {
+    expect(problemsOf(edited("park: checks-pending", "park: awaiting-ci"))).toContain(
+      `${PARK_NODE}.park: awaiting-ci is where implement: CI on the pull request its run opened (ci.waitAndFix) parks, whose source would offer the item as its own: name a phase of the park's own`,
+    );
+  });
+
+  test("a resume node after the step that leads to the park", () => {
+    expect(
+      problemsOf(
+        documentOf(
+          PARKING_DOCUMENT.replace(
+            "                - exit: red\n    on:",
+            "                - exit: red\n        - id: later\n          use: ci.read\n          in: { pr: opened.number }\n    on:",
+          ).replace("resume: checks", "resume: later"),
+        ),
+      ),
+    ).toContain(
+      `${PARK_NODE}.resume: later comes after the step that leads to checks-pending: a run that takes it up starts at or before it`,
+    );
+  });
+
+  test("a forEach before the resume node, whose lanes would all run again", () => {
+    const lanes = edited(
+      "  - id: ci\n    repeat:",
+      "  - id: lanes\n    forEach: trigger.issue\n    as: one\n    scope: epic.task\n    atOnce: '1'\n    steps:\n      - end: done\n  - id: ci\n    repeat:",
+    );
+
+    expect(problemsOf(lanes)).toContain(
+      `steps[7].repeat.steps[0].on.pending.steps[0].resume: a run that takes checks-pending up passes steps[6], whose lanes would all run again: start it after them, or wait inside the run`,
+    );
+  });
+
+  test("a park in a repeat within a repeat", () => {
+    const parkLines = PARKING_DOCUMENT.slice(
+      PARKING_DOCUMENT.indexOf("                - park: checks-pending"),
+      PARKING_DOCUMENT.indexOf("            clear:"),
+    );
+
+    const nested = documentOf(
+      PARKING_DOCUMENT.replace(
+        parkLines,
+        [
+          "                - id: inner",
+          "                  repeat:",
+          "                    state: {}",
+          "                    steps:",
+          ...parkLines
+            .trimEnd()
+            .split("\n")
+            .map((line) => `        ${line}`),
+          "",
+        ].join("\n"),
       ),
     );
 
-    expect(problems.some((problem) => problem.includes("would be offered again forever"))).toBe(
-      true,
+    expect(problemsOf(nested)).toContain(
+      "steps[6].repeat.steps[0].on.pending.steps[0].repeat.steps[0]: a park in a repeat within a repeat can't be taken up in its round",
+    );
+  });
+
+  test("an until that isn't an atom saying whether the item settled, or wired to a value", () => {
+    expect(problemsOf(edited("until: { use: ci.settled,", "until: { use: ci.read,"))).toContain(
+      `${PARK_NODE}.until.use: ci.read doesn't say whether the item has settled: until names an atom whose output is settled and why, such as ci.settled`,
+    );
+    expect(problemsOf(edited("in: { pr: opened.number } }", "in: { pr: 7 } }"))).toContain(
+      `${PARK_NODE}.until.in.pr: must be a reference to what the park carries, or the trigger's, such as opened.number`,
     );
   });
 

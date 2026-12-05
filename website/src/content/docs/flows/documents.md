@@ -585,7 +585,7 @@ An organism can park itself, where a block can't take the wait up (ADR 25, decis
   on:
     pending:
       steps:
-        - park: awaiting-ci
+        - park: checks-pending
           until: { use: ci.settled, in: { pr: opened.number } }
           within: 1 day
           carry: [opened.number, round]
@@ -599,11 +599,11 @@ An organism can park itself, where a block can't take the wait up (ADR 25, decis
               reason: late
 ```
 
-- The flow's trigger reads the item's record, holds it while `until` says it hasn't settled, saying why, and offers it once it has. `until` is a block such as `ci.settled`, wired only from what the park carries.
-- The run that takes it up takes the claim again, as the claiming block says, and starts at `resume`: a step before the park in its own sequence, one around it, or its repeat's round, which goes on in the round it carried. The steps before `resume` don't run again; each stands for what was carried of it. Compile names any step from `resume` on that reads something from before it the park doesn't carry.
+- The record names the flow and the park that wrote it. The flow's trigger reads it, holds the item while `until` says it hasn't settled, saying why, and offers it once it has; a record on the phase that another flow, or anything but this park, wrote isn't offered. `until` is an atom whose output says whether the item settled and why it waits, such as `ci.settled`, wired only from what the park carries or the trigger.
+- The run that takes it up takes the claim again, as the claiming block says, and starts at `resume`: a step at or before the one that leads to the park in its own sequence, one around it, or its repeat's round, which goes on in the round it carried. The steps before `resume` don't run again; each stands for what was carried of it. A `forEach` can't come before `resume`, since its lanes would all run again. Compile names any step from `resume` on that reads something from before it the park doesn't carry.
 - A park carries ids and scalars, lists of them and options of those, in its record's 4 KB. A worktree is the run's own, and a run that takes the park up makes its own: compile refuses to carry one.
-- `within` is a duration, such as `1 day`, from the first park on the phase: a run that parks again on it keeps that time. Past it, the trigger offers the item expired, and the run runs `expired` at the park, with what was carried. Its steps must end, and record a phase other than the park's, or end `needs-human`; a run that ended done on the park's phase would be offered again forever.
-- One park records each phase, in its round past the first (`awaiting-ci-2`). Only an organism parks, never in a molecule, a lane or a flow a person starts, and only on an issue for now.
+- `within` is a duration, such as `1 day`, from the first park on the phase: a run that parks again on it keeps that time. Past it, the trigger offers the item expired, and the run records the park's expired phase (`checks-pending-expired`) before anything else, then runs `expired` at the park, with what was carried. Its steps must end; however they end, no source offers the item again.
+- One park records each phase, in its round past the first (`checks-pending-2`). A park's phase is checked as a recorded phase is: its item's kind's, no slip away from one of the SDK's, at most 56 characters, and not the phase a block parks on, such as `awaiting-ci`. Only an organism parks, never in a molecule, a lane, a repeat within a repeat or a flow a person starts, and only on an issue for now.
 - The chart draws a dashed arrow from the park to `resume`, labelled with the phase, through a `claim again` node when the organism claims, and the steps a run past `within` runs.
 
 ### Leaving a loop

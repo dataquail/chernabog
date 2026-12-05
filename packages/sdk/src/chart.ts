@@ -263,8 +263,6 @@ const drawLanes = (
   return entry;
 };
 
-// A step that runs only on a condition: a diamond that runs it on yes and
-// goes on past it on no.
 // A park (ADR 25, decision 11) ends the run: a dashed arrow, labelled by its
 // phase, goes to where a run that takes it up starts, through the claim it
 // takes again first when the organism claims; past within, its expired
@@ -298,6 +296,8 @@ const drawPark = (
   return id;
 };
 
+// A step that runs only on a condition: a diamond that runs it on yes and
+// goes on past it on no.
 const drawIf = (
   drawSteps: DrawSteps,
   drawing: Drawing,

@@ -1,6 +1,6 @@
 // An organism that parks while its pull request's CI pends (ADR 25,
 // decision 11), for the tests of parks: a run reads CI once, and on pending
-// records awaiting-ci and ends; the source offers the issue again once CI
+// records checks-pending and ends; the source offers the issue again once CI
 // settles, and a new run starts at the reading, with what was carried.
 
 export const PARKING_DOCUMENT = `
@@ -65,7 +65,7 @@ steps:
           on:
             pending:
               steps:
-                - park: awaiting-ci
+                - park: checks-pending
                   until: { use: ci.settled, in: { pr: opened.number } }
                   within: 1 day
                   carry: [opened.number, round]

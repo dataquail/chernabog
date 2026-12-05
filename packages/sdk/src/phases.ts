@@ -255,6 +255,10 @@ export type SourceProgress = {
 // As a phase is written: lower-case words joined by hyphens.
 export const PHASE_NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
+// The phase a run past an organism's park's within records before its
+// expired steps (Resume.expire), which no source offers again.
+export const expiredPhase = (phase: string) => `${phase}-expired`;
+
 // Reading and recording an item's phase, through core's Progress port, for the
 // blocks that own a handoff and the sources that read one. Both a document's
 // blocks and a recipe's own code call these, so the two record and read alike.

@@ -434,11 +434,14 @@ export const phaseInRound = (phase: string, inRound: Option.Option<number>) =>
     },
   );
 
-// Records the park on the run's item, with what it carries, and ends the run
-// there (Phases.park): a park on the phase it already holds keeps its record,
-// so the time since the first park on it runs on. What it carries must fit
-// the record, or the step fails for a person.
+// Records the park on the run's item, with the flow and the node that parked
+// and what it carries, and ends the run there (Phases.park): a park on the
+// phase it already holds keeps its record, so the time since the first park
+// on it runs on. What it carries must fit the record, or the step fails for
+// a person.
 export const park = (parkStep: {
+  readonly flow: string;
+  readonly node: string;
   readonly phase: string;
   readonly round: Option.Option<number>;
   readonly carried: { readonly [reference: string]: Json };
@@ -446,7 +449,7 @@ export const park = (parkStep: {
   Effect.gen(function* () {
     const phase = phaseInRound(parkStep.phase, parkStep.round);
     const step = `park-${phase}`;
-    const data = { carried: parkStep.carried };
+    const data = { flow: parkStep.flow, node: parkStep.node, carried: parkStep.carried };
     const item = yield* Phases.RecordedOn;
 
     if (Option.isNone(item)) {
@@ -471,9 +474,22 @@ export const park = (parkStep: {
 // (empty once it has).
 export type Settled = { readonly settled: boolean; readonly why: string };
 
-// A document's parks, as its source offers their items: the phase, how long
-// a park waits, and its until, asked with the item and what was carried.
+// A run past a park's within records the park's expired phase on its item
+// before anything else, so its source never offers the item again, however
+// the expired steps end: done, skipped or failed alike.
+export const expire = (phase: string) =>
+  Effect.gen(function* () {
+    for (const item of Option.toArray(yield* Phases.RecordedOn)) {
+      yield* activity(`expire-${phase}`, Phases.record(item, Phases.expiredPhase(phase)));
+    }
+  });
+
+// A document's parks, as its source offers their items: the flow and the
+// node that parks, its phase, how long it waits, and its until, asked with
+// the item and what was carried.
 export type ParkedSite = {
+  readonly flow: string;
+  readonly node: string;
   readonly phase: string;
   readonly within: Duration.Input;
   readonly until: (
@@ -482,7 +498,21 @@ export type ParkedSite = {
   ) => Effect.Effect<Settled, ReportedError | FlowError, TriggerServices>;
 };
 
-const CarriedData = Schema.Struct({ carried: Schema.Record(Schema.String, Schema.Json) });
+// A park's record as it writes it, `since` added: a record on the phase that
+// some other flow's park, or anything else, wrote doesn't decode as this.
+const ParkData = Schema.Struct({
+  since: Schema.String,
+  flow: Schema.String,
+  node: Schema.String,
+  carried: Schema.Record(Schema.String, Schema.Json),
+});
+
+// What `site` carried, from a record its own park wrote; none for any other.
+const parkDataOf = (site: ParkedSite, found: PhaseRecord) =>
+  Option.filter(
+    Option.flatMap(found.data, Schema.decodeUnknownOption(ParkData)),
+    (data) => data.flow === site.flow && data.node === site.node,
+  );
 
 const ROUND = /^\d+$/;
 
@@ -498,16 +528,13 @@ const parkedAs = (parks: ReadonlyArray<ParkedSite>, recorded: string) =>
 // The item `work` as a run takes `found`'s park up: past `within` from the
 // first park on the phase, expired; held, with why, while until says it
 // hasn't settled. An until that fails holds the item, saying so.
-const offered = (site: ParkedSite, found: PhaseRecord, work: WorkItem) =>
+const offered = (
+  site: ParkedSite,
+  found: PhaseRecord,
+  carried: { readonly [reference: string]: Json },
+  work: WorkItem,
+) =>
   Effect.gen(function* () {
-    const carried = Option.match(
-      Option.flatMap(found.data, Schema.decodeUnknownOption(CarriedData)),
-      {
-        onNone: () => ({}),
-        onSome: (data) => data.carried,
-      },
-    );
-
     const pastWithin = yield* Phases.pastSince(
       Phases.sinceOf(found.data),
       Duration.fromInputUnsafe(site.within),
@@ -549,8 +576,10 @@ export const parkedOn = (
 
     for (const [name, found] of yield* Phases.records) {
       for (const site of Option.toArray(parkedAs(parks, found.phase))) {
-        for (const work of Option.toArray(yield* offer(name))) {
-          items.push(yield* offered(site, found, work));
+        for (const data of Option.toArray(parkDataOf(site, found))) {
+          for (const work of Option.toArray(yield* offer(name))) {
+            items.push(yield* offered(site, found, data.carried, work));
+          }
         }
       }
     }

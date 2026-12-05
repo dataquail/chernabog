@@ -43,9 +43,11 @@ import {
 import { type FlowEvents, type WakingEvent } from "./events.ts";
 import { aliasOf, namesMolecule, parseReference, REFERENCE_FORM } from "./molecule-reference.ts";
 import {
+  expiredPhase,
   type ItemKind,
   misplacedOn,
   NO_RECORD,
+  PARKS,
   PHASE_NAME,
   phasesOf,
   type Reading,
@@ -1927,6 +1929,44 @@ const checkWayOut = (
 // "1 day": how long a park waits, as a document writes it.
 const DURATION_TEXT = /^\d+(?:\.\d+)? (?:second|minute|hour|day|week)s?$/;
 
+// What a park's until gives: whether its item has settled, and why it waits
+// while it hasn't (Resume.Settled).
+const SETTLED_FIELDS = ["settled", "why"];
+
+// A park's until is an atom whose output is a Settled, such as ci.settled:
+// its source asks it on every tick, outside any run, so a molecule's steps
+// can't run there.
+const checkUntil = (checking: Checking, step: ParkStep, at: string) => {
+  const atom = Record.get(contractsByName, step.until.use);
+
+  if (Option.isNone(atom)) {
+    say(
+      checking,
+      `${at}.until.use`,
+      Option.match(blockNamed(checking.library, step.until.use), {
+        onNone: () => `no block named ${step.until.use}`,
+        onSome: () =>
+          `${step.until.use} is a molecule, and until is asked outside any run: name an atom, such as ci.settled`,
+      }),
+    );
+
+    return;
+  }
+
+  const output = atom.value.outputKinds;
+
+  if (
+    Predicate.isString(output) ||
+    Object.keys(output).toSorted().join(",") !== SETTLED_FIELDS.join(",")
+  ) {
+    say(
+      checking,
+      `${at}.until.use`,
+      `${step.until.use} doesn't say whether the item has settled: until names an atom whose output is settled and why, such as ci.settled`,
+    );
+  }
+};
+
 // What a park says on its own (ADR 25, decision 11): its phase, how long it
 // waits, what it carries, what it waits for, and its expired steps, which a
 // run past `within` runs with only the trigger and what is carried. Where its
@@ -1963,13 +2003,17 @@ const checkPark = (
     checkReference(checking, names, carried, `${at}.carry[${index}]`);
   }
 
-  if (Option.isNone(blockNamed(checking.library, step.until.use))) {
-    say(checking, `${at}.until.use`, `no block named ${step.until.use}`);
-  }
+  checkUntil(checking, step, at);
 
   for (const [input, wired] of Object.entries(step.until.in ?? {})) {
     if (Predicate.isString(wired)) {
       checkReference(checking, names, wired, `${at}.until.in.${input}`);
+    } else {
+      say(
+        checking,
+        `${at}.until.in.${input}`,
+        "must be a reference to what the park carries, or the trigger's, such as opened.number",
+      );
     }
   }
 
@@ -3674,66 +3718,58 @@ const readsFrom = (resume: Located) => {
   return reads;
 };
 
-// Whether every way through a park's expired steps records a phase other
-// than the park's, or ends with a person (which records one): one that ends
-// done having recorded none leaves the item parked, to be offered again
-// forever. Says where one doesn't.
-const checkLeavesPhase = (
+// The longest phase a park may record: its expired phase adds eight
+// characters, and a phase is at most 64.
+const PARK_PHASE_MOST = 56;
+
+// A park's phase is the item's like any a block records (checkRecordedPhase):
+// the subject's item's kind's, no slip away from one of the SDK's, and no
+// block's park's (Phases.PARKS), whose source would offer the item as its
+// own. Its expired phase too.
+const checkParkPhase = (
   checking: Checking,
-  steps: ReadonlyArray<Step>,
-  phase: string,
-  recorded: boolean,
+  document: FlowDocument,
+  step: ParkStep,
   path: string,
 ) => {
-  let away = recorded;
+  if (step.park.length > PARK_PHASE_MOST) {
+    say(
+      checking,
+      `${path}.park`,
+      `must be at most ${PARK_PHASE_MOST} characters, so its expired phase fits a record`,
+    );
+  }
 
-  for (const [index, step] of steps.entries()) {
-    const at = `${path}[${index}]`;
+  for (const item of Option.toArray(Record.get(subjectItems, document.subject))) {
+    for (const phase of [step.park, expiredPhase(step.park)]) {
+      for (const wrong of Option.toArray(wrongPhaseOn(item, phase))) {
+        say(checking, `${path}.park`, wrong);
+      }
 
-    if (isEnd(step)) {
-      if (step.end === "done" && !away) {
+      for (const site of PARKS.filter((each) => each.item === item && each.phase === phase)) {
         say(
           checking,
-          at,
-          `a run past within ends done here having recorded no phase but ${phase}, so its item would be offered again forever: record another phase on the way, or end needs-human`,
+          `${path}.park`,
+          `${phase} is where ${site.site} parks, whose source would offer the item as its own: name a phase of the park's own`,
         );
       }
-
-      return;
     }
+  }
+};
 
-    if (isCall(step)) {
-      const records = Option.match(
-        Option.flatMap(Option.liftPredicate(step, isUse), (use) =>
-          blockNamed(checking.library, use.use),
-        ),
-        {
-          onNone: () => [],
-          onSome: (block) => block.records,
-        },
-      );
-
-      const recordsAway = (on: Option.Option<string>) =>
-        records.some(
-          (each) =>
-            each.phase !== phase &&
-            Option.match(Option.fromUndefinedOr(each.on), {
-              onNone: () => true,
-              onSome: (outcome) => Option.contains(on, outcome),
-            }),
-        );
-
-      for (const [outcome, branch] of branchesOf(step)) {
-        checkLeavesPhase(
+// A run that takes a park up passes every step before its resume node,
+// restoring what each gave, and a forEach's lanes restore nothing: they would
+// all run again. So no forEach comes before the resume node on its way.
+const checkPassedLanes = (checking: Checking, resume: Located, step: ParkStep, path: string) => {
+  for (const level of resume.levels) {
+    for (const [index, passed] of level.steps.slice(0, level.index).entries()) {
+      if (isForEach(passed)) {
+        say(
           checking,
-          branch.steps,
-          phase,
-          away || recordsAway(Option.some(outcome)),
-          `${at}.on.${outcome}.steps`,
+          `${path}.resume`,
+          `a run that takes ${step.park} up passes ${level.path}[${index}], whose lanes would all run again: start it after them, or wait inside the run`,
         );
       }
-
-      away = away || recordsAway(Option.none());
     }
   }
 };
@@ -3786,6 +3822,22 @@ const checkResume = (
 
     return;
   }
+
+  // A run that takes the park up goes from its resume node on to the park
+  // again: the node comes before it, or holds it.
+  const leadsIn = levels.find((level) => level.path === own.path);
+
+  if (Predicate.isNotUndefined(leadsIn) && own.index > leadsIn.index) {
+    say(
+      checking,
+      `${path}.resume`,
+      `${step.resume} comes after the step that leads to ${step.park}: a run that takes it up starts at or before it`,
+    );
+
+    return;
+  }
+
+  checkPassedLanes(checking, at, step, path);
 
   if (at.levels.some((level) => level.kind === "round") && !step.carry.includes("round")) {
     say(
@@ -3846,6 +3898,12 @@ const checkParks = (checking: Checking, document: FlowDocument) => {
       say(checking, path, "a park's expired steps end the run; they can't park again");
     }
 
+    // A run that takes it up goes on in the round it parked in, which the
+    // record keeps for one repeat alone.
+    if (levels.filter((level) => level.kind === "round").length > 1) {
+      say(checking, path, "a park in a repeat within a repeat can't be taken up in its round");
+    }
+
     if (byPhase.has(step.park)) {
       say(
         checking,
@@ -3881,7 +3939,7 @@ const checkParks = (checking: Checking, document: FlowDocument) => {
       );
     }
 
-    checkLeavesPhase(checking, step.expired, step.park, false, `${path}.expired`);
+    checkParkPhase(checking, document, step, path);
     checkResume(checking, located, levels, step, path);
   }
 };
@@ -4047,7 +4105,7 @@ A block whose listing says parks ends the run while it waits, and a later run ta
 
 { id: rounds, repeat: { state: { <name>: <a loop state> }, steps: [...] } } loops: its steps have round and state.<name>, and { next: { <name>: <reference> } } starts the next round with that state changed. Some way must end or leave the loop, and every way round must wait or change something, and pass a block whose listing says limits rounds, with its round wired to round (rounds.within, with: { most: 5 }). { exit: <name>, with: { <field>: <reference> } } leaves the repeat, and the repeat's on: { <name>: { as: <name>, steps: [...] } } routes it, after the loop, with no round; an exit it doesn't route goes on past it.
 
-{ park: <phase>, until: { use: <a block such as ci.settled>, in: { <input>: <carried reference> } }, within: 1 day, carry: [<reference>, ...], resume: <step id>, expired: [...] } ends the run, in an organism, recording <phase> on its item with what it carries (ids and scalars, never a worktree). The flow's trigger offers the item again once until says it settled, and a run takes the claim again and starts at resume, a step before the park in its sequence, one around it, or its repeat's round (carry round then), with only what was carried of the steps before it: compile names any read from there on of something not carried. Past within from the first park on the phase, the run runs expired instead, which must end, recording another phase or ending needs-human. One park per phase; only a flow on an issue parks yet.
+{ park: <phase>, until: { use: <an atom such as ci.settled>, in: { <input>: <carried reference> } }, within: 1 day, carry: [<reference>, ...], resume: <step id>, expired: [...] } ends the run, in an organism, recording <phase> on its item, with the flow and the park and what it carries (ids and scalars, never a worktree). The flow's trigger offers the item again once until says it settled, and a run takes the claim again and starts at resume, a step at or before the one leading to the park in its sequence, one around it, or its repeat's round (carry round then), with no forEach before it, and only what was carried of the steps before it: compile names any read from there on of something not carried. Past within from the first park on the phase, the run records <phase>-expired and runs expired instead, which must end. One park per phase, a phase of its own that no block parks on; never in a repeat within a repeat; only a flow on an issue parks yet.
 
 { id: x, forEach: <list>, as: item, scope: <a lane scope>, atOnce: <number output>, steps: [...] } runs its steps once per item, beside each other; blocks there wire lane.
 
@@ -4786,10 +4844,6 @@ const endsDone = (steps: ReadonlyArray<Step>): boolean =>
     return endsDone(inside(step));
   });
 
-// A repeat's rounds run as an Effect of their own, which comes out with the
-// exit a round took, or the end it reached. An end ends the run, from the
-// repeat's own Effect if it is in another's round; an exit takes its route,
-// with its value as the route binds it, and goes on past the repeat.
 // How a run that takes a park up goes through a repeat: passing it, taking
 // one of its routes, or starting in its round.
 type RepeatPassing = {
@@ -4813,6 +4867,10 @@ const repeatPassing = (passing: Passing, step: RepeatStep, path: string): Repeat
   round: Option.fromUndefinedOr(passing.rounds.get(path)),
 });
 
+// A repeat's rounds run as an Effect of their own, which comes out with the
+// exit a round took, or the end it reached. An end ends the run, from the
+// repeat's own Effect if it is in another's round; an exit takes its route,
+// with its value as the route binds it, and goes on past the repeat.
 const emitRepeat = (
   step: RepeatStep,
   round: string,
@@ -4952,6 +5010,8 @@ type Emitting = {
   readonly inRepeat: boolean;
   // How a run that takes an organism's park up goes through them.
   readonly passing: Passing;
+  // The flow they are steps of, which a park records it parked in.
+  readonly flow: string;
 };
 
 // How a block step runs where the document has it: at a node a run can take
@@ -4984,10 +5044,11 @@ const emitPark = (
   indent: string,
 ) => [
   `${indent}if (Resume.expired($taken, ${printJson(step.park)})) {`,
+  `${indent}  yield* Resume.expire(${printJson(step.park)});`,
   ...emitSteps(emitting, step.expired, `${path}.expired`, round, `${indent}  `),
   `${indent}}`,
   `${indent}yield* PlanNodes.ended(${printJson(path)}, ${round});`,
-  `${indent}return yield* Resume.park({ phase: ${printJson(step.park)}, round: ${round}, carried: Resume.carry(${emitObject(
+  `${indent}return yield* Resume.park({ flow: ${printJson(emitting.flow)}, node: ${printJson(path)}, phase: ${printJson(step.park)}, round: ${round}, carried: Resume.carry(${emitObject(
     step.carry.map((reference) => [reference, reference] as const),
   )}) });`,
 ];
@@ -5052,6 +5113,7 @@ const emitStepItself = (
           library: emitting.library,
           inRepeat: false,
           passing: NO_PASSING,
+          flow: emitting.flow,
         },
         step.steps,
         `${path}.steps`,
@@ -5288,14 +5350,19 @@ const emitResume = (
   ];
 };
 
-// Where the flow's work comes from: its sources, or, for a flow a person
-// starts, none, and the item lookup its subject gives.
 // The organism's parks, anywhere in its steps.
 const parksIn = (steps: ReadonlyArray<Step>): ReadonlyArray<ParkStep> =>
   steps.flatMap((step) => [
     ...Option.toArray(Option.liftPredicate(step, isPark)),
     ...parksIn(inside(step)),
   ]);
+
+// The parks, each with its path, which names its node in the plan and on its
+// record.
+const parksLocated = (steps: ReadonlyArray<Step>) =>
+  locate(steps, "steps", "top", ["trigger"], []).filter(
+    (each): each is Located & { readonly step: ParkStep } => isPark(each.step),
+  );
 
 // The claim a run that takes an organism's park up takes again, as the
 // block that claims says; none where nothing claims.
@@ -5323,19 +5390,21 @@ const emitUntil = (step: ParkStep) => {
 };
 
 // Where the document's parks leave items, for the source that offers them again.
-const emitParks = (parks: ReadonlyArray<ParkStep>) =>
+const emitParks = (flow: string, parks: ReadonlyArray<Located & { readonly step: ParkStep }>) =>
   Arr.match(parks, {
     onEmpty: (): ReadonlyArray<string> => [],
     onNonEmpty: (some) => [
       "  parks: [",
       ...some.map(
-        (step) =>
-          `    { phase: ${printJson(step.park)}, within: ${printJson(step.within)}, until: ${emitUntil(step)} },`,
+        ({ path, step }) =>
+          `    { flow: ${printJson(flow)}, node: ${printJson(path)}, phase: ${printJson(step.park)}, within: ${printJson(step.within)}, until: ${emitUntil(step)} },`,
       ),
       "  ],",
     ],
   });
 
+// Where the flow's work comes from: its sources, or, for a flow a person
+// starts, none, and the item lookup its subject gives.
 const emitTrigger = (document: FlowDocument) => {
   if (document.start === true) {
     return ["  start: true,"];
@@ -5348,7 +5417,7 @@ const emitTrigger = (document: FlowDocument) => {
       `    ${emitSource(source)},`,
     ]),
     "  ],",
-    ...emitParks(parksIn(document.steps)),
+    ...emitParks(document.flow, parksLocated(document.steps)),
   ];
 };
 
@@ -5818,6 +5887,7 @@ const emit = (
     library,
     inRepeat: false,
     passing: passingOf(document),
+    flow: document.flow,
   };
 
   const tellsPullRequest = Option.exists(Record.get(subjectsByName, document.subject), (found) => {
@@ -6251,6 +6321,7 @@ export const emitMoleculeSteps = (
       library,
       inRepeat: false,
       passing: NO_PASSING,
+      flow: "",
     },
     steps,
     "steps",
