@@ -53,7 +53,7 @@ export const MoleculeManifest = Schema.Struct({
 export type MoleculeManifest = typeof MoleculeManifest.Type;
 
 const MoleculeName = Schema.String.pipe(
-  Schema.check(Schema.isPattern(/^[A-Za-z0-9][\w.-]*$/, { message: "must be a molecule name" })),
+  Schema.check(Schema.isPattern(/^[a-z0-9][a-z0-9_.-]*$/, { message: "must be a molecule name" })),
 );
 
 // What chernabog reads of a recipe package's package.json. A package may

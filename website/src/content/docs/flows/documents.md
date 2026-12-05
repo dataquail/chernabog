@@ -442,11 +442,11 @@ A document that names a block, source, outcome or stage that isn't there is refu
 
 ## Molecules
 
-A molecule is a document that composes blocks, and other molecules, into a widget with one job, such as publishing the agent's change, and comes back with one of its outcomes for the flow to route (ADR 25). A flow document uses one by name, as it uses a block:
+A molecule is a document that composes blocks, and other molecules, into a widget with one job, such as publishing the agent's change, and comes back with one of its outcomes for the flow to route (ADR 25). A flow document uses one as it uses a block, naming its package and the major it was written against:
 
 ```yaml
 - id: attempt
-  use: implement.attempt
+  use: "@chernabog/recipes/implement.attempt@0"
   in: { issue: trigger.issue, queued: trigger.queued, branch: claim.branch, base: claim.base }
   on:
     questions:
@@ -476,16 +476,24 @@ The steps after a molecule's call read the one outcome it leaves unrouted from t
 
 The generated flow narrows the call's output to that outcome behind a guard. Failure context that every outcome carries is set before the branches, and the rest of it once the guard has passed. The plan draws the outcome as a branch with no steps of its own, from which the flow goes on. A call to a block, rather than a molecule, never narrows: its output isn't one per outcome. With two outcomes unrouted, or a branch that may fall through, route each outcome as before.
 
-A molecule comes from one of two places:
+A molecule comes from one of two places, and its name says which:
 
-- the repo's own `.chernabog/molecules/<name>.yaml`;
-- a package `.chernabog/package.json` depends on that lists it under `chernabog.molecules` ([recipe packages](/chernabog/recipes/packages/#molecules)). `@chernabog/recipes` ships `implement.attempt` and `change.publish`, with the implement organism over them in `documents/implement.yaml`.
+- `<package>/<molecule>@<major>`, such as `acme-ci/change.publish@2`: a package that lists it under `chernabog.molecules` ([recipe packages](/chernabog/recipes/packages/#molecules)), at that major. The YAML is the only place a major is written. `@chernabog/recipes` ships `implement.attempt` and `change.publish`, with the implement organism over them in `documents/implement.yaml`.
+- `./<molecule>`, such as `./deploy.smoke`: the repo's own `.chernabog/molecules/`. Inside a package's molecule, `./<molecule>` is a molecule of the same package at the same version, as `implement.attempt` uses `./change.publish`.
 
-Two molecules of one name, the repo's and a package's or two packages', are refused, naming both files.
+So a package's molecule and the repo's never share a name, nor two packages'. Two files a flow would use by one name, two of the repo's own, are refused, naming both.
 
 `chernabog recipes compile` compiles the molecules a document reaches, nested ones too, then the document. It writes each molecule's module to `.chernabog/flows/molecules/<name>.ts`, which the flow file imports. A problem in a molecule is reported at its line in the molecule's file, a type problem included. A flow is out of date when one of its molecules' modules is. Compiling one document that changes a module several flows share compiles the other documents that import it too, and says why. A module a flow file with no document imports counts as used. A compile of every document, all without problems, removes the modules no flow uses any more, but only files it generated.
 
-A molecule never ends a run, parks, says what an error means or loops: its caller does. The flow's plan carries each molecule's plan, and its hash covers them, so a change to a molecule is a new plan of each flow that uses it. A run records a step inside a molecule under its call, `attempt/published/gate`. The dashboard draws a step that uses a molecule as one box, in the state the molecule came back in, with a toggle that opens it into a frame of the molecule's steps; a run's page opens it while the run is in it or failed in it, so the step it's at shows.
+### Majors
+
+A molecule's package releases fixes with semver, and a flow names the major it was written against. One flow may use several majors of one molecule, so a team moves its call sites to a new major one at a time. On different branches they coexist; on one path they would take the same step names, which is refused, as any two uses of a block on one path are. A `0` major is everything before `1.0.0`.
+
+The flow's plan records each molecule it reaches, at each major: the version it resolved to, a hash of its contract (its inputs and their types, its outcomes, what each leaves to do, the subjects it suits, what it raises and its step names) and a hash of its body (its steps, and the body hashes of the molecules it uses). The plan's hash covers the flow and those body hashes, so a fix to a molecule is a new plan of exactly the flows that use it, which `chernabog trust` shows before the daemon runs it, and a release that changes no body is the same plan. Chernabog keeps each plan once, by its hash, so a plan it already has goes on naming the version and contract hash of the first release it saw with that body; `.chernabog/bun.lock` says which release a flow compiles from now.
+
+A contract may grow within a major, never break. A new outcome a caller needn't route, an error it no longer raises, or a new description grows it. A new input, an input of another type, an outcome gone or one a caller must now route, a new error, new step names, or something new it leaves to do breaks it, and a change like that is released as a new major.
+
+A molecule never ends a run, parks, says what an error means or loops: its caller does. A run records a step inside a molecule under its call, `attempt/published/gate`. The dashboard draws a step that uses a molecule as one box, in the state the molecule came back in, with a toggle that opens it into a frame of the molecule's steps; a run's page opens it while the run is in it or failed in it, so the step it's at shows.
 
 ## Compiling
 

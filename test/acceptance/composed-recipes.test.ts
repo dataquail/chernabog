@@ -425,7 +425,10 @@ const ORGANISM = readFileSync(
 describe("chernabog recipes compile, over molecules from a package", () => {
   let sandbox: Sandbox;
   const dir = () => join(sandbox.checkout, ".chernabog");
-  const molecule = (name: string) => join(dir(), "flows", "molecules", `${name}.ts`);
+
+  // A module of @chernabog/recipes' molecule, at the major the organism names.
+  const molecule = (name: string) =>
+    join(dir(), "flows", "molecules", `@chernabog+recipes+${name}@0.ts`);
 
   // bun in .chernabog/, as a person runs it there; never synchronously, as
   // this process serves the registry it installs from.
@@ -458,10 +461,10 @@ describe("chernabog recipes compile, over molecules from a package", () => {
     expect(output).toContain(".chernabog/flows/composed-implement.ts: written");
     expect(code).toBe(0);
     expect(readFileSync(molecule("implement.attempt"), "utf8")).toStartWith(
-      "// Generated from the molecule implement.attempt",
+      "// Generated from the molecule @chernabog/recipes/implement.attempt@0",
     );
     expect(readFileSync(molecule("change.publish"), "utf8")).toStartWith(
-      "// Generated from the molecule change.publish",
+      "// Generated from the molecule @chernabog/recipes/change.publish@0",
     );
 
     const current = await sandbox.runCli(["recipes", "compile", "--check"]);
@@ -491,7 +494,7 @@ describe("chernabog recipes compile, over molecules from a package", () => {
     const { code, output } = await sandbox.runCli(["recipes", "compile"]);
 
     expect(output).toContain(
-      ".chernabog/flows/molecules/implement.attempt.ts: removed, as no flow uses it",
+      ".chernabog/flows/molecules/@chernabog+recipes+implement.attempt@0.ts: removed, as no flow uses it",
     );
     expect(code).toBe(0);
     expect(existsSync(molecule("implement.attempt"))).toBe(false);

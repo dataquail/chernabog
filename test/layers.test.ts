@@ -21,10 +21,26 @@ import { effect } from "./effect-test.ts";
 const documentOf = (source: string) =>
   Result.getOrThrow(Compose.read(Schema.decodeUnknownSync(Schema.Json)(YAML.parse(source))));
 
-const moleculeOf = (source: string) =>
-  Schema.decodeUnknownSync(Molecules.MoleculeDocument)(
+// The package the molecules in packages/recipes/molecules/ are from, at the
+// major the organism names them by.
+const RECIPES = {
+  kind: "package",
+  package: "@chernabog/recipes",
+  major: 0,
+  version: "0.8.0",
+} as const;
+
+const ATTEMPT = "@chernabog/recipes/implement.attempt@0";
+
+const PUBLISH = "@chernabog/recipes/change.publish@0";
+
+// A molecule of that package.
+const moleculeOf = (source: string) => ({
+  document: Schema.decodeUnknownSync(Molecules.MoleculeDocument)(
     Schema.decodeUnknownSync(Schema.Json)(YAML.parse(source)),
-  );
+  ),
+  scope: RECIPES,
+});
 
 // The layers as @chernabog/recipes holds them: each molecule's source, and
 // the organism's, in documents/.
@@ -44,7 +60,11 @@ const layers = Effect.gen(function* () {
   return { molecules, organism };
 });
 
-type Layers = Effect.Success<typeof layers>;
+// The layers, and, in place of @chernabog/recipes' molecules, the molecule
+// sources a compile is given.
+type Layers = Effect.Success<typeof layers> & {
+  readonly placed?: ReadonlyArray<Molecules.MoleculeSource>;
+};
 
 const jsonOf = (source: string) => Schema.decodeUnknownSync(Schema.Json)(YAML.parse(source));
 
@@ -53,10 +73,13 @@ const jsonOf = (source: string) => Schema.decodeUnknownSync(Schema.Json)(YAML.pa
 const compiled = (sources: Layers) =>
   Molecules.compileFlow({
     document: jsonOf(sources.organism),
-    molecules: sources.molecules.map((source, index) => ({
-      origin: `molecules/${index}.yaml`,
-      contents: jsonOf(source),
-    })),
+    molecules:
+      sources.placed ??
+      sources.molecules.map((source, index) => ({
+        origin: `molecules/${index}.yaml`,
+        contents: jsonOf(source),
+        scope: RECIPES,
+      })),
   });
 
 // What compiling these molecules, then this organism over them, says is wrong.
@@ -103,6 +126,30 @@ const writtenFrom = (sources: Layers) =>
 
 const written = Effect.flatMap(layers, writtenFrom);
 
+// What TypeScript says of written files, with the repo's settings.
+const typeProblemsOf = (files: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const root = yield* path.fromFileUrl(new URL("..", import.meta.url));
+
+    const options = ts.parseJsonConfigFileContent(
+      ts.readConfigFile(path.join(root, "tsconfig.json"), (file) => ts.sys.readFile(file)).config,
+      ts.sys,
+      root,
+    ).options;
+
+    const program = ts.createProgram([...files], { ...options, noEmit: true });
+
+    return files.flatMap((file) =>
+      ts
+        .getPreEmitDiagnostics(program, program.getSourceFile(file))
+        .map(
+          (diagnostic) =>
+            `${file.split("/").slice(-2).join("/")}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")}`,
+        ),
+    );
+  });
+
 const loadedFrom = (sources: Layers) =>
   Effect.gen(function* () {
     const { file } = yield* writtenFrom(sources);
@@ -146,7 +193,7 @@ const overCiRound = (sources: Layers, failure: string) => ({
           in: { pr: attempt.pr.number, round: round }
 `,
     `        - id: checks
-          use: ci.round
+          use: "@chernabog/recipes/ci.round@0"
           in: { pr: attempt.pr.number, round: round }
 ${failure.replace(/^ {10}/gm, "  ")}`,
   ),
@@ -174,28 +221,8 @@ describe("the implement organism over molecules", () => {
     () =>
       Effect.gen(function* () {
         const { files } = yield* written;
-        const path = yield* Path.Path;
-        const root = yield* path.fromFileUrl(new URL("..", import.meta.url));
 
-        const options = ts.parseJsonConfigFileContent(
-          ts.readConfigFile(path.join(root, "tsconfig.json"), (file) => ts.sys.readFile(file))
-            .config,
-          ts.sys,
-          root,
-        ).options;
-
-        const program = ts.createProgram(files, { ...options, noEmit: true });
-
-        const said = files.flatMap((file) =>
-          ts
-            .getPreEmitDiagnostics(program, program.getSourceFile(file))
-            .map(
-              (diagnostic) =>
-                `${file.split("/").slice(-2).join("/")}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")}`,
-            ),
-        );
-
-        expect(said).toEqual([]);
+        expect(yield* typeProblemsOf(files)).toEqual([]);
       }),
     120_000,
   );
@@ -236,7 +263,7 @@ input: { issue: IssueNumber }
 outcomes: { done: nothing }
 steps:
   - id: b
-    use: bad.b
+    use: ./bad.b
     in: { issue: input.issue }
   - return: done
 ---
@@ -246,7 +273,7 @@ input: { issue: IssueNumber }
 outcomes: { done: nothing }
 steps:
   - id: a
-    use: bad.a
+    use: ./bad.a
     in: { issue: input.issue }
   - return: done
 `;
@@ -258,7 +285,7 @@ steps:
         "pr.awaitReady parks, and only an organism parks",
       );
       expect(problemsOf(sources, loops.split("---"))).toContain(
-        "molecules can't use themselves: bad.a → bad.b → bad.a",
+        "molecules can't use themselves: @chernabog/recipes/bad.a@0 → @chernabog/recipes/bad.b@0 → @chernabog/recipes/bad.a@0",
       );
     }),
   );
@@ -279,18 +306,19 @@ steps:
   - return: done
 `;
 
-      expect(problemsOf(sources, [named("gate.local")])).toContain(
-        "gate.local: is a block's name: name the molecule another way",
-      );
       expect(problemsOf(sources, [named("change.publish")])).toContain(
-        "change.publish: is another molecule's name too",
+        `${PUBLISH}: is another molecule's name too`,
       );
       expect(problemsOf(sources, [named("change/publish")])).toContain(
-        "change/publish: names a file, so it can't hold a /",
+        "@chernabog/recipes/change/publish@0: must be a molecule name: a lowercase letter or digit, then lowercase letters, digits, ., _ and -",
       );
-      expect(problemsOf(sources, [named("change-publish")])).toContain(
-        "change-publish: reads as change.publish once it is a name in code",
+      // Its module's file would be another's on a file system that ignores case.
+      expect(problemsOf(sources, [named("Change.publish")])).toContain(
+        "@chernabog/recipes/Change.publish@0: must be a molecule name: a lowercase letter",
       );
+      // A flow names a molecule by its package, so an atom's name, or one
+      // that reads as another once it is code, is no clash.
+      expect(problemsOf(sources, [named("gate.local"), named("change-publish")])).toBe("");
     }),
   );
 
@@ -308,7 +336,9 @@ steps:
       const without = Compose.check(documentOf(sources.organism)).map((problem) => problem.message);
 
       expect(
-        without.some((message) => message.startsWith("no block named implement.attempt")),
+        without.some((message) =>
+          message.startsWith("no molecule named implement.attempt in @chernabog/recipes@0"),
+        ),
       ).toBe(true);
       expect(Compose.check(documentOf(sources.organism), [], Molecules.libraryOf(modules))).toEqual(
         [],
@@ -329,7 +359,11 @@ steps:
   - return: nowhere
 `;
 
-      const source = (origin: string, text: string) => ({ origin, contents: jsonOf(text) });
+      const source = (origin: string, text: string) => ({
+        origin,
+        contents: jsonOf(text),
+        scope: RECIPES,
+      });
 
       const reached = Result.getOrThrow(
         Molecules.compileFlow({
@@ -343,23 +377,39 @@ steps:
 
       // The broken molecule no step reaches is never compiled.
       expect(reached.modules.map((each) => each.module)).toEqual([
-        "change.publish.ts",
-        "implement.attempt.ts",
+        "@chernabog+recipes+change.publish@0.ts",
+        "@chernabog+recipes+implement.attempt@0.ts",
       ]);
-      expect(reached.flow).toContain('from "./molecules/implement.attempt.ts"');
+      expect(reached.flow).toContain(
+        'from "./molecules/@chernabog+recipes+implement.attempt@0.ts"',
+      );
+
+      // The repo's own molecule of a package's name is another molecule.
+      const beside = Molecules.compileFlow({
+        document: jsonOf(sources.organism),
+        molecules: [
+          ...sources.molecules.map((text, index) => source(`m${index}.yaml`, text)),
+          {
+            origin: ".chernabog/molecules/change.publish.yaml",
+            contents: jsonOf(sources.molecules[0] ?? ""),
+          },
+        ],
+      });
+
+      expect(Result.isSuccess(beside)).toBe(true);
 
       const twice = Molecules.compileFlow({
         document: jsonOf(sources.organism),
         molecules: [
           ...sources.molecules.map((text, index) => source(`m${index}.yaml`, text)),
-          source(".chernabog/molecules/change.publish.yaml", sources.molecules[0] ?? ""),
+          source("again.yaml", sources.molecules[0] ?? ""),
         ],
       });
 
-      // Until names are scoped by package (#820), two of one name are refused.
+      // Two a flow would use by one name are refused.
       expect(
         Result.getFailure(twice).pipe(Option.map((found) => found.map((each) => each.origin))),
-      ).toEqual(Option.some(["m0.yaml", ".chernabog/molecules/change.publish.yaml"]));
+      ).toEqual(Option.some(["m0.yaml", "again.yaml"]));
 
       const broken = Molecules.compileFlow({
         document: jsonOf(sources.organism),
@@ -386,7 +436,7 @@ outcomes:
   handed: the hand-off
 steps:
   - id: attempt
-    use: implement.attempt
+    use: ./implement.attempt
     in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
     on:
       questions:
@@ -407,7 +457,9 @@ steps:
         Molecules.compileMolecules([...(yield* layers).molecules, handed].map(moleculeOf)),
       );
 
-      const contract = modules.find((each) => each.name === "attempt.handed")?.contract;
+      const contract = modules.find(
+        (each) => each.name === "@chernabog/recipes/attempt.handed@0",
+      )?.contract;
 
       // The hand-off is done only on the way out by handed; the questions are
       // left to ask on the way out by asked.
@@ -428,7 +480,7 @@ outcomes:
   opened: the change
 steps:
   - id: attempt
-    use: implement.attempt
+    use: ./implement.attempt
     in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
     on:
       questions:
@@ -452,7 +504,9 @@ steps:
         Molecules.compileMolecules([...(yield* layers).molecules, MAYBE_HANDED].map(moleculeOf)),
       );
 
-      const contract = modules.find((each) => each.name === "attempt.maybe")?.contract;
+      const contract = modules.find(
+        (each) => each.name === "@chernabog/recipes/attempt.maybe@0",
+      )?.contract;
 
       expect(contract?.closes).toEqual([]);
       expect(contract?.closesOn).toEqual({ asked: [], opened: [] });
@@ -472,7 +526,7 @@ outcomes:
   handed: the hand-off
 steps:
   - id: attempt
-    use: implement.attempt
+    use: ./implement.attempt
     in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
     on:
       questions:
@@ -499,7 +553,7 @@ outcomes:
   handed: the hand-off
 steps:
   - id: inner
-    use: attempt.handed
+    use: ./attempt.handed
     in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
     on:
       asked:
@@ -514,7 +568,10 @@ steps:
         Molecules.compileMolecules([...sources.molecules, handed, outer].map(moleculeOf)),
       );
 
-      expect(modules.find((each) => each.name === "attempt.outer")?.contract.closesOn).toEqual({
+      expect(
+        modules.find((each) => each.name === "@chernabog/recipes/attempt.outer@0")?.contract
+          .closesOn,
+      ).toEqual({
         asked: [],
         handed: ["hand-off"],
       });
@@ -546,7 +603,8 @@ steps:
     Effect.gen(function* () {
       const { plan } = yield* loaded;
 
-      expect(Object.keys(plan.molecules ?? {})).toEqual(["change.publish", "implement.attempt"]);
+      expect(Object.keys(plan.molecules ?? {})).toEqual([PUBLISH, ATTEMPT]);
+      expect(plan.molecules?.[PUBLISH]?.version).toBe("0.8.0");
 
       const open = Chart.mermaid(plan);
       const shut = Chart.mermaid(plan, { collapsed: ["attempt/published"] });
@@ -556,7 +614,7 @@ steps:
       expect(shut.nodes.has("attempt/published/gate")).toBe(false);
       expect(shut.nodes.has("attempt/published")).toBe(true);
       expect(shut.nodes.has("attempt/worktree")).toBe(true);
-      expect(shut.text).toContain('attempt_published_box[["change.publish · published"]]');
+      expect(shut.text).toContain(`attempt_published_box[["${PUBLISH} · published"]]`);
       expect(all.nodes.has("attempt/worktree")).toBe(false);
       expect(all.text).toContain("attempt_box -->|questions|");
       expect(all.text).toContain("attempt_box -->|opened|");
@@ -568,7 +626,7 @@ steps:
     }),
   );
 
-  effect("a plan's hash covers its molecules' plans", () =>
+  effect("a plan's hash covers its molecules' bodies", () =>
     Effect.gen(function* () {
       const sources = yield* layers;
 
@@ -609,7 +667,7 @@ steps:
         Molecules.compileMolecules((yield* layers).molecules.map(moleculeOf)),
       );
 
-      const attempt = modules.find((each) => each.name === "implement.attempt");
+      const attempt = modules.find((each) => each.name === ATTEMPT);
       const block = attempt?.contract;
 
       // What all its blocks suit: none of them leans on an issue's scope alone.
@@ -702,7 +760,7 @@ steps:
         .replace(
           "  - id: ci\n",
           `  - id: checked
-    use: pr.checked
+    use: "@chernabog/recipes/pr.checked@0"
     in: { pr: attempt.pr.number, round: attempt.pr.number }
     failure: { CiTimedOut: person }
     on:
@@ -743,7 +801,7 @@ outcomes:
   handed: the hand-off
 steps:
   - id: attempt
-    use: implement.attempt
+    use: "${ATTEMPT}"
     in: { issue: input.issue, queued: input.queued, branch: input.branch, base: input.base }
     on:
       questions:
@@ -761,7 +819,7 @@ steps:
         Molecules.compileMolecules([...sources.molecules, flat].map(moleculeOf)),
       );
 
-      const module = modules.find((each) => each.name === "attempt.flat");
+      const module = modules.find((each) => each.name === "@chernabog/recipes/attempt.flat@0");
 
       expect(module?.source).toContain('if (attempt.$outcome !== "opened")');
       expect(module?.contract.closesOn).toEqual({ asked: [], handed: ["hand-off"] });
@@ -778,7 +836,7 @@ steps:
       );
 
       expect(problemsOf({ ...sources, molecules: chosen }, [])).toContain(
-        "implement.attempt can come to opened, and this doesn't say what then",
+        `${ATTEMPT} can come to opened, and this doesn't say what then`,
       );
     }),
   );
@@ -796,7 +854,7 @@ steps:
 
       expect(fallsThrough).not.toBe(sources.organism);
       expect(problemsOf(sources, [], fallsThrough)).toContain(
-        "implement.attempt can come to opened, and this doesn't say what then",
+        `${ATTEMPT} can come to opened, and this doesn't say what then`,
       );
     }),
   );
@@ -852,7 +910,9 @@ steps:
           branches: [],
         },
       ],
-      molecules: { ship: [onCondition(merge("merged"))] },
+      molecules: {
+        ship: { version: "local", contract: "", body: "", steps: [onCondition(merge("merged"))] },
+      },
     });
 
     expect(chart.nodes.has("shipped/merged")).toBe(true);
@@ -911,12 +971,12 @@ steps:
 `;
 
         expect(problemsOf(sources, [says])).toContain(
-          "bad.says: steps[0].failure: a molecule says nothing of what an error means: its errors pass through it, and its organism says",
+          "@chernabog/recipes/bad.says@0: steps[0].failure: a molecule says nothing of what an error means: its errors pass through it, and its organism says",
         );
 
         const asked = Result.getOrThrow(
           Molecules.compileMolecules([...sources.molecules, passing].map(moleculeOf)),
-        ).find((each) => each.name === "asking");
+        ).find((each) => each.name === "@chernabog/recipes/asking@0");
 
         expect(asked?.contract.raises).toEqual(["NeedsHuman", "Skip", "StepFailed"]);
       }),
@@ -928,14 +988,14 @@ steps:
         Molecules.compileMolecules((yield* layers).molecules.map(moleculeOf)),
       );
 
-      expect(modules.find((each) => each.name === "change.publish")?.contract.raises).toEqual([
+      expect(modules.find((each) => each.name === PUBLISH)?.contract.raises).toEqual([
         "NeedsHuman",
         "NothingCommitted",
         "PushRejected",
         "Skip",
         "StepFailed",
       ]);
-      expect(modules.find((each) => each.name === "implement.attempt")?.contract.raises).toEqual([
+      expect(modules.find((each) => each.name === ATTEMPT)?.contract.raises).toEqual([
         "NeedsHuman",
         "NotFound",
         "NothingCommitted",
@@ -1015,15 +1075,17 @@ steps:
         const sources = yield* layers;
 
         const failing = sources.organism.replace(
-          "    use: implement.attempt\n",
-          "    use: implement.attempt\n    failure: { NeedsHuman: fail }\n",
+          `    use: "${ATTEMPT}"\n`,
+          `    use: "${ATTEMPT}"\n    failure: { NeedsHuman: fail }\n`,
         );
 
         const flow = (yield* loadedFrom({ ...sources, organism: failing })).default;
         const run = yield* observe(flow, "implement", leavesUncommitted, IMPLEMENT_WORK_ITEM);
 
         expect(run.status).toBe("failed");
-        expect(run.summary).toContain("implement.attempt/change.publish/branch.push");
+        expect(run.summary).toContain(
+          "@chernabog/recipes/implement.attempt@0/@chernabog/recipes/change.publish@0/branch.push",
+        );
       }),
     60_000,
   );
@@ -1122,4 +1184,304 @@ steps:
       60_000,
     );
   }
+});
+
+// The molecules of a package `acme-ci` at a major: @chernabog/recipes' own,
+// released there at `version`, with `change` made to their text.
+const acme = (
+  sources: Layers,
+  major: number,
+  version: string,
+  change: (text: string) => string = (text) => text,
+): ReadonlyArray<Molecules.MoleculeSource> =>
+  sources.molecules.map((text, index) => ({
+    origin: `acme-ci@${major}/molecules/${index}.yaml`,
+    contents: jsonOf(change(text)),
+    scope: { kind: "package", package: "acme-ci", major, version },
+  }));
+
+// The organism over acme-ci's implement.attempt at `major`.
+const attemptAt = (organism: string, major: number) =>
+  organism.replace(`use: "${ATTEMPT}"`, `use: acme-ci/implement.attempt@${major}`);
+
+// The organism with its main path on implement.attempt@3 and, where the claim
+// adopts a pull request, a branch of its own on implement.attempt@2 instead.
+// Its CI is the main path's, so the adopted branch no longer says what
+// CI that never settles means.
+const ADOPTED_STEPS =
+  /( {6}adopted:\n {8}as: adopted\n) {8}failure: \{ CiTimedOut: person \}\n( {8}steps:\n)[\s\S]*?( {2}- id: attempt\n)/;
+
+const onTwoMajors = (organism: string) =>
+  attemptAt(organism, 3).replace(
+    ADOPTED_STEPS,
+    `$1$2          - id: earlier
+            use: acme-ci/implement.attempt@2
+            in: { issue: trigger.issue, queued: trigger.queued, branch: claim.branch, base: claim.base }
+            on:
+              questions:
+                as: askedEarlier
+                steps:
+                  - id: toldEarlier
+                    use: issue.askClarification
+                    in: { issue: trigger.issue, outcome: askedEarlier.outcome, queued: trigger.queued }
+                    failure: { NeedsHuman: told }
+                  - end: needs-human
+                    reason: toldEarlier
+              opened:
+                as: earlierWork
+                steps:
+                  - id: handedEarlier
+                    use: issue.handOff
+                    in: { issue: trigger.issue, pr: earlierWork.pr, outcome: earlierWork.outcome }
+                  - end: done
+                    summary: handedEarlier
+$3`,
+  );
+
+describe("molecules at majors (ADR 25, decision 7)", () => {
+  effect(
+    "two majors of a molecule on different branches compile, type-check, run and chart",
+    () =>
+      Effect.gen(function* () {
+        const sources = yield* layers;
+
+        const both: Layers = {
+          ...sources,
+          organism: onTwoMajors(sources.organism),
+          placed: [...acme(sources, 2, "2.4.0"), ...acme(sources, 3, "3.0.1")],
+        };
+
+        expect(onTwoMajors(sources.organism)).toContain("acme-ci/implement.attempt@2");
+
+        const flow = Result.getOrThrow(compiled(both));
+
+        expect(flow.modules.map((each) => each.module)).toEqual([
+          "acme-ci+change.publish@2.ts",
+          "acme-ci+implement.attempt@2.ts",
+          "acme-ci+change.publish@3.ts",
+          "acme-ci+implement.attempt@3.ts",
+        ]);
+
+        const { files } = yield* writtenFrom(both);
+
+        expect(yield* typeProblemsOf(files)).toEqual([]);
+
+        const { default: overBoth, plan } = yield* loadedFrom(both);
+
+        expect(
+          Object.entries(plan.molecules ?? {}).map(([name, each]) => [name, each.version]),
+        ).toEqual([
+          ["acme-ci/change.publish@2", "2.4.0"],
+          ["acme-ci/change.publish@3", "3.0.1"],
+          ["acme-ci/implement.attempt@2", "2.4.0"],
+          ["acme-ci/implement.attempt@3", "3.0.1"],
+        ]);
+
+        // Each branch's call opens into its own major's steps.
+        const chart = Chart.mermaid(plan);
+
+        expect(chart.nodes.has("attempt/published/gate")).toBe(true);
+        expect(chart.nodes.has("earlier/published/gate")).toBe(true);
+
+        const visited: Array<string> = [];
+
+        const run = yield* observe(
+          overBoth,
+          "implement",
+          () => queued(),
+          IMPLEMENT_WORK_ITEM,
+          void 0,
+          {},
+          (each) =>
+            readRunHistoryHandler({ runId: each.id }).pipe(
+              Effect.orDie,
+              Effect.map((history) => {
+                for (const visit of history.nodes ?? []) {
+                  visited.push(visit.node.id);
+                }
+              }),
+            ),
+        );
+
+        expect(run.status).toBe("done");
+        expect(visited).toContain("attempt/published/gate");
+      }),
+    120_000,
+  );
+
+  effect("on one path, two majors of a molecule take the same step names, and are refused", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      const onePath = attemptAt(sources.organism, 3).replace(
+        "  - id: attempt\n",
+        `  - id: earlier
+    use: acme-ci/implement.attempt@2
+    in: { issue: trigger.issue, queued: trigger.queued, branch: claim.branch, base: claim.base }
+    on:
+      questions:
+        steps:
+          - end: needs-human
+            reason: earlier
+  - id: attempt
+`,
+      );
+
+      const refused = compiled({
+        ...sources,
+        organism: onePath,
+        placed: [...acme(sources, 2, "2.4.0"), ...acme(sources, 3, "3.0.1")],
+      });
+
+      expect(
+        Result.getFailure(refused).pipe(
+          Option.map((problems) => problems.map((problem) => problem.message).join("\n")),
+          Option.getOrElse(() => ""),
+        ),
+      ).toContain(
+        "acme-ci/implement.attempt@3 runs on one path with acme-ci/implement.attempt@2, and their step names would collide",
+      );
+    }),
+  );
+
+  effect("a body-only fix changes the plan hash of exactly the flows that use it", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      // Two flows: one over acme-ci@2, one over @chernabog/recipes.
+      const hashes = (acmeMolecules: ReadonlyArray<Molecules.MoleculeSource>) => {
+        const placed = [
+          ...acmeMolecules,
+          ...sources.molecules.map((text, index) => ({
+            origin: `molecules/${index}.yaml`,
+            contents: jsonOf(text),
+            scope: RECIPES,
+          })),
+        ];
+
+        const hashOf = (organism: string) =>
+          Result.getOrThrow(
+            Result.map(
+              Molecules.compileFlow({ document: jsonOf(organism), molecules: placed }),
+              (each) => each.flow,
+            ),
+          );
+
+        return {
+          acme: hashOf(attemptAt(sources.organism, 2)).match(/"hash":"(\w+)"/)?.[1],
+          recipes: hashOf(sources.organism).match(/"hash":"(\w+)"/)?.[1],
+        };
+      };
+
+      const before = hashes(acme(sources, 2, "2.0.0"));
+
+      // A release that changes no body is the same plan.
+      expect(hashes(acme(sources, 2, "2.0.1"))).toEqual(before);
+
+      const fixed = hashes(
+        acme(sources, 2, "2.1.0", (text) => text.replace("id: gate", "id: checked")),
+      );
+
+      expect(fixed.acme).not.toBe(before.acme);
+      expect(fixed.recipes).toBe(before.recipes);
+    }),
+  );
+
+  effect("a contract changed within a major fails the compile, naming the change", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+      const organism = jsonOf(attemptAt(sources.organism, 2));
+
+      const first = Result.getOrThrow(
+        Molecules.compileFlow({ document: organism, molecules: acme(sources, 2, "2.0.0") }),
+      );
+
+      expect(Object.keys(first.contracts)).toEqual([
+        "acme-ci/change.publish@2",
+        "acme-ci/implement.attempt@2",
+      ]);
+      expect(first.notices).toEqual([]);
+
+      const PUBLISHED = "acme-ci/change.publish@2";
+
+      const recorded = (
+        change: (contract: Molecules.RecordedContract) => Molecules.RecordedContract,
+      ) => ({
+        ...first.contracts,
+        [PUBLISHED]: {
+          version: "2.0.0",
+          contract: change(first.contracts[PUBLISHED].contract),
+        },
+      });
+
+      // As if 2.0.0 had an outcome, and raised less, than 2.1.0 has.
+      const broken = Molecules.compileFlow({
+        document: organism,
+        molecules: acme(sources, 2, "2.1.0"),
+        recorded: recorded((contract) => ({
+          ...contract,
+          outcomes: { ...contract.outcomes, closed: "the pull request was closed" },
+          raises: contract.raises.filter((error) => error !== "PushRejected"),
+        })),
+      });
+
+      expect(Result.getFailure(broken)).toEqual(
+        Option.some([
+          {
+            origin: "acme-ci@2/molecules/0.yaml",
+            path: "molecule",
+            message:
+              "acme-ci/change.publish@2 changed its contract within major 2, from 2.0.0 to 2.1.0: outcome closed removed; it raises PushRejected, which its callers must say the meaning of. A change like this is released as major 3",
+          },
+        ]),
+      );
+
+      // What only grows it compiles, and is said.
+      const grown = Result.getOrThrow(
+        Molecules.compileFlow({
+          document: organism,
+          molecules: acme(sources, 2, "2.1.0"),
+          recorded: recorded((contract) => ({ ...contract, about: "an older description" })),
+        }),
+      );
+
+      expect(grown.notices.map((each) => each.message)).toEqual([
+        "acme-ci/change.publish@2 grew its contract, from 2.0.0 to 2.1.0: it is described differently",
+      ]);
+    }),
+  );
+
+  test("a flow names a molecule by its package and major, or ./ for the repo's own", () => {
+    expect(Molecules.parseReference("acme-ci/change.publish@2")).toEqual(
+      Option.some({ kind: "package", package: "acme-ci", molecule: "change.publish", major: 2 }),
+    );
+    expect(Molecules.parseReference("@chernabog/recipes/implement.attempt@0")).toEqual(
+      Option.some({
+        kind: "package",
+        package: "@chernabog/recipes",
+        molecule: "implement.attempt",
+        major: 0,
+      }),
+    );
+    expect(Molecules.parseReference("./change.publish")).toEqual(
+      Option.some({ kind: "local", molecule: "change.publish" }),
+    );
+    expect(Molecules.parseReference("acme-ci/change.publish")).toEqual(Option.none());
+    expect(Molecules.parseReference("acme-ci/change.publish@^2")).toEqual(Option.none());
+    expect(Molecules.parseReference("ci.await")).toEqual(Option.none());
+    expect(
+      Molecules.aliasesNamed([
+        "acme-ci/change.publish@3",
+        "./mine",
+        "acme-ci/ci.round@2",
+        "acme-ci/change.publish@3",
+        "gate.local",
+      ]),
+    ).toEqual(["acme-ci@2", "acme-ci@3"]);
+  });
+
+  test("a molecule's import is one no other name spells", () => {
+    expect(Compose.moleculeImport("a-b/c@1")).not.toBe(Compose.moleculeImport("a_b/c@1"));
+    expect(Compose.moleculeImport("./a.b")).not.toBe(Compose.moleculeImport("./a_b"));
+  });
 });

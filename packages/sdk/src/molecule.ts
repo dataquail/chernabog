@@ -22,12 +22,12 @@ import * as Schema from "effect/Schema";
 import type { Contract } from "./block.ts";
 import {
   blockNamed,
+  type Branch,
   catalogueLines,
   checkMolecule,
   emitMoleculeSteps,
   type FlowDocument,
   generate,
-  inCatalogue,
   isForEach,
   isRepeat,
   isReturn,
@@ -35,7 +35,6 @@ import {
   isUse,
   type Library,
   type Molecule,
-  moleculeImport,
   NO_MOLECULES,
   phaseGaps as composePhaseGaps,
   planOfSteps,
@@ -49,6 +48,32 @@ import {
   usesOf,
   type UseStep,
 } from "./compose.ts";
+import {
+  bodyHash,
+  contractChanges,
+  contractHash,
+  type RecordedContract,
+  recordOf,
+} from "./molecule-contract.ts";
+import {
+  aliasesNamed,
+  isMoleculeName,
+  keyOf,
+  LOCAL,
+  moduleFileOf,
+  type MoleculeScope,
+  resolveIn,
+} from "./molecule-reference.ts";
+
+export { contractChanges, type RecordedContract } from "./molecule-contract.ts";
+export {
+  aliasesNamed,
+  aliasOf,
+  keyOf,
+  type MoleculeReference,
+  type MoleculeScope,
+  parseReference,
+} from "./molecule-reference.ts";
 
 export const MoleculeDocument = Schema.Struct({
   molecule: Schema.String,
@@ -66,59 +91,110 @@ export type MoleculeDocument = typeof MoleculeDocument.Type;
 
 const decodeMolecule = Schema.decodeUnknownResult(MoleculeDocument);
 
+// A molecule's document and where it is from: the repo, or a package at a
+// major (ADR 25, decision 7).
+export type PlacedMolecule = {
+  readonly document: MoleculeDocument;
+  readonly scope: MoleculeScope;
+};
+
+// One of the repo's own molecules, in .chernabog/molecules/.
+export const local = (document: MoleculeDocument): PlacedMolecule => ({ document, scope: LOCAL });
+
 // A molecule's compile: what its organism's compile uses it by (its
-// contract, the atoms it reaches, its module and its plan), its name, and the
-// module's source.
+// contract, the atoms it reaches, its module, its plan and hashes), the name
+// a flow uses it by, where it is from, its contract as a compile records it,
+// and the module's source.
 export type CompiledMolecule = Molecule & {
   readonly name: string;
+  readonly scope: MoleculeScope;
+  readonly record: RecordedContract;
   readonly source: string;
 };
+
+// The steps with each use of a sibling (`./name`) named as a flow names it:
+// in a package's molecule, the package's at its major.
+const resolveSteps = (scope: MoleculeScope, steps: ReadonlyArray<Step>): ReadonlyArray<Step> =>
+  steps.map((step): Step => {
+    const branched = <S extends { readonly on?: { readonly [outcome: string]: Branch } }>(
+      call: S,
+    ): S =>
+      Option.match(Option.fromUndefinedOr(call.on), {
+        onNone: () => call,
+        onSome: (on) => ({
+          ...call,
+          on: Record.map(on, (branch) => ({ ...branch, steps: resolveSteps(scope, branch.steps) })),
+        }),
+      });
+
+    if (isUse(step)) {
+      return branched({ ...step, use: resolveIn(scope, step.use) });
+    }
+
+    if (isStage(step)) {
+      return branched(step);
+    }
+
+    if (isRepeat(step)) {
+      return { ...step, repeat: { ...step.repeat, steps: resolveSteps(scope, step.repeat.steps) } };
+    }
+
+    if (isForEach(step)) {
+      return { ...step, steps: resolveSteps(scope, step.steps) };
+    }
+
+    return step;
+  });
+
+// A molecule as a compile goes by it: the name a flow uses it by, and its
+// document with each use of a sibling named so too.
+type Keyed = PlacedMolecule & { readonly key: string };
+
+const keyed = (placed: PlacedMolecule): Keyed => ({
+  key: keyOf(placed.scope, placed.document.molecule),
+  scope: placed.scope,
+  document: {
+    ...placed.document,
+    steps: resolveSteps(placed.scope, placed.document.steps),
+  },
+});
 
 // The compiled molecules, by name, as an organism's check, plan and generate
 // take them.
 export const libraryOf = (compiled: ReadonlyArray<CompiledMolecule>): Library =>
   Record.fromEntries(compiled.map((each) => [each.name, each]));
 
-// What is wrong with the molecules' names: an organism uses a molecule by its
-// name, as it does a block, and its module and import are named from it, so
-// a name is one no block or other molecule has, makes a file name, and stays
-// apart from the rest once spelled as an import.
-const misnamed = (documents: ReadonlyArray<MoleculeDocument>): ReadonlyArray<Problem> =>
-  documents.flatMap((document, index) => {
-    const name = document.molecule;
-    const earlier = documents.slice(0, index).map((each) => each.molecule);
-
-    const clash = earlier.find(
-      (each) => each !== name && moleculeImport(each) === moleculeImport(name),
-    );
+// What is wrong with the molecules' names: a flow uses a molecule by its
+// package, its name and its major, and its module is named from that, so a
+// name is one a reference can hold, and no two molecules of one scope share
+// one.
+const misnamed = (molecules: ReadonlyArray<Keyed>): ReadonlyArray<Problem> =>
+  molecules.flatMap((molecule, index) => {
+    const earlier = molecules.slice(0, index).map((each) => each.key);
 
     return [
-      ...Arr.filter(["is a block's name: name the molecule another way"], () => inCatalogue(name)),
-      ...Arr.filter(["is another molecule's name too"], () => earlier.includes(name)),
-      ...Arr.filter(["names a file, so it can't hold a /"], () => name.includes("/")),
-      ...Option.toArray(
-        Option.map(
-          Option.fromUndefinedOr(clash),
-          (other) => `reads as ${other} once it is a name in code: name one of them another way`,
-        ),
+      ...Arr.filter(
+        [
+          "must be a molecule name: a lowercase letter or digit, then lowercase letters, digits, ., _ and -",
+        ],
+        () => !isMoleculeName(molecule.document.molecule),
       ),
-    ].map((message) => ({ path: name, message }));
+      ...Arr.filter(["is another molecule's name too"], () => earlier.includes(molecule.key)),
+    ].map((message) => ({ path: molecule.key, message }));
   });
 
 // The molecules a molecule uses, and so must compile first.
-const molecularUses = (
-  document: MoleculeDocument,
-  named: ReadonlySet<string>,
-): ReadonlyArray<string> => usesOf(document.steps).filter((name) => named.has(name));
+const molecularUses = (molecule: Keyed, named: ReadonlySet<string>): ReadonlyArray<string> =>
+  usesOf(molecule.document.steps).filter((name) => named.has(name));
 
 // The molecules in an order each compiles after those it uses, or the cycle
 // that makes that impossible: molecules are a DAG (ADR 25, decision 3).
 const ordered = (
-  documents: ReadonlyArray<MoleculeDocument>,
-): Result.Result<ReadonlyArray<MoleculeDocument>, ReadonlyArray<Problem>> => {
-  const byName = new Map(documents.map((document) => [document.molecule, document]));
+  molecules: ReadonlyArray<Keyed>,
+): Result.Result<ReadonlyArray<Keyed>, ReadonlyArray<Problem>> => {
+  const byName = new Map(molecules.map((molecule) => [molecule.key, molecule]));
   const names = new Set(byName.keys());
-  const done: Array<MoleculeDocument> = [];
+  const done: Array<Keyed> = [];
   const placed = new Set<string>();
 
   const visit = (name: string, path: ReadonlyArray<string>): Option.Option<Problem> => {
@@ -133,8 +209,8 @@ const ordered = (
       });
     }
 
-    return Option.flatMap(Option.fromUndefinedOr(byName.get(name)), (document) => {
-      for (const used of molecularUses(document, names)) {
+    return Option.flatMap(Option.fromUndefinedOr(byName.get(name)), (molecule) => {
+      for (const used of molecularUses(molecule, names)) {
         const problem = visit(used, [...path, name]);
 
         if (Option.isSome(problem)) {
@@ -143,13 +219,13 @@ const ordered = (
       }
 
       placed.add(name);
-      done.push(document);
+      done.push(molecule);
 
       return Option.none<Problem>();
     });
   };
 
-  const problems = documents.flatMap((document) => Option.toArray(visit(document.molecule, [])));
+  const problems = molecules.flatMap((molecule) => Option.toArray(visit(molecule.key, [])));
 
   return Option.match(
     Option.liftPredicate(problems, (found) => found.length > 0),
@@ -337,6 +413,7 @@ const doneOnEvery = (exits: ReadonlyArray<Exit>) =>
 // each means (ADR 25, decision 2).
 const inferContract = (
   library: Library,
+  key: string,
   document: MoleculeDocument,
   outcomes: ReadonlyArray<string>,
 ): Contract => {
@@ -371,7 +448,7 @@ const inferContract = (
   const owing = outcomes.filter((outcome) => (opensOn[outcome] ?? []).length > 0);
 
   return {
-    name: document.molecule,
+    name: key,
     about: document.about,
     raises: unique(blocks.flatMap((block) => block.raises)).toSorted(),
     inputKinds: document.input,
@@ -420,7 +497,12 @@ const atomsOf = (library: Library, steps: ReadonlyArray<Step>): ReadonlyArray<st
 
 // The type of each input, from the inputs of the blocks it is wired into: a
 // molecule declares no types, and `tsc` holds every use of it to agree.
-const inputTypes = (document: MoleculeDocument): Result.Result<string, ReadonlyArray<Problem>> => {
+const inputTypes = (
+  document: MoleculeDocument,
+): Result.Result<
+  { readonly type: string; readonly fields: { readonly [input: string]: string } },
+  ReadonlyArray<Problem>
+> => {
   const wired = useSteps(document.steps).flatMap((step) =>
     Object.entries(step.in ?? {}).flatMap(([key, reference]) =>
       Option.toArray(
@@ -448,9 +530,10 @@ const inputTypes = (document: MoleculeDocument): Result.Result<string, ReadonlyA
     Option.liftPredicate(unused, (found) => found.length > 0),
     {
       onNone: () =>
-        Result.succeed(
-          `{ ${fields.map((field) => `readonly ${printJson(field.name)}: ${field.type}`).join("; ")} }`,
-        ),
+        Result.succeed({
+          type: `{ ${fields.map((field) => `readonly ${printJson(field.name)}: ${field.type}`).join("; ")} }`,
+          fields: Record.fromEntries(fields.map((field) => [field.name, field.type])),
+        }),
       onSome: (found) =>
         Result.fail(
           found.map((field) => ({
@@ -463,9 +546,13 @@ const inputTypes = (document: MoleculeDocument): Result.Result<string, ReadonlyA
   );
 };
 
-const moduleOf = (name: string) => `${name}.ts`;
-
-const emitModule = (library: Library, document: MoleculeDocument, types: string, sdk: string) => {
+const emitModule = (
+  library: Library,
+  key: string,
+  document: MoleculeDocument,
+  types: string,
+  sdk: string,
+) => {
   // A molecule's module sits beside those of the molecules it uses.
   const lines = catalogueLines(
     library,
@@ -476,7 +563,7 @@ const emitModule = (library: Library, document: MoleculeDocument, types: string,
   const body = emitMoleculeSteps(document.steps, "    ", library);
 
   return [
-    `// Generated from the molecule ${document.molecule}; change the molecule, not this file.`,
+    `// Generated from the molecule ${key}; change the molecule, not this file.`,
     `import { Blocks, Molecules } from ${printJson(sdk)};`,
     `import * as Effect from "effect/Effect";`,
     `import * as Option from "effect/Option";`,
@@ -498,7 +585,7 @@ const emitModule = (library: Library, document: MoleculeDocument, types: string,
     "type Out = Effect.Success<ReturnType<typeof run>>;",
     "",
     "// Each outcome's reader: the value its return bound, or none.",
-    `export default Molecules.define(${printJson(document.molecule)}, run, {`,
+    `export default Molecules.define(${printJson(key)}, run, {`,
     ...Object.keys(document.outcomes).map(
       (outcome) =>
         `  ${printJson(outcome)}: (output: Out) => Option.liftPredicate(output, (each): each is Extract<Out, { readonly $outcome: ${printJson(outcome)} }> => each.$outcome === ${printJson(outcome)}),`,
@@ -549,10 +636,20 @@ const useless = (steps: ReadonlyArray<Step>, outcomes: ReadonlyArray<string>) =>
   ];
 };
 
+// The version a scope's molecules are at, as a plan records it.
+const versionOf = (scope: MoleculeScope) => {
+  switch (scope.kind) {
+    case "local":
+      return "local";
+    case "package":
+      return scope.version;
+  }
+};
+
 // One molecule's compile, with the molecules it uses in `library`.
 const compileOne = (
   library: Library,
-  document: MoleculeDocument,
+  { document, key, scope }: Keyed,
   sdk: string,
 ): Result.Result<CompiledMolecule, ReadonlyArray<Problem>> => {
   const outcomes = Object.keys(document.outcomes);
@@ -566,27 +663,46 @@ const compileOne = (
     return Result.fail(checked);
   }
 
-  return Result.map(inputTypes(document), (types) => ({
-    name: document.molecule,
-    contract: inferContract(library, document, outcomes),
-    routeChosen: document.mustRoute ?? [],
-    atoms: atomsOf(library, document.steps),
-    module: moduleOf(document.molecule),
-    plan: planOfSteps(document.steps, library),
-    source: emitModule(library, document, types, sdk),
-  }));
+  return Result.map(inputTypes(document), (types) => {
+    const contract = inferContract(library, key, document, outcomes);
+    const record = recordOf(contract, types.fields);
+    const plan = planOfSteps(document.steps, library);
+
+    // The body hash of each molecule it uses, which its own covers.
+    const uses = Record.fromEntries(
+      usesOf(document.steps).flatMap((name) =>
+        Option.toArray(
+          Option.map(Record.get(library, name), (used) => [name, used.hashes.body] as const),
+        ),
+      ),
+    );
+
+    return {
+      name: key,
+      scope,
+      record,
+      contract,
+      routeChosen: document.mustRoute ?? [],
+      atoms: atomsOf(library, document.steps),
+      module: moduleFileOf(key),
+      plan,
+      version: versionOf(scope),
+      hashes: { contract: contractHash(record), body: bodyHash(plan, uses) },
+      source: emitModule(library, key, document, types.type, sdk),
+    };
+  });
 };
 
 // Each molecule's module and the block it is, in an order each compiles
 // after those it uses, or what is wrong with them.
 export const compileMolecules = (
-  documents: ReadonlyArray<MoleculeDocument>,
+  placed: ReadonlyArray<PlacedMolecule>,
   sdk = "@chernabog/sdk",
 ): Result.Result<ReadonlyArray<CompiledMolecule>, ReadonlyArray<Problem>> =>
   Result.flatMap(
     Option.match(
-      Option.liftPredicate(misnamed(documents), (found) => found.length > 0),
-      { onNone: () => ordered(documents), onSome: Result.fail },
+      Option.liftPredicate(misnamed(placed.map(keyed)), (found) => found.length > 0),
+      { onNone: () => ordered(placed.map(keyed)), onSome: Result.fail },
     ),
     (inOrder) => {
       // Each compiles with those before it usable by name, which, in this
@@ -595,25 +711,25 @@ export const compileMolecules = (
       const problems: Array<Problem> = [];
       const failed = new Set<string>();
 
-      for (const document of inOrder) {
+      for (const molecule of inOrder) {
         // One that uses a molecule with problems isn't compiled: those
         // problems are what is wrong, not that it can't find the molecule.
-        if (usesOf(document.steps).some((name) => failed.has(name))) {
-          failed.add(document.molecule);
+        if (usesOf(molecule.document.steps).some((name) => failed.has(name))) {
+          failed.add(molecule.key);
 
           continue;
         }
 
-        Result.match(compileOne(libraryOf(compiled), document, sdk), {
+        Result.match(compileOne(libraryOf(compiled), molecule, sdk), {
           onFailure: (found) => {
-            failed.add(document.molecule);
+            failed.add(molecule.key);
 
-            for (const problem of named(document.molecule, found)) {
+            for (const problem of named(molecule.key, found)) {
               problems.push(problem);
             }
           },
-          onSuccess: (molecule) => {
-            compiled.push(molecule);
+          onSuccess: (done) => {
+            compiled.push(done);
           },
         });
       }
@@ -628,49 +744,62 @@ export const compileMolecules = (
     },
   );
 
-// A molecule's document as a repo has it, and where it is (its file), which
-// a problem in it names.
-export type MoleculeSource = { readonly origin: string; readonly contents: Schema.Json };
+// A molecule's document as a repo has it, where it is (its file), which a
+// problem in it names, and where it is from: the repo's own, unless it says
+// a package and the major a flow names it by.
+export type MoleculeSource = {
+  readonly origin: string;
+  readonly contents: Schema.Json;
+  readonly scope?: MoleculeScope;
+};
 
 // A problem in a flow's compile: in the organism, or, with an origin, in the
 // molecule there.
 export type FlowProblem = Problem & { readonly origin?: string };
 
-// What an organism compiles to: its flow file, and the module of each
-// molecule it reaches, which the flow file imports from molecules/ beside it.
+// The contract each package's molecule had when a compile last recorded it,
+// by the name a flow uses it by, with the version it was at.
+export type RecordedContracts = {
+  readonly [name: string]: { readonly version: string; readonly contract: RecordedContract };
+};
+
+// What an organism compiles to: its flow file; the module of each molecule
+// it reaches, which the flow file imports from molecules/ beside it; the
+// contract of each package's molecule it reaches, for the next compile to
+// hold the major to; and what changed in one that only grew it.
 export type CompiledFlow = {
   readonly flow: string;
   readonly modules: ReadonlyArray<{
     readonly name: string;
     readonly module: string;
     readonly source: string;
+    // The molecule's file, where a problem in its module is.
+    readonly origin: string;
   }>;
+  readonly contracts: RecordedContracts;
+  readonly notices: ReadonlyArray<FlowProblem>;
 };
 
-// Each document by name, with where it came from.
-type Found = { readonly origin: string; readonly document: MoleculeDocument };
+// Each molecule by the name a flow uses it by, with where it came from.
+type Found = Keyed & { readonly origin: string };
+
+const scopeOf = (source: MoleculeSource) => source.scope ?? LOCAL;
 
 // The molecules `names` reach, through those they use too, from the ones
-// there are; or the problems of those it reached: one that won't read, and a
-// name two of them have.
+// there are; or the problems of those it reached: one that won't read, and
+// two that a flow would use by one name.
 const reached = (
   names: ReadonlyArray<string>,
   sources: ReadonlyArray<MoleculeSource>,
 ): Result.Result<ReadonlyArray<Found>, ReadonlyArray<FlowProblem>> => {
   const decoded = sources.map((source) => ({
     origin: source.origin,
+    scope: scopeOf(source),
+    // A molecule is reached by its name, which a document that won't read
+    // may still say.
+    key: Option.map(decodeName(source.contents), (each) => keyOf(scopeOf(source), each.molecule)),
     read: Result.mapError(decodeMolecule(source.contents), (error) => problemsOfIssue(error.issue)),
   }));
-
-  // A molecule is reached by its name, which a document that won't read may
-  // still say.
-  const nameOf = (source: MoleculeSource) =>
-    Option.map(decodeName(source.contents), (each) => each.molecule);
-
-  const sourcesNamed = (name: string) =>
-    decoded.filter((_, index) =>
-      Option.exists(Option.flatMap(Arr.get(sources, index), nameOf), (each) => each === name),
-    );
 
   const found: Array<Found> = [];
   const problems: Array<FlowProblem> = [];
@@ -683,10 +812,10 @@ const reached = (
 
     seen.add(name);
 
-    const each = sourcesNamed(name);
+    const each = decoded.filter((one) => Option.contains(one.key, name));
 
-    // Two packages, or a package and the repo, can't both say what a name
-    // means until names are scoped by package (#820).
+    // Two files a flow would use by one name: two of the repo's own, or a
+    // package that lists one twice.
     if (each.length > 1) {
       for (const one of each) {
         problems.push({
@@ -707,8 +836,10 @@ const reached = (
           }
         },
         onSuccess: (document) => {
-          found.push({ origin: one.origin, document });
-          usesOf(document.steps).forEach(visit);
+          const molecule = keyed({ document, scope: one.scope });
+
+          found.push({ ...molecule, origin: one.origin });
+          usesOf(molecule.document.steps).forEach(visit);
         },
       });
     }
@@ -727,10 +858,8 @@ const reached = (
 const locate = (problem: Problem, found: ReadonlyArray<Found>): FlowProblem =>
   Option.match(
     Arr.findFirst(
-      found.toSorted((one, other) => other.document.molecule.length - one.document.molecule.length),
-      (each) =>
-        problem.path === each.document.molecule ||
-        problem.path.startsWith(`${each.document.molecule}: `),
+      found.toSorted((one, other) => other.key.length - one.key.length),
+      (each) => problem.path === each.key || problem.path.startsWith(`${each.key}: `),
     ),
     {
       onNone: () => problem,
@@ -738,8 +867,8 @@ const locate = (problem: Problem, found: ReadonlyArray<Found>): FlowProblem =>
         origin: each.origin,
         path: Option.getOrElse(
           Option.liftPredicate(
-            problem.path.slice(each.document.molecule.length + 2),
-            (rest) => problem.path.startsWith(`${each.document.molecule}: `) && rest.length > 0,
+            problem.path.slice(each.key.length + 2),
+            (rest) => problem.path.startsWith(`${each.key}: `) && rest.length > 0,
           ),
           () => "molecule",
         ),
@@ -748,14 +877,84 @@ const locate = (problem: Problem, found: ReadonlyArray<Found>): FlowProblem =>
     },
   );
 
+// What a package's molecule did to the contract it had at its major, as a
+// compile last recorded it: what breaks a caller refuses the compile, since
+// that takes a new major (ADR 25, decision 7); what only grows it is said.
+const heldToMajor = (
+  compiled: ReadonlyArray<CompiledMolecule>,
+  found: ReadonlyArray<Found>,
+  recorded: RecordedContracts,
+) => {
+  const origins = new Map(found.map((each) => [each.key, each.origin]));
+
+  const changes = compiled.flatMap((molecule) => {
+    if (molecule.scope.kind !== "package") {
+      return [];
+    }
+
+    const { major, version } = molecule.scope;
+
+    return Option.toArray(
+      Option.map(Record.get(recorded, molecule.name), (was) => {
+        const changed = contractChanges(was.contract, molecule.record);
+        const origin = origins.get(molecule.name) ?? molecule.name;
+        const moved = `from ${was.version} to ${version}`;
+
+        return {
+          breaking: Arr.filter(
+            [
+              {
+                origin,
+                path: "molecule",
+                message: `${molecule.name} changed its contract within major ${major}, ${moved}: ${changed.breaking.join("; ")}. A change like this is released as major ${major + 1}`,
+              },
+            ],
+            () => changed.breaking.length > 0,
+          ),
+          growth: Arr.filter(
+            [
+              {
+                origin,
+                path: "molecule",
+                message: `${molecule.name} grew its contract, ${moved}: ${changed.growth.join("; ")}`,
+              },
+            ],
+            () => changed.growth.length > 0,
+          ),
+        };
+      }),
+    );
+  });
+
+  return {
+    breaking: changes.flatMap((each) => each.breaking),
+    notices: changes.flatMap((each) => each.growth),
+  };
+};
+
+// The contracts of a compile's package molecules, as the next compile holds
+// each major to them.
+const contractsOf = (compiled: ReadonlyArray<CompiledMolecule>): RecordedContracts =>
+  Record.fromEntries(
+    compiled.flatMap((molecule) =>
+      Arr.filter(
+        [[molecule.name, { version: molecule.version, contract: molecule.record }] as const],
+        () => molecule.scope.kind === "package",
+      ),
+    ),
+  );
+
 // An organism's flow file and its molecules' modules, from its document and
 // every molecule document the repo can use (its own and its packages'): the
 // molecules it reaches compile first, in an order each compiles after those
-// it uses, then the organism over them. `sdk` is where the files import the
-// SDK from, and `stages` the files in the repo's .chernabog/stages/.
+// it uses, then the organism over them. A package's molecule whose contract
+// broke within its major since `recorded` is refused. `sdk` is where the
+// files import the SDK from, and `stages` the files in the repo's
+// .chernabog/stages/.
 export const compileFlow = (input: {
   readonly document: Schema.Json;
   readonly molecules: ReadonlyArray<MoleculeSource>;
+  readonly recorded?: RecordedContracts;
   readonly sdk?: string;
   readonly stages?: ReadonlyArray<string>;
 }): Result.Result<CompiledFlow, ReadonlyArray<FlowProblem>> => {
@@ -778,26 +977,45 @@ export const compileFlow = (input: {
   return Result.flatMap(read(input.document), (document) =>
     Result.flatMap(reached(usesOf(document.steps), input.molecules), (found) =>
       Result.flatMap(
-        Result.mapError(
-          compileMolecules(
-            found.map((each) => each.document),
-            sdk,
-          ),
-          (problems) => problems.map((problem) => locate(problem, found)),
+        Result.mapError(compileMolecules(found, sdk), (problems) =>
+          problems.map((problem) => locate(problem, found)),
         ),
-        (compiled) =>
-          Result.map(generate(document, sdk, input.stages ?? [], libraryOf(compiled)), (flow) => ({
-            flow,
-            modules: compiled.map((each) => ({
-              name: each.name,
-              module: each.module,
-              source: each.source,
-            })),
-          })),
+        (compiled) => {
+          const held = heldToMajor(compiled, found, input.recorded ?? {});
+          const origins = new Map(found.map((each) => [each.key, each.origin]));
+
+          if (held.breaking.length > 0) {
+            return Result.fail(held.breaking);
+          }
+
+          return Result.map(
+            generate(document, sdk, input.stages ?? [], libraryOf(compiled)),
+            (flow) => ({
+              flow,
+              modules: compiled.map((each) => ({
+                name: each.name,
+                module: each.module,
+                source: each.source,
+                origin: origins.get(each.name) ?? each.name,
+              })),
+              contracts: contractsOf(compiled),
+              notices: held.notices,
+            }),
+          );
+        },
       ),
     ),
   );
 };
+
+// The package majors a flow or molecule document names, as the aliases
+// .chernabog/package.json installs them by (`acme-ci@2`); none for one that
+// won't read.
+export const aliasesOf = (contents: Schema.Json): ReadonlyArray<string> =>
+  Option.match(Schema.decodeUnknownOption(Schema.Struct({ steps: Steps }))(contents), {
+    onNone: () => [],
+    onSome: (document) => aliasesNamed(usesOf(document.steps)),
+  });
 
 // The phases a repo's flow documents read and record, as Compose.phaseGaps
 // says, with what the molecules they reach record counted at their steps.
@@ -816,7 +1034,7 @@ export const phaseGaps = (
       (found) =>
         Result.map(
           Result.mapError(
-            compileMolecules(found.map((each) => each.document)),
+            compileMolecules(found),
             (problems): ReadonlyArray<FlowProblem> => problems,
           ),
           libraryOf,

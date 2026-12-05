@@ -17,7 +17,7 @@ import * as Schema from "effect/Schema";
 // which outcome a molecule's `return` comes back to its caller with.
 //
 // A step that uses a molecule is a `use` of the molecule's name, and the
-// plan carries each molecule's own steps under `molecules`, by name.
+// plan carries each molecule under `molecules`, by that name, with its steps.
 
 type Wiring = { readonly [input: string]: Schema.Json };
 
@@ -119,6 +119,18 @@ export const PlanNode: Schema.Codec<PlanNode> = Schema.Union([
   Schema.Struct({ ...node("return"), return: Schema.String, with: Wiring }),
 ]);
 
+// A molecule as a plan records it (ADR 25, decision 7): the version it
+// resolved to ("local" for the repo's own), the hashes of its contract and
+// its body, and its steps.
+export const MoleculePlan = Schema.Struct({
+  version: Schema.String,
+  contract: Schema.String,
+  body: Schema.String,
+  steps: Nodes,
+});
+
+export type MoleculePlan = typeof MoleculePlan.Type;
+
 // A flow's plan, and the hash of its content, which two compiles of one
 // document share, so runs of the same plan can share one copy of it.
 export class FlowPlan extends Schema.Class<FlowPlan, { readonly brand: "FlowPlan" }>("FlowPlan")({
@@ -126,13 +138,13 @@ export class FlowPlan extends Schema.Class<FlowPlan, { readonly brand: "FlowPlan
   subject: Schema.String,
   hash: Schema.String,
   steps: Nodes,
-  // Each molecule's steps, by its name, for the plan's steps that use one;
-  // absent when it uses none, and from a plan compiled before molecules.
-  molecules: Schema.optionalKey(Schema.Record(Schema.String, Nodes)),
+  // Each molecule the plan's steps reach, by the name a flow uses it by
+  // (`acme-ci/change.publish@2`); absent when it uses none.
+  molecules: Schema.optionalKey(Schema.Record(Schema.String, MoleculePlan)),
 }) {}
 
 // The molecules of a plan, by name.
-export type PlanMolecules = { readonly [name: string]: ReadonlyArray<PlanNode> };
+export type PlanMolecules = { readonly [name: string]: MoleculePlan };
 
 // A node, and the nodes it holds, with `call/` before each id, as a run
 // records the steps of a molecule it ran at the node `call`.
@@ -169,8 +181,8 @@ const stepsCalled = (molecules: PlanMolecules, step: PlanNode) =>
   Option.flatMap(
     Option.liftPredicate(step, (each) => each.kind === "use"),
     (call) =>
-      Option.map(Record.get(molecules, call.block), (steps) =>
-        steps.map((each) => under(call.id, each)),
+      Option.map(Record.get(molecules, call.block), (molecule) =>
+        molecule.steps.map((each) => under(call.id, each)),
       ),
   );
 

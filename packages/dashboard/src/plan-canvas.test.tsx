@@ -355,7 +355,7 @@ describe("a step that uses a molecule", () => {
     const markup = canvas(ORGANISM);
 
     expect(tagOf(markup, "attempt")).toContain("molecule");
-    expect(markup).toContain('aria-label="open implement.attempt at attempt"');
+    expect(markup).toContain('aria-label="open @chernabog/recipes/implement.attempt@0 at attempt"');
     expect(nodesIn(markup)).not.toContain("attempt/worktree");
   });
 
