@@ -210,6 +210,38 @@ type WalkChain = (
   open: Open,
 ) => Chain;
 
+// A branch forked from the node keyed `from`: an arrow to its label, on to
+// its steps, and out of them.
+const forked = (
+  walkChain: WalkChain,
+  from: string,
+  branch: NodeOnPlan["branches"][number],
+  where: { readonly loop: Option.Option<string>; readonly rounds: Rounds; readonly open: Open },
+): Chain => {
+  const label = outcomeNode(from, branch.outcome);
+  const inner = walkChain(branch.steps, where.loop, where.rounds, where.open);
+
+  return {
+    edges: [
+      { from, to: label, kind: "branch" },
+      ...Option.toArray(
+        Option.map(Arr.head(branch.steps), (first): PlanEdge => ({
+          from: label,
+          to: nodeKey(first),
+          kind: "next",
+        })),
+      ),
+      ...inner.edges,
+    ],
+    // A branch with no steps of its own is the outcome the steps after the
+    // node read: the way on is from it.
+    exits: Option.getOrElse(
+      Option.liftPredicate(inner.exits, () => branch.steps.length > 0),
+      () => [label],
+    ),
+  };
+};
+
 const walkNode = (
   walkChain: WalkChain,
   node: NodeOnPlan,
@@ -230,32 +262,9 @@ const walkNode = (
         },
       );
 
-      const branches = node.branches.map((branch) => {
-        const label = outcomeNode(key, branch.outcome);
-        const inner = walkChain(branch.steps, loop, rounds, open);
-
-        const edges: ReadonlyArray<PlanEdge> = [
-          { from: key, to: label, kind: "branch" },
-          ...Option.toArray(
-            Option.map(Arr.head(branch.steps), (first): PlanEdge => ({
-              from: label,
-              to: nodeKey(first),
-              kind: "next",
-            })),
-          ),
-          ...inner.edges,
-        ];
-
-        // A branch with no steps of its own is the outcome the steps after
-        // the node read: the way on is from it.
-        return {
-          edges,
-          exits: Option.getOrElse(
-            Option.liftPredicate(inner.exits, () => branch.steps.length > 0),
-            () => [label],
-          ),
-        };
-      });
+      const branches = node.branches.map((branch) =>
+        forked(walkChain, key, branch, { loop, rounds, open }),
+      );
 
       // Once that outcome is drawn, the node goes on only by its outcomes.
       const goesOn = Arr.filter([key], () =>
@@ -269,6 +278,7 @@ const walkNode = (
     }
 
     case "end":
+    case "exit":
     case "return":
       return EMPTY;
     case "next":
@@ -282,14 +292,22 @@ const walkNode = (
       return { edges: [], exits: [key] };
     case "if":
       return { edges: walkChain(node.body, loop, rounds, open).edges, exits: [key] };
-    case "repeat":
+    case "repeat": {
+      // The exits it routes fork from its frame, as a block's outcomes do.
+      const routes = node.branches.map((branch) =>
+        forked(walkChain, key, branch, { loop, rounds, open }),
+      );
+
       return {
         edges: [
           ...walkChain(bodyOf(node, rounds), Option.some(key), rounds, open).edges,
           { from: key, to: key, kind: "loop" },
+          ...routes.flatMap((route) => route.edges),
         ],
-        exits: [key],
+        exits: [key, ...routes.flatMap((route) => route.exits)],
       };
+    }
+
     case "forEach": {
       const inLanes = node.lanes.flatMap(
         (lane) => walkChain(lane.body, Option.none(), rounds, open).edges,

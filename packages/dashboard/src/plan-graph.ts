@@ -12,7 +12,8 @@
 //   chained inside, before the fork of its outcomes; closed, it is one box.
 // - A repeat, an if and a forEach are frames, one box in their chain, with
 //   their steps chained inside. A repeat loops back to its start, from the
-//   frame and from each `next` in it.
+//   frame and from each `next` in it. The exits it routes fork from its frame
+//   as a block's outcomes do; an `exit` inside is terminal, as an end is.
 //
 // It also finds a node by its id, gives a run's node states (RunOnPlan) by
 // node id, and says where each input of a block or a stage comes from.
@@ -74,6 +75,38 @@ export const openedIn =
       () => [],
     );
 
+// A branch forked from a node: an arrow to its label, on to its steps, and
+// out of them.
+const forked = (
+  walkChain: WalkChain,
+  from: string,
+  branch: { readonly outcome: string; readonly steps: ReadonlyArray<PlanNode> },
+  loop: Loop,
+): Chain => {
+  const label = outcomeNode(from, branch.outcome);
+  const inner = walkChain(branch.steps, loop);
+
+  return {
+    edges: [
+      { from, to: label, kind: "branch" },
+      ...Option.toArray(
+        Option.map(Arr.head(branch.steps), (first): PlanEdge => ({
+          from: label,
+          to: first.id,
+          kind: "next",
+        })),
+      ),
+      ...inner.edges,
+    ],
+    // A branch with no steps of its own is the outcome the steps after the
+    // node read: the way on is from it.
+    exits: Option.getOrElse(
+      Option.liftPredicate(inner.exits, () => branch.steps.length > 0),
+      () => [label],
+    ),
+  };
+};
+
 // One node: the arrows within it, and those it leaves from for the step after.
 const walkNode = (walkChain: WalkChain, node: PlanNode, loop: Loop, opened: Opened): Chain => {
   switch (node.kind) {
@@ -83,32 +116,7 @@ const walkNode = (walkChain: WalkChain, node: PlanNode, loop: Loop, opened: Open
       // through them: a molecule loops in none.
       const inside = walkChain(opened(node), Option.none()).edges;
 
-      const branches = node.branches.map((branch) => {
-        const label = outcomeNode(node.id, branch.outcome);
-        const inner = walkChain(branch.steps, loop);
-
-        const edges: ReadonlyArray<PlanEdge> = [
-          { from: node.id, to: label, kind: "branch" },
-          ...Option.toArray(
-            Option.map(Arr.head(branch.steps), (first): PlanEdge => ({
-              from: label,
-              to: first.id,
-              kind: "next",
-            })),
-          ),
-          ...inner.edges,
-        ];
-
-        // A branch with no steps of its own is the outcome the steps after
-        // the node read: the way on is from it.
-        return {
-          edges,
-          exits: Option.getOrElse(
-            Option.liftPredicate(inner.exits, () => branch.steps.length > 0),
-            () => [label],
-          ),
-        };
-      });
+      const branches = node.branches.map((branch) => forked(walkChain, node.id, branch, loop));
 
       // Once that outcome is drawn, the node goes on only by its outcomes.
       const goesOn = Arr.filter([node.id], () =>
@@ -122,6 +130,7 @@ const walkNode = (walkChain: WalkChain, node: PlanNode, loop: Loop, opened: Open
     }
 
     case "end":
+    case "exit":
     case "return":
       return EMPTY;
     case "next":
@@ -132,14 +141,20 @@ const walkNode = (walkChain: WalkChain, node: PlanNode, loop: Loop, opened: Open
       return { edges: walkChain(node.steps, loop).edges, exits: [node.id] };
     case "forEach":
       return { edges: walkChain(node.steps, Option.none()).edges, exits: [node.id] };
-    case "repeat":
+    case "repeat": {
+      const routes = (node.branches ?? []).map((branch) =>
+        forked(walkChain, node.id, branch, loop),
+      );
+
       return {
         edges: [
           ...walkChain(node.steps, Option.some(node.id)).edges,
           { from: node.id, to: node.id, kind: "loop" },
+          ...routes.flatMap((route) => route.edges),
         ],
-        exits: [node.id],
+        exits: [node.id, ...routes.flatMap((route) => route.exits)],
       };
+    }
   }
 };
 
@@ -176,11 +191,13 @@ export const childrenOf = (
         ...node.branches.flatMap((branch) => branch.steps),
       ];
     case "repeat":
+      return [...node.steps, ...(node.branches ?? []).flatMap((branch) => branch.steps)];
     case "forEach":
     case "if":
       return node.steps;
     case "end":
     case "next":
+    case "exit":
     case "first":
     case "return":
       return [];

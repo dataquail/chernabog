@@ -20,7 +20,6 @@ import { describe, expect, test } from "bun:test";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
@@ -198,7 +197,7 @@ describe("Compose.read", () => {
       {
         path: "steps[0]",
         message:
-          "must be a step: use (a block, with an id), stage (a step of the repo's own, with an id), end, next, first, repeat, forEach or, in a molecule, return",
+          "must be a step: use (a block, with an id), stage (a step of the repo's own, with an id), end, next, exit, first, repeat, forEach or, in a molecule, return",
       },
     ]);
   });
@@ -1152,7 +1151,7 @@ describe("a document's parks", () => {
 
     expect(Compose.check(plan)).toEqual([]);
     expect(messages(reading)).toContain(
-      "rounds's rounds read claim, from before the repeat, and a run that takes up answer's park starts the rounds after it without it: a step after a park may read only the trigger, what answer records (its output) and the steps after it",
+      "rounds's rounds, or what runs after it, read claim, from before the repeat, and a run that takes up answer's park starts the rounds after it without it: a step after a park may read only the trigger, what answer records (its output) and the steps after it",
     );
   });
 
@@ -1573,7 +1572,7 @@ describe("a document with a loop and lanes", () => {
       on: { finished: { steps: [] } },
     }));
 
-    expect(messages(endless)).toContain("no round ends this loop");
+    expect(messages(endless)).toContain("no round ends this loop or leaves it by an exit");
   });
 
   test("refuses a way round a loop that neither waits nor changes anything", () => {
@@ -1637,7 +1636,7 @@ describe("a document with a loop and lanes", () => {
 
   const SPINS = "this round neither waits nor changes anything, so the loop would spin";
 
-  const RUNS_OFF = "a round can run off its steps: end it, or go on with next";
+  const RUNS_OFF = "a round can run off its steps: end it, go on with next, or leave by an exit";
 
   describe("refuses every way round a loop that neither waits nor changes anything", () => {
     test("a round that runs off its steps, which also loses what it changed", () => {
@@ -1646,7 +1645,7 @@ describe("a document with a loop and lanes", () => {
 
     test("a round of steps that neither wait nor change anything, and never go on", () => {
       const reading = roundSteps(epic).filter(
-        (step) => named(step, "progress") || named(step, "closed"),
+        (step) => named(step, "limit") || named(step, "progress") || named(step, "closed"),
       );
 
       // Only the round's other steps raised these.
@@ -2302,7 +2301,7 @@ describe("the order a document's blocks run in", () => {
       }),
     };
 
-    expect(messages(once)).toContain("no round ends this loop");
+    expect(messages(once)).toContain("no round ends this loop or leaves it by an exit");
   });
 
   // Each step may run or not, so 2^40 ways, but few states: walked once each, it
@@ -3288,95 +3287,150 @@ describe("the plan document", () => {
   });
 
   // plan.create, plan.becomeEpic, plan.doneDrafting and plan.askClarification
-  // name their steps as the recipe does, with no round, and each runs once,
-  // on the way out of the run.
-  test("lets a block that runs only on the way out of a run take no round in a repeat", () => {
+  // name their steps as the recipe does, with no round: they run once, after
+  // the repeat's exits.
+  test("runs what a run does on its way out after the repeat, with no round", () => {
+    expect(messages(plan)).toEqual([]);
+    expect(PLAN_DOCUMENT).toContain("- exit: approved");
+  });
+
+  test("refuses a block that names its steps alike in every round, in a round", () => {
+    const inRound = planWith(CHANGES, `${CHANGES}${DONE_DRAFTING}`);
+
+    expect(Compose.check(inRound)).toContainEqual({
+      path: "steps[1].repeat.steps[3].on.changes.steps[1].use",
+      message:
+        "plan.doneDrafting names its steps the same in every round, so it can't run in a repeat",
+    });
+  });
+
+  test("refuses an exit outside a repeat", () => {
+    const outside = planWith(
+      "          - end: done\n            summary: epic\n",
+      "          - exit: done\n",
+    );
+
+    expect(Compose.check(outside)).toContainEqual({
+      path: "steps[1].on.approved.steps[3]",
+      message: "exit leaves a repeat, and means something only inside one",
+    });
+  });
+
+  test("refuses a route for an exit no round takes", () => {
+    const misnamed = planWith(
+      "      approved:\n        as: approval\n",
+      "      approve:\n        as: approval\n",
+    );
+
+    expect(Compose.check(misnamed)).toContainEqual({
+      path: "steps[1].on.approve",
+      message: "rounds has no exit named approve; its rounds leave it by questions or approved",
+    });
+  });
+
+  test("goes on past the repeat by an exit it doesn't route", () => {
+    const unrouted = documentOf(
+      PLAN_DOCUMENT.replace(
+        /\n {4}on:\n {6}questions:[\s\S]*$/,
+        `
+  - id: cleaned
+    use: plan.doneDrafting
+    failure: { NeedsHuman: told, StepFailed: fail }
+    in: { issue: trigger.issue }
+  - end: needs-human
+    reason: cleaned
+`,
+      ),
+    );
+
+    expect(Compose.check(unrouted)).toEqual([]);
+  });
+
+  test("names nothing a round bound in a route of its exits", () => {
+    const leaked = planWith("draft: asked.draft", "draft: drafted.draft");
+
+    expect(messages(leaked).some((message) => message.startsWith("drafted is not available"))).toBe(
+      true,
+    );
+  });
+
+  test("refuses a repeat with no round limit on a way to next", () => {
+    const unbounded = documentOf(
+      PLAN_DOCUMENT.replace(
+        `        - id: limit
+          use: rounds.within
+          in: { round: round }
+          with: { most: 5 }
+`,
+        "",
+      ).replace("    failure: { RoundsSpent: person }\n", ""),
+    );
+
+    expect(Compose.check(unbounded)).toEqual([
+      {
+        path: "steps[1].repeat.steps[2].on.changes.steps[1]",
+        message:
+          "rounds goes round again here with no round limit on the way: every way to next must pass ci.withinRounds or rounds.within with its round wired to round",
+      },
+    ]);
+  });
+
+  test("counts a round limit only on the way to next", () => {
+    const aside = planWith(
+      `        - id: limit
+          use: rounds.within
+          in: { round: round }
+          with: { most: 5 }
+`,
+      "",
+    ).steps;
+
+    // The limit only where the agent has questions, which leaves the loop.
+    const document = documentOf(
+      PLAN_DOCUMENT.replace(
+        `        - id: limit
+          use: rounds.within
+          in: { round: round }
+          with: { most: 5 }
+`,
+        "",
+      ).replace(
+        "                - exit: questions\n",
+        `                - id: limit
+                  use: rounds.within
+                  in: { round: round }
+                  with: { most: 5 }
+                - exit: questions
+`,
+      ),
+    );
+
+    expect(aside.length).toBe(document.steps.length);
     expect(
-      Object.entries(Blocks.catalogue)
-        .filter(([, block]) => Predicate.hasProperty(block, "last") && block.last === true)
-        .map(([name]) => name)
-        .toSorted(),
+      messages(document).some((message) =>
+        message.startsWith("rounds goes round again here with no round limit on the way"),
+      ),
+    ).toBe(true);
+  });
+
+  test("says which blocks limit rounds, and by which input", () => {
+    const { blocks } = Schema.decodeUnknownSync(
+      Schema.Struct({
+        blocks: Schema.Array(
+          Schema.Struct({ name: Schema.String, boundsRounds: Schema.optionalKey(Schema.String) }),
+        ),
+      }),
+    )(Compose.describe());
+
+    expect(
+      blocks.flatMap((block) =>
+        Option.toArray(
+          Option.map(Option.fromUndefinedOr(block.boundsRounds), (input) => [block.name, input]),
+        ),
+      ),
     ).toEqual([
-      "issue.handOff",
-      "plan.askClarification",
-      "plan.becomeEpic",
-      "plan.create",
-      "plan.doneDrafting",
-    ]);
-
-    expect(messages(plan)).not.toContain(
-      "plan.create names its steps the same in every round, so it can't run in a repeat",
-    );
-  });
-
-  test("refuses a way past a block that runs on the way out going on to another round", () => {
-    const goesOn = planWith(CHANGES, `${CHANGES}${DONE_DRAFTING}`);
-
-    expect(Compose.check(goesOn)).toEqual([
-      {
-        path: "steps[1].repeat.steps[2].on.changes.steps[2]",
-        message:
-          "plan.doneDrafting runs only on a run's way out, and this way goes on to another round",
-      },
-    ]);
-  });
-
-  // A branch that doesn't end carries on into the steps after it, still on its way out.
-  test("refuses one in a branch that runs on into a later next", () => {
-    const fallsThrough = planWith(
-      `                - id: epic
-                  use: plan.becomeEpic
-                  in: { issue: trigger.issue, plan: approval.plan, created: created.created }
-                - id: cleaned
-                  use: plan.doneDrafting
-                  failure: { NeedsHuman: told, StepFailed: fail }
-                  in: { issue: trigger.issue }
-                - end: done
-                  summary: epic
-            changes:
-              steps:
-                - id: asked
-                  use: plan.changesAsked
-                  in: { issue: trigger.issue, round: round }
-                - next: { changes: asked.changes }
-`,
-      `            changes:
-              steps: []
-        - next: { changes: state.changes }
-`,
-    );
-
-    // Nor can a run take its wait up: the round would run off its end.
-    expect(Compose.check(fallsThrough)).toEqual([
-      {
-        path: "steps[1].repeat.steps[3]",
-        message: "plan.create runs only on a run's way out, and this way goes on to another round",
-      },
-      {
-        path: "steps[1].repeat.steps[2]",
-        message:
-          "plan.awaitAnswer parks, and can't wait inside the run, so it must be where a run can take it up: on the document's path or a branch of it, or in a repeat's round that never reads its state after it, in a flow a trigger starts, and with no if",
-      },
-    ]);
-  });
-
-  test("refuses one earlier in the round, whatever branch a later next is in", () => {
-    const early = planWith(
-      "        - id: proposed\n",
-      `${DONE_DRAFTING.replaceAll("                ", "        ")}        - id: proposed\n`,
-    );
-
-    // It runs again once approved, which is refused on its own.
-    expect(Compose.check(early)).toEqual([
-      {
-        path: "steps[1].repeat.steps[3].on.approved.steps[2].use",
-        message: "plan.doneDrafting runs twice on one path, and its step names would collide",
-      },
-      {
-        path: "steps[1].repeat.steps[3].on.changes.steps[1]",
-        message:
-          "plan.doneDrafting runs only on a run's way out, and this way goes on to another round",
-      },
+      ["ci.withinRounds", "round"],
+      ["rounds.within", "round"],
     ]);
   });
 
@@ -3405,11 +3459,11 @@ describe("the plan document", () => {
 
     expect(Compose.check(fixed)).toEqual([
       {
-        path: "steps[1].repeat.steps[1].with.round",
+        path: "steps[1].repeat.steps[2].with.round",
         message: "round comes from an earlier step: put it under in, as step or step.field",
       },
       {
-        path: "steps[1].repeat.steps[1].in.round",
+        path: "steps[1].repeat.steps[2].in.round",
         message: "plan.propose runs in every round here, and must take round",
       },
     ]);
@@ -3428,21 +3482,6 @@ describe("the plan document", () => {
       message:
         "a person starts only a flow on issue, with chernabog start <issue>, and this is a flow on spec",
     });
-  });
-
-  test("says which blocks run only on the way out of a run", () => {
-    const { blocks } = Schema.decodeUnknownSync(
-      Schema.Struct({
-        blocks: Schema.Array(Schema.Struct({ name: Schema.String, last: Schema.Boolean })),
-      }),
-    )(Compose.describe());
-
-    expect(blocks.filter((block) => block.last).map((block) => block.name)).toContain(
-      "plan.create",
-    );
-    expect(blocks.filter((block) => block.name === "plan.draft")).toEqual([
-      { name: "plan.draft", last: false },
-    ]);
   });
 
   test("lists the spec subject, its source and its loop state", () => {

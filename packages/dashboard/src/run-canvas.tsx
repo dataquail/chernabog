@@ -324,20 +324,29 @@ const Step = ({
           <canvas.Chain canvas={canvas} steps={node.body} />
         </section>
       );
+    case "exit":
+      return (
+        <Box {...box} className="exit">
+          ⇥ exit {plan.exit}
+        </Box>
+      );
     case "repeat":
       return (
-        <section className={frameClass("repeat", node)} data-node={keyed}>
-          <header>
-            <FrameName canvas={canvas} node={node}>
-              <Named id={plan.id} what="repeat" />{" "}
-              <span className="plan-loop" aria-label={`back to the start of ${plan.id}`}>
-                ↺
-              </span>
-            </FrameName>
-            <RoundPicker canvas={canvas} node={node} />
-          </header>
-          <canvas.Chain canvas={canvas} steps={bodyOf(node, canvas.rounds)} />
-        </section>
+        <>
+          <section className={frameClass("repeat", node)} data-node={keyed}>
+            <header>
+              <FrameName canvas={canvas} node={node}>
+                <Named id={plan.id} what="repeat" />{" "}
+                <span className="plan-loop" aria-label={`back to the start of ${plan.id}`}>
+                  ↺
+                </span>
+              </FrameName>
+              <RoundPicker canvas={canvas} node={node} />
+            </header>
+            <canvas.Chain canvas={canvas} steps={bodyOf(node, canvas.rounds)} />
+          </section>
+          <Fork canvas={canvas} node={node} />
+        </>
       );
     case "forEach":
       return (

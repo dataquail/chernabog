@@ -318,17 +318,40 @@ const Step: Item = ({ canvas, node }) => {
           <Chain canvas={canvas} steps={node.steps} />
         </section>
       );
+    case "exit":
+      return (
+        <NodeBox canvas={canvas} className="exit" id={node.id}>
+          ⇥ exit {node.exit}
+        </NodeBox>
+      );
     case "repeat":
       return (
-        <section className={`plan-frame repeat${stateClass(canvas, node.id)}`} data-node={node.id}>
-          <FrameHeader canvas={canvas} id={node.id}>
-            <Named id={node.id} what="repeat" />{" "}
-            <span className="plan-loop" aria-label={`back to the start of ${node.id}`}>
-              ↺
-            </span>
-          </FrameHeader>
-          <Chain canvas={canvas} steps={node.steps} />
-        </section>
+        <>
+          <section
+            className={`plan-frame repeat${stateClass(canvas, node.id)}`}
+            data-node={node.id}
+          >
+            <FrameHeader canvas={canvas} id={node.id}>
+              <Named id={node.id} what="repeat" />{" "}
+              <span className="plan-loop" aria-label={`back to the start of ${node.id}`}>
+                ↺
+              </span>
+            </FrameHeader>
+            <Chain canvas={canvas} steps={node.steps} />
+          </section>
+          {shownIf((node.branches ?? []).length > 0, () => (
+            <div className="plan-fork">
+              {(node.branches ?? []).map((branch) => (
+                <div className="plan-branch" key={branch.outcome}>
+                  <span className="plan-outcome" data-node={outcomeNode(node.id, branch.outcome)}>
+                    {branch.outcome}
+                  </span>
+                  <Chain canvas={canvas} steps={branch.steps} />
+                </div>
+              ))}
+            </div>
+          ))}
+        </>
       );
     case "forEach":
       return (
@@ -632,6 +655,13 @@ const Said = ({ node }: { readonly node: PlanNode }) => {
           <Wires wiring={node.next} />
         </>
       );
+    case "exit":
+      return (
+        <>
+          <Line label="leaves its repeat by" text={node.exit} />
+          <Wires wiring={node.with} />
+        </>
+      );
     case "first":
       return <p>The first of {node.first.join(", ")} that ran.</p>;
     case "return":
@@ -646,7 +676,9 @@ const Said = ({ node }: { readonly node: PlanNode }) => {
     case "repeat":
       return (
         <>
-          <p>Runs its steps round after round, until one ends the run, carrying:</p>
+          <p>
+            Runs its steps round after round, until one ends the run or leaves by an exit, carrying:
+          </p>
           <Wires wiring={node.state} />
         </>
       );

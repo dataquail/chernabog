@@ -1504,6 +1504,8 @@ const nameOf = (node: NodeOnPlan) => {
       return node.node.end;
     case "next":
       return "next round";
+    case "exit":
+      return `exit ${node.node.exit}`;
     case "first":
       return `first of ${node.node.first.join(", ")}`;
     case "if":
@@ -1661,14 +1663,18 @@ const inside = (node: NodeOnPlan, guide: string, options: TreeOptions): Inside =
 
           return {
             after: `  round ${shown} of ${rounds.length}`,
-            rows: sequenceRows(
-              Option.match(Arr.get(rounds, shown - 1), {
-                onNone: () => node.body,
-                onSome: (round) => round.steps,
-              }),
-              block,
-              options,
-            ),
+            rows: [
+              ...sequenceRows(
+                Option.match(Arr.get(rounds, shown - 1), {
+                  onNone: () => node.body,
+                  onSome: (round) => round.steps,
+                }),
+                block,
+                options,
+              ),
+              // The routes of its exits, which run after it.
+              ...branchRows(node, guide, options),
+            ],
           };
         },
       });

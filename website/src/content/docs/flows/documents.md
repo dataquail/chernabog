@@ -274,9 +274,14 @@ On `spec`, the `plan.*` blocks plan the work: the `plan` recipe composes them. `
 
 ```yaml
 - id: rounds
+  failure: { RoundsSpent: person }
   repeat:
     state: { changes: plan.changes }
     steps:
+      - id: limit
+        use: rounds.within
+        in: { round: round }
+        with: { most: 5 }
       - id: drafted
         use: plan.draft
         in: { issue: trigger.issue, round: round, changes: state.changes }
@@ -284,14 +289,8 @@ On `spec`, the `plan.*` blocks plan the work: the `plan` recipe composes them. `
           needs-clarification:
             as: questions
             steps:
-              - id: cleared
-                use: plan.doneDrafting
-                in: { issue: trigger.issue }
-              - id: posted
-                use: plan.askClarification
-                in: { issue: trigger.issue, draft: questions }
-              - end: needs-human
-                reason: posted
+              - exit: questions
+                with: { draft: questions }
       - id: proposed
         use: plan.propose
         in: { issue: trigger.issue, round: round, draft: drafted.draft }
@@ -303,26 +302,43 @@ On `spec`, the `plan.*` blocks plan the work: the `plan` recipe composes them. `
           approved:
             as: approval
             steps:
-              - id: created
-                use: plan.create
-                in: { issue: trigger.issue, plan: approval.plan, approved: approval.approved }
-              - id: epic
-                use: plan.becomeEpic
-                in: { issue: trigger.issue, plan: approval.plan, created: created.created }
-              - id: cleaned
-                use: plan.doneDrafting
-                in: { issue: trigger.issue }
-              - end: done
-                summary: epic
+              - exit: approved
+                with: { plan: approval.plan, approved: approval.approved }
           changes:
             steps:
               - id: asked
                 use: plan.changesAsked
                 in: { issue: trigger.issue, round: round }
               - next: { changes: asked.changes }
+  on:
+    questions:
+      as: asked
+      steps:
+        - id: cleared
+          use: plan.doneDrafting
+          in: { issue: trigger.issue }
+        - id: posted
+          use: plan.askClarification
+          in: { issue: trigger.issue, draft: asked.draft }
+        - end: needs-human
+          reason: posted
+    approved:
+      as: approval
+      steps:
+        - id: created
+          use: plan.create
+          in: { issue: trigger.issue, plan: approval.plan, approved: approval.approved }
+        - id: epic
+          use: plan.becomeEpic
+          in: { issue: trigger.issue, plan: approval.plan, created: created.created }
+        - id: cleaned
+          use: plan.doneDrafting
+          in: { issue: trigger.issue }
+        - end: done
+          summary: epic
 ```
 
-`plan.awaitAnswer` is a [park](#parks), so what comes after it reads the plan from its `approval`, not from `proposed`. `plan.create`, `plan.becomeEpic`, `plan.doneDrafting` and `plan.askClarification` [run last](#blocks-that-run-last), so they take no `round` in the repeat. `plan.draft` leaves the checkout to remove, so a way that ends `done` must go through `plan.doneDrafting`. The run claims the spec with `issue.claim`, whose `StepFailed` the recipe has fail the run, as `failure: { StepFailed: fail }` on its step says.
+`plan.awaitAnswer` is a [park](#parks), so what comes after it reads the plan from its `approval`, not from `proposed`. `plan.create`, `plan.becomeEpic`, `plan.doneDrafting` and `plan.askClarification` run once, after the repeat's [exits](#leaving-a-loop), so they take no `round`. `rounds.within` bounds the rounds: a sixth is `RoundsSpent`, which the repeat sends to a person. `plan.draft` leaves the checkout to remove, so a way that ends `done` must go through `plan.doneDrafting`. The run claims the spec with `issue.claim`, whose `StepFailed` the recipe has fail the run, as `failure: { StepFailed: fail }` on its step says.
 
 ## A flow a person starts
 
@@ -541,7 +557,7 @@ A document with problems gets a warning of its own instead. It's only a warning,
 
 ## Loops and lanes
 
-`repeat` runs its steps round after round, with explicit `state`, until a step ends the run. `next` goes to the next round, with what changed of the state. Every way through a round must end the run or go on with `next`, and every way to a `next` must wait or change something: a step that may not run, or lanes that may be none, doesn't count. Some round must end the loop. A block that runs steps in a round must take `round` from the loop, unless it [runs last](#blocks-that-run-last), and one in a lane must name its lane, since a run resumes by step names. Otherwise the document is refused.
+`repeat` runs its steps round after round, with explicit `state`, until a step ends the run or [leaves the loop](#leaving-a-loop). `next` goes to the next round, with what changed of the state. Every way through a round must end the run, leave by an `exit` or go on with `next`, and every way to a `next` must wait or change something: a step that may not run, or lanes that may be none, doesn't count. Some round must end or leave the loop, and every way to a `next` must pass a round limit (below). A block that runs steps in a round must take `round` from the loop, and one in a lane must name its lane, since a run resumes by step names. Otherwise the document is refused.
 
 `forEach` runs its steps once per item, as lanes beside each other. Each lane ends for itself. Blocks that run in a lane must be wired to its `lane`, because a run resumes by its step names.
 
@@ -557,9 +573,11 @@ A park is a phase boundary: nothing a step gave before it reaches the run after 
 
 `if` runs a step only when a boolean output is true. The step's output is then optional, and `first` joins it with what stands in for it. `first: [landed, carried]` is the first of those that ran.
 
-### Blocks that run last
+### Leaving a loop
 
-A block whose listing says `runs last` runs only on a run's way out, such as `plan.create`, which makes a plan's issues once a person approves it. It runs once, so in a `repeat` it takes no `round`, and its step names stay the same as its recipe's. The check holds a document to that: a way past it that goes on with `next` is refused, in the branches after it as well as in the steps that follow it. That holds when it sits in a branch that doesn't end, too: the run goes on into the steps after the branch, still on its way out. A `repeat` after it is a loop of its own, and its `next` goes round that loop, so it is checked as any other. Beside others, in a `forEach`, it still names its lane.
+`exit: <name>` leaves the innermost `repeat`, with what its optional `with:` gives, each field a reference, as a molecule's `return` does. The repeat's `on:` routes each exit as a block's outcomes are routed, binding its value with `as:`; an exit it doesn't route goes on to the step after the repeat. A route runs after the loop, with the names from before it: nothing a round bound is there but what the exit gives. Its steps run once, so they take no `round`, such as `plan.create`, which makes a plan's issues once a person approves it. The chart draws each exit as an edge out of the loop, labelled with its name. An `exit` outside a `repeat`, or a route for an exit no round takes, is refused.
+
+A `repeat` must be bounded: every way through a round to a `next` passes a round limit, a block whose listing says `limits rounds`, with its round wired to the repeat's `round`. `rounds.within` is the one any loop can use, `with: { most: 5 }`, and fails with `RoundsSpent` once the round passes it; `ci.withinRounds` is CI's, limited by `ciRounds`, and fails with `CiRoundsSpent`, naming the checks still failing. A limit that may not run (under an `if`), or that sits only on a way that leaves the loop, doesn't count.
 
 ## Order
 

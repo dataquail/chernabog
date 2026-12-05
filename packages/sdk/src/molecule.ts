@@ -473,7 +473,7 @@ const inferContract = (
     mustRoute: unique([...(document.mustRoute ?? []), ...owing]),
     exhaustive: true,
     waits: blocks.some((block) => block.waits),
-    last: false,
+    boundsRounds: Option.none(),
     progressOn: outcomes.filter(() => blocks.some((block) => block.waits)),
     progressUnless: Option.none(),
     stepNames: unique(blocks.flatMap((block): ReadonlyArray<string> => block.stepNames)),

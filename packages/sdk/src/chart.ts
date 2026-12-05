@@ -10,8 +10,14 @@ import * as Record from "effect/Record";
 
 import { blockNamed, type FlowPlan, NO_MOLECULES, type PlanNode } from "./compose.ts";
 
-// Where a sequence goes when it runs out, and where a `next` goes back to.
-type Exit = { readonly next: string; readonly loop: Option.Option<string> };
+// Where a sequence goes when it runs out, where a `next` goes back to, and
+// where each `exit` of the loop it is in goes: to its route, or `after` it.
+type Exit = {
+  readonly next: string;
+  readonly loop: Option.Option<string>;
+  readonly exits: { readonly [exit: string]: string };
+  readonly after: string;
+};
 
 type Drawing = {
   readonly lines: Array<string>;
@@ -97,6 +103,8 @@ const drawMolecule = (
   const entry = drawSteps(drawing, call.body, `${call.path}/`, {
     next: exit.next,
     loop: Option.none(),
+    exits: {},
+    after: exit.next,
   });
 
   drawing.lines.push("  end");
@@ -201,6 +209,8 @@ const drawEnd = (
   return idOf(path);
 };
 
+// A repeat's rounds in a box, and each exit's route after it: an exit inside
+// is an edge out of the box, labelled with its name, to its route, or on.
 const drawRepeat = (
   drawSteps: DrawSteps,
   drawing: Drawing,
@@ -210,11 +220,20 @@ const drawRepeat = (
 ) => {
   const path = `${prefix}${node.id}`;
 
+  const routes = Record.fromEntries(
+    node.branches.map((branch) => [branch.outcome, drawSteps(drawing, branch.steps, prefix, exit)]),
+  );
+
   drawing.nodes.add(path);
   drawing.lines.push(`  subgraph ${idOf(path)}_box [${label(`repeat · ${node.id}`)}]`);
   drawing.lines.push(`  ${idOf(path)}{{${label("round")}}}`);
 
-  const entry = drawSteps(drawing, node.steps, prefix, { ...exit, loop: Option.some(idOf(path)) });
+  const entry = drawSteps(drawing, node.steps, prefix, {
+    ...exit,
+    loop: Option.some(idOf(path)),
+    exits: routes,
+    after: exit.next,
+  });
 
   drawing.lines.push("  end");
   drawing.lines.push(`  ${idOf(path)} --> ${entry}`);
@@ -284,6 +303,15 @@ const drawNode = (
     case "next":
       return Option.getOrElse(exit.loop, () => exit.next);
 
+    case "exit":
+      drawing.nodes.add(path);
+      drawing.lines.push(`  ${idOf(path)}((${label(`exit ${node.exit}`)}))`);
+      drawing.lines.push(
+        `  ${idOf(path)} -->|${node.exit}| ${exit.exits[node.exit] ?? exit.after}`,
+      );
+
+      return idOf(path);
+
     case "repeat":
       return drawRepeat(drawSteps, drawing, node, prefix, exit);
 
@@ -339,7 +367,12 @@ export const mermaid = (plan: FlowPlan, options: ChartOptions = {}) => {
 
   drawing.lines.push(`  finished([${label("run finished")}])`);
 
-  const entry = drawSteps(drawing, plan.steps, "", { next: "finished", loop: Option.none() });
+  const entry = drawSteps(drawing, plan.steps, "", {
+    next: "finished",
+    loop: Option.none(),
+    exits: {},
+    after: "finished",
+  });
 
   const person = Option.match(
     Option.liftPredicate(PERSON, () => failures),

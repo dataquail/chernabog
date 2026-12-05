@@ -112,7 +112,7 @@ describe("the canvas draws a document's plan", () => {
 
     expect(tagOf(markup, "rounds")).toContain('class="plan-frame repeat"');
     expect(markup).toContain('aria-label="back to the start of rounds"');
-    expect(tagOf(markup, "steps[3].repeat.steps[5].if")).toContain('class="plan-frame if"');
+    expect(tagOf(markup, "steps[3].repeat.steps[6].if")).toContain('class="plan-frame if"');
     expect(markup).toContain("ships.value");
     expect(tagOf(markup, "started")).toContain('class="plan-frame forEach"');
     expect(markup).toContain('aria-label="template lane"');
@@ -128,7 +128,7 @@ describe("the canvas draws a document's plan", () => {
       outcomeNode("agent", "needs-clarification"),
       "asked",
       "released",
-      "steps[3].repeat.steps[9].steps[2].on.needs-clarification.steps[2]",
+      "steps[3].repeat.steps[10].steps[2].on.needs-clarification.steps[2]",
       "gate",
       "published",
       "ci",
@@ -230,11 +230,11 @@ describe("the arrows, worked out by walking the plan", () => {
     const loops = planEdges(EPIC.steps).filter((each) => each.kind === "loop");
 
     expect(loops).toEqual([
-      edge("steps[3].repeat.steps[4].on.moved.steps[0]", "rounds", "loop"),
       edge("steps[3].repeat.steps[5].on.moved.steps[0]", "rounds", "loop"),
-      edge("steps[3].repeat.steps[7].on.moved.steps[0]", "rounds", "loop"),
-      edge("steps[3].repeat.steps[8].on.none.steps[1]", "rounds", "loop"),
-      edge("steps[3].repeat.steps[11]", "rounds", "loop"),
+      edge("steps[3].repeat.steps[6].on.moved.steps[0]", "rounds", "loop"),
+      edge("steps[3].repeat.steps[8].on.moved.steps[0]", "rounds", "loop"),
+      edge("steps[3].repeat.steps[9].on.none.steps[1]", "rounds", "loop"),
+      edge("steps[3].repeat.steps[12]", "rounds", "loop"),
       edge("rounds", "rounds", "loop"),
     ]);
   });

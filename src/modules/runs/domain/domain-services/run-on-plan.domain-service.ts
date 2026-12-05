@@ -327,7 +327,19 @@ const unrun = (
     };
   }
 
-  if (node.kind === "if" || node.kind === "repeat" || node.kind === "forEach") {
+  if (node.kind === "repeat") {
+    return {
+      ...base,
+      body: children(node.steps),
+      branches: (node.branches ?? []).map((branch) => ({
+        outcome: branch.outcome,
+        taken: false,
+        steps: children(branch.steps),
+      })),
+    };
+  }
+
+  if (node.kind === "if" || node.kind === "forEach") {
     return { ...base, body: children(node.steps) };
   }
 
@@ -524,7 +536,7 @@ const walker = (read: Read, returned: Returned): Walk => {
       return unrun(read.molecules, node, place, unreached(passed));
     }
 
-    if (node.kind === "next" || node.kind === "first") {
+    if (node.kind === "next" || node.kind === "exit" || node.kind === "first") {
       if (passed) {
         return { ...base, state: "ok" };
       }
@@ -557,12 +569,33 @@ const walker = (read: Read, returned: Returned): Walk => {
 
       const last = Math.max(0, ...rounds);
 
+      // The route of the exit the rounds took, which runs after the repeat.
+      const exited = read.branches.get(key) ?? [];
+
+      const routes = (node.branches ?? []).map((branch): BranchOnPlan => {
+        if (exited.includes(branch.outcome)) {
+          return {
+            outcome: branch.outcome,
+            taken: true,
+            steps: sequence(walk, branch.steps, place, passed),
+          };
+        }
+
+        return {
+          outcome: branch.outcome,
+          taken: false,
+          steps: branch.steps.map((child) =>
+            unrun(read.molecules, child, place, unreached(exited.length > 0)),
+          ),
+        };
+      });
+
       const drawn = rounds.map((round): RoundOnPlan => {
         const steps = sequence(
           walk,
           node.steps,
           { round: Option.some(round), lane: place.lane },
-          passed || round < last,
+          passed || round < last || exited.length > 0,
         );
 
         const state = gather(steps.map((child) => child.state));
@@ -584,6 +617,7 @@ const walker = (read: Read, returned: Returned): Walk => {
               (round) => round.endedAt,
             ),
             body: latestRound.steps,
+            branches: routes,
             rounds: drawn,
           };
         },
@@ -693,7 +727,15 @@ const kindsOf = (
       ];
     }
 
-    if (node.kind === "if" || node.kind === "repeat" || node.kind === "forEach") {
+    if (node.kind === "repeat") {
+      return [
+        node,
+        ...kindsOf(molecules, node.steps),
+        ...(node.branches ?? []).flatMap((branch) => kindsOf(molecules, branch.steps)),
+      ];
+    }
+
+    if (node.kind === "if" || node.kind === "forEach") {
       return [node, ...kindsOf(molecules, node.steps)];
     }
 

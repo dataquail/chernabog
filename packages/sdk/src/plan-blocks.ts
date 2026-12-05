@@ -5,9 +5,10 @@
 // changes asked, the next round drafts it again with them.
 //
 // The checks and their fixes are plan.draft's own, with outcomes, rather than
-// logic in a document. What runs only once a run is on its way out (making
-// the issues, the epic, removing the checkout, posting questions) is `last`:
-// in a repeat it takes no round, so its step names are the recipe's.
+// logic in a document. What runs once a run is on its way out (making the
+// issues, the epic, removing the checkout, posting questions) takes no round:
+// a document runs it after its repeat's exit (ADR 25, decision 12), so its
+// step names are the recipe's.
 
 import {
   Claims,
@@ -348,7 +349,7 @@ export const planBlocks = {
     name: "plan.create",
     suits: ON_SPEC,
     about:
-      "Makes each task of the approved plan an issue and a sub-issue of the spec, links each to the tasks that block it, and only then queues them by kind: auto:eligible for auto, a with-person record, which projects auto:needs-human, for human, nothing for hybrid,, so no flow picks one up before its blockers are linked. A task's issue made before a crash is found by its marker, not made twice. It runs only on the run's way out.",
+      "Makes each task of the approved plan an issue and a sub-issue of the spec, links each to the tasks that block it, and only then queues them by kind: auto:eligible for auto, a with-person record, which projects auto:needs-human, for human, nothing for hybrid,, so no flow picks one up before its blockers are linked. A task's issue made before a crash is found by its marker, not made twice.",
     inputKinds: {
       issue: "IssueNumber: the spec",
       plan: "the plan approved, from plan.awaitAnswer's approved",
@@ -357,7 +358,6 @@ export const planBlocks = {
     outputKinds: { created: "each task's key and issue: for plan.becomeEpic" },
     outcomeKinds: {},
     before: ["plan.becomeEpic"],
-    last: true,
     inputs: { issue: "required", plan: "required", approved: "required" },
     run: (input: {
       readonly issue: IssueNumber;
@@ -374,7 +374,7 @@ export const planBlocks = {
     name: "plan.becomeEpic",
     suits: ON_SPEC,
     about:
-      "Labels the spec auto:epic, which the epic flow picks up, and takes auto:plan-approved off it; its became-epic record takes the rest of its status labels off. It deletes its branch, and says which issue each task became. It runs only on the run's way out.",
+      "Labels the spec auto:epic, which the epic flow picks up, and takes auto:plan-approved off it; its became-epic record takes the rest of its status labels off. It deletes its branch, and says which issue each task became.",
     inputKinds: {
       issue: "IssueNumber: the spec",
       plan: "the plan approved, from plan.awaitAnswer's approved",
@@ -382,7 +382,6 @@ export const planBlocks = {
     },
     outputKinds: "a summary, for `end`'s summary",
     outcomeKinds: {},
-    last: true,
     inputs: { issue: "required", plan: "required", created: "required" },
     run: (input: {
       readonly issue: IssueNumber;
@@ -400,12 +399,11 @@ export const planBlocks = {
     name: "plan.doneDrafting",
     suits: ON_SPEC,
     about:
-      "Removes the read-only checkout the agent drafted the plan in, before the run ends: as an epic, or with the agent's questions. A failure going to a person removes it too. It runs only on the run's way out, and a failure of its own fails the run.",
+      "Removes the read-only checkout the agent drafted the plan in, before the run ends: as an epic, or with the agent's questions. A failure going to a person removes it too. A failure of its own fails the run.",
     inputKinds: { issue: "IssueNumber: the spec" },
     outputKinds: "nothing",
     outcomeKinds: {},
     closes: ["remove-checkout"],
-    last: true,
     inputs: { issue: "required" },
     run: (input: { readonly issue: IssueNumber }) => Plan.doneDrafting(input.issue),
     raises: ["NeedsHuman", "Skip", "StepFailed"],
@@ -418,14 +416,13 @@ export const planBlocks = {
     name: "plan.askClarification",
     suits: ON_SPEC,
     about:
-      "Posts the agent's questions on the spec, records it asked-questions, which projects auto:needs-clarification, and says to answer them and apply auto:plan again. Its output is the reason to end with: end: needs-human, and the run lets the claim go. It runs only on the run's way out, and a failure of its own fails the run.",
+      "Posts the agent's questions on the spec, records it asked-questions, which projects auto:needs-clarification, and says to answer them and apply auto:plan again. Its output is the reason to end with: end: needs-human, and the run lets the claim go. A failure of its own fails the run.",
     inputKinds: {
       issue: "IssueNumber: the spec",
       draft: "the agent's answer, from plan.draft's needs-clarification",
     },
     outputKinds: "the reason, for `end: needs-human`",
     outcomeKinds: {},
-    last: true,
     inputs: { issue: "required", draft: "required" },
     run: (input: { readonly issue: IssueNumber; readonly draft: Plan.PlanDraft }) =>
       Plan.askForClarification(input.issue, input.draft),

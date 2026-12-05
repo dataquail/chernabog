@@ -1656,16 +1656,38 @@ export const awaitCiRound = (pullRequest: number, round: number, options: CiWait
   awaitChecks(pullRequest, round, options);
 
 // Fails for a person once red CI has had every fix round the settings allow.
-export const withinCiRounds = (round: number, failedChecks: ReadonlyArray<string>) =>
+// Red CI has had every fix round the settings allow: a document's
+// ci.withinRounds fails with it, typed, for its organism to route (ADR 25,
+// decision 12).
+export class CiRoundsSpent extends Schema.TaggedError<
+  CiRoundsSpent,
+  { readonly brand: "CiRoundsSpent" }
+>()("CiRoundsSpent", {
+  rounds: Schema.Finite,
+  failedChecks: Schema.Array(Schema.String),
+}) {
+  override get message() {
+    return `CI is still red after ${this.rounds} fix attempts: ${this.failedChecks.join(", ")}`;
+  }
+}
+
+// Fails with CiRoundsSpent once `round` passes the settings' ciRounds.
+export const ciRoundsLeft = (round: number, failedChecks: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const { rounds } = yield* Settings.ci;
 
     if (round > rounds) {
-      return yield* new NeedsHuman({
-        reason: `CI is still red after ${rounds} fix attempts: ${failedChecks.join(", ")}`,
-      });
+      return yield* new CiRoundsSpent({ rounds, failedChecks });
     }
   });
+
+// As ciRoundsLeft, for a recipe, which hands the run to a person.
+export const withinCiRounds = (round: number, failedChecks: ReadonlyArray<string>) =>
+  ciRoundsLeft(round, failedChecks).pipe(
+    Effect.catchTag("CiRoundsSpent", (spent) =>
+      Effect.fail(new NeedsHuman({ reason: spent.message })),
+    ),
+  );
 
 // The agent fixes red CI in its session, and the fix is pushed.
 export const fixCi = (

@@ -700,14 +700,18 @@ steps:
       const sources = yield* layers;
 
       // CI clear, the run ends without handing the pull request off.
+      const handOff = `          - id: handedOff
+            use: issue.handOff
+            in: { issue: trigger.issue, pr: attempt.pr, outcome: attempt.outcome }
+          - end: done
+            summary: handedOff`;
+
+      expect(sources.organism).toContain(handOff);
+
       const noHandOff = sources.organism.replace(
-        `                - id: handedOff
-                  use: issue.handOff
-                  in: { issue: trigger.issue, pr: attempt.pr, outcome: attempt.outcome }
-                - end: done
-                  summary: handedOff`,
-        `                - end: done
-                  summary: attempt.outcome.summary`,
+        handOff,
+        `          - end: done
+            summary: attempt.outcome.summary`,
       );
 
       expect(problemsOf(sources, [], noHandOff)).toContain("with hand-off not done");

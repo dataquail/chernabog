@@ -66,6 +66,9 @@ steps:
             failure: { NeedsHuman: told }
           - end: needs-human
             reason: told
+  # Each round reads CI, and on red has the agent fix it, until CI is
+  # clear, which leaves the loop, or red has had every round the settings
+  # allow, which goes to a person.
   - id: ci
     failure: { CiTimedOut: person }
     repeat:
@@ -77,14 +80,11 @@ steps:
           on:
             clear:
               steps:
-                - id: handedOff
-                  use: issue.handOff
-                  in: { issue: trigger.issue, pr: attempt.pr, outcome: attempt.outcome }
-                - end: done
-                  summary: handedOff
+                - exit: clear
         - id: limit
           use: ci.withinRounds
           in: { round: round, failedChecks: checks.failedChecks }
+          failure: { CiRoundsSpent: person }
         - id: fixed
           use: ci.fix
           in:
@@ -95,3 +95,11 @@ steps:
             branch: claim.branch
             base: claim.base
         - next: {}
+    on:
+      clear:
+        steps:
+          - id: handedOff
+            use: issue.handOff
+            in: { issue: trigger.issue, pr: attempt.pr, outcome: attempt.outcome }
+          - end: done
+            summary: handedOff
