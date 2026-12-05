@@ -410,6 +410,35 @@ h3 {
   border-style: dashed;
 }
 
+/* A molecule's call: a double edge, closed or open, and its toggle beside
+   it; a molecule's return, which comes back to its call. */
+.plan-node.molecule,
+.plan-frame.molecule {
+  border-style: double;
+  border-width: 3px;
+}
+
+.plan-call,
+.plan-frame.molecule > header {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.plan-toggle {
+  padding: 0 4px;
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+}
+
+.plan-node.return {
+  border-style: dashed;
+  color: var(--muted);
+}
+
 .plan-outcome {
   margin-top: 6px;
   padding: 2px 8px;

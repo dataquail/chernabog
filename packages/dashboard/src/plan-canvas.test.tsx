@@ -20,14 +20,22 @@ import {
 
 import { DOCUMENT_PLANS } from "./document-plans.ts";
 import { FlowPlanSection } from "./flows.tsx";
-import { PlanCanvas, PlanNodeDetail } from "./plan-canvas.tsx";
-import { nodeById, nodeStates, outcomeNode, type PlanEdge, planEdges } from "./plan-graph.ts";
+import { moleculesOf, PlanCanvas, PlanNodeDetail } from "./plan-canvas.tsx";
+import {
+  nodeById,
+  nodeStates,
+  openedIn,
+  outcomeNode,
+  type PlanEdge,
+  planEdges,
+} from "./plan-graph.ts";
 
 // The documents' plans as Compose.plan compiles them (test/dashboard-plans.test.ts
 // holds the file to it), as the page decodes a flow's.
 const REVIEW = Schema.decodeUnknownSync(FlowPlan)(DOCUMENT_PLANS.review);
 const IMPLEMENT = Schema.decodeUnknownSync(FlowPlan)(DOCUMENT_PLANS.implement);
 const EPIC = Schema.decodeUnknownSync(FlowPlan)(DOCUMENT_PLANS.epic);
+const ORGANISM = Schema.decodeUnknownSync(FlowPlan)(DOCUMENT_PLANS.organism);
 
 const canvas = (plan: FlowPlan, states = Option.none<ReadonlyMap<string, NodeState>>()) =>
   renderToStaticMarkup(
@@ -330,5 +338,62 @@ describe("the flows page's plan of a flow", () => {
 
     expect(markup).toContain("written in TypeScript");
     expect(markup).not.toContain("plan-canvas");
+  });
+});
+
+describe("a plan's molecules", () => {
+  test("are the same object each time a plan with none is asked", () => {
+    expect(moleculesOf(REVIEW)).toBe(moleculesOf(REVIEW));
+    expect(moleculesOf(REVIEW)).toEqual({});
+  });
+});
+
+describe("a step that uses a molecule", () => {
+  const molecules = ORGANISM.molecules ?? {};
+
+  test("is one box with its toggle, its molecule's steps not drawn until it's opened", () => {
+    const markup = canvas(ORGANISM);
+
+    expect(tagOf(markup, "attempt")).toContain("molecule");
+    expect(markup).toContain('aria-label="open implement.attempt at attempt"');
+    expect(nodesIn(markup)).not.toContain("attempt/worktree");
+  });
+
+  test("opened, chains the molecule's steps inside it, and a molecule it uses closed", () => {
+    const edges = planEdges(ORGANISM.steps, openedIn(molecules, new Set(["attempt"])));
+
+    expect(edges).toContainEqual(edge("attempt/worktree", "attempt/agent", "next"));
+    expect(edges).toContainEqual(edge("attempt/agent", "attempt/published", "next"));
+    expect(edges).toContainEqual(
+      edge("attempt/agent", outcomeNode("attempt/agent", "needs-clarification"), "branch"),
+    );
+    expect(edges.some((each) => each.from.startsWith("attempt/published/"))).toBe(false);
+    // Into the call and out to its outcomes, as when it's closed.
+    expect(edges).toContainEqual(edge("claim", "attempt", "next"));
+    expect(edges).toContainEqual(edge("attempt", outcomeNode("attempt", "opened"), "branch"));
+  });
+
+  test("closed, draws no arrow inside it", () => {
+    expect(planEdges(ORGANISM.steps).some((each) => each.from.includes("/"))).toBe(false);
+  });
+
+  test("its steps and its nested molecule's are found by the ids a run records", () => {
+    expect(
+      Option.map(
+        nodeById(ORGANISM.steps, "attempt/published/push", molecules),
+        (node) => node.kind,
+      ),
+    ).toEqual(Option.some("use"));
+    expect(
+      Option.map(nodeById(ORGANISM.steps, "attempt/steps[3]", molecules), (node) => node.kind),
+    ).toEqual(Option.some("return"));
+  });
+
+  test("a return says the outcome it comes back with, and what with", () => {
+    const back = Option.getOrThrow(nodeById(ORGANISM.steps, "attempt/steps[3]", molecules));
+    const markup = renderToStaticMarkup(<PlanNodeDetail node={back} />);
+
+    expect(markup).toContain("comes back to its caller with");
+    expect(markup).toContain("opened");
   });
 });

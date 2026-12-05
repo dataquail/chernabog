@@ -6,7 +6,8 @@
 // (routes.ts). A repeat shows one round at a time: the one picked, else the
 // one a link to a node names, else its latest. The arrows join the boxes as
 // they do on a flow's plan (plan-graph.ts), with set up before the plan and
-// wrap up after it, and a forEach's lanes joined by what each waited on.
+// wrap up after it, and a forEach's lanes joined by what each waited on. A
+// step that uses a molecule holds the molecule's steps, drawn when it's open.
 
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
@@ -179,10 +180,34 @@ type Chain = { readonly edges: ReadonlyArray<PlanEdge>; readonly exits: Readonly
 
 const EMPTY: Chain = { edges: [], exits: [] };
 
+// The keys of the steps that use a molecule drawn open.
+export type Open = ReadonlySet<string>;
+
+// Whether a node uses a molecule: it holds the molecule's steps.
+export const callsMolecule = (node: NodeOnPlan) =>
+  (node.node.kind === "use" || node.node.kind === "stage") && node.body.length > 0;
+
+// The steps of a molecule the run is in, or failed in, open, and of one that
+// holds the place shown, by its key; the rest closed.
+export const openWhereRun = (run: Drawn, at: Option.Option<string> = Option.none()): Open =>
+  new Set(
+    everyNode(run.steps)
+      .filter(
+        (node) =>
+          callsMolecule(node) &&
+          (node.state === "running" ||
+            node.state === "waiting" ||
+            node.state === "failed" ||
+            everyNode(node.body).some((inner) => Option.contains(at, nodeKey(inner)))),
+      )
+      .map(nodeKey),
+  );
+
 type WalkChain = (
   steps: ReadonlyArray<NodeOnPlan>,
   loop: Option.Option<string>,
   rounds: Rounds,
+  open: Open,
 ) => Chain;
 
 const walkNode = (
@@ -190,15 +215,24 @@ const walkNode = (
   node: NodeOnPlan,
   loop: Option.Option<string>,
   rounds: Rounds,
+  open: Open,
 ): Chain => {
   const key = nodeKey(node);
 
   switch (node.node.kind) {
     case "use":
     case "stage": {
+      const inside = Option.match(
+        Option.liftPredicate(node, () => open.has(key)),
+        {
+          onNone: () => [],
+          onSome: (opened) => walkChain(opened.body, Option.none(), rounds, open).edges,
+        },
+      );
+
       const branches = node.branches.map((branch) => {
         const label = outcomeNode(key, branch.outcome);
-        const inner = walkChain(branch.steps, loop, rounds);
+        const inner = walkChain(branch.steps, loop, rounds, open);
 
         const edges: ReadonlyArray<PlanEdge> = [
           { from: key, to: label, kind: "branch" },
@@ -216,12 +250,13 @@ const walkNode = (
       });
 
       return {
-        edges: branches.flatMap((branch) => branch.edges),
+        edges: [...inside, ...branches.flatMap((branch) => branch.edges)],
         exits: [key, ...branches.flatMap((branch) => branch.exits)],
       };
     }
 
     case "end":
+    case "return":
       return EMPTY;
     case "next":
       return {
@@ -233,18 +268,18 @@ const walkNode = (
     case "first":
       return { edges: [], exits: [key] };
     case "if":
-      return { edges: walkChain(node.body, loop, rounds).edges, exits: [key] };
+      return { edges: walkChain(node.body, loop, rounds, open).edges, exits: [key] };
     case "repeat":
       return {
         edges: [
-          ...walkChain(bodyOf(node, rounds), Option.some(key), rounds).edges,
+          ...walkChain(bodyOf(node, rounds), Option.some(key), rounds, open).edges,
           { from: key, to: key, kind: "loop" },
         ],
         exits: [key],
       };
     case "forEach": {
       const inLanes = node.lanes.flatMap(
-        (lane) => walkChain(lane.body, Option.none(), rounds).edges,
+        (lane) => walkChain(lane.body, Option.none(), rounds, open).edges,
       );
 
       // Arrows from a lane to those that waited on it; those from the
@@ -258,24 +293,29 @@ const walkNode = (
         }));
 
       return {
-        edges: [...walkChain(node.body, Option.none(), rounds).edges, ...inLanes, ...between],
+        edges: [...walkChain(node.body, Option.none(), rounds, open).edges, ...inLanes, ...between],
         exits: [key],
       };
     }
   }
 };
 
-const walkChain: WalkChain = (steps, loop, rounds) =>
+const walkChain: WalkChain = (steps, loop, rounds, open) =>
   Arr.reduce(steps, EMPTY, (sofar, node) => {
-    const walked = walkNode(walkChain, node, loop, rounds);
+    const walked = walkNode(walkChain, node, loop, rounds, open);
     const into = sofar.exits.map((from): PlanEdge => ({ from, to: nodeKey(node), kind: "next" }));
 
     return { edges: [...sofar.edges, ...into, ...walked.edges], exits: walked.exits };
   });
 
-// Every arrow of the run as its canvas shows it, each repeat at its round.
-export const runEdges = (run: Drawn, rounds: Rounds): ReadonlyArray<PlanEdge> => {
-  const chain = walkChain(run.steps, Option.none(), rounds);
+// Every arrow of the run as its canvas shows it, each repeat at its round,
+// inside the molecules' calls it opens.
+export const runEdges = (
+  run: Drawn,
+  rounds: Rounds,
+  open: Open = new Set(),
+): ReadonlyArray<PlanEdge> => {
+  const chain = walkChain(run.steps, Option.none(), rounds, open);
 
   return [
     ...Option.toArray(

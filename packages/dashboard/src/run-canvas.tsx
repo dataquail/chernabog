@@ -5,7 +5,9 @@
 // parked. A branch the run didn't take is greyed, a node it hasn't reached
 // outlined. Set up and wrap up sit at each end. A repeat shows one round,
 // with a picker of its rounds; a forEach holds its lanes in columns by what
-// each waited on, or its template lane until its items are known.
+// each waited on, or its template lane until its items are known. A step
+// that uses a molecule is one box, open as a frame of the molecule's steps
+// while the run is in it or failed in it, and opened or closed by its toggle.
 
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
@@ -13,14 +15,26 @@ import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 
 import type { BranchOnPlan, NodeOnPlan, NodeState, OffPlan, RunOnPlan } from "#daemon/protocol";
 
-import { Arrows, MARK, Named, SAID, useArrows, whatCalls } from "./plan-canvas.tsx";
+import {
+  Arrows,
+  type CallNode,
+  MARK,
+  Named,
+  SAID,
+  Toggle,
+  useArrows,
+  whatCalls,
+} from "./plan-canvas.tsx";
 import { outcomeNode } from "./plan-graph.ts";
 import { nodeHref, type NodePlace } from "./routes.ts";
 import {
   bodyOf,
+  callsMolecule,
   laneKey,
   lanePlace,
   nodeKey,
+  type Open,
+  openWhereRun,
   placeKey,
   placeOf,
   type Rounds,
@@ -40,6 +54,9 @@ type Canvas = {
   readonly at: Option.Option<string>;
   readonly rounds: Rounds;
   readonly pick: (repeat: string, round: number) => void;
+  // The molecules' calls drawn open, by key, and what opens or closes one.
+  readonly open: Open;
+  readonly onToggle: (key: string) => void;
   // How a chain of steps is drawn, which each frame draws its steps with.
   readonly Chain: ChainView;
 };
@@ -199,6 +216,59 @@ const Lanes = ({ canvas, node }: { readonly canvas: Canvas; readonly node: NodeO
   </div>
 );
 
+// A block's or a stage's box; a molecule's call's, closed, with its toggle,
+// or open, a frame of the molecule's steps.
+const CallBox = ({
+  canvas,
+  node,
+  plan,
+}: {
+  readonly canvas: Canvas;
+  readonly node: NodeOnPlan;
+  readonly plan: CallNode;
+}) => {
+  const keyed = nodeKey(node);
+  const box = { canvas, keyed, place: placeOf(node), timed: node };
+
+  if (!callsMolecule(node)) {
+    return (
+      <Box {...box} className={plan.kind}>
+        <Named id={plan.id} what={whatCalls(plan)} />
+      </Box>
+    );
+  }
+
+  const isOpen = canvas.open.has(keyed);
+  const name = `molecule ${whatCalls(plan)}`;
+
+  const toggle = (
+    <Toggle id={keyed} isOpen={isOpen} name={whatCalls(plan)} onToggle={canvas.onToggle} />
+  );
+
+  if (isOpen) {
+    return (
+      <section className={frameClass("molecule", node)} data-node={keyed}>
+        <header>
+          <FrameName canvas={canvas} node={node}>
+            <Named id={plan.id} what={name} />
+          </FrameName>
+          {toggle}
+        </header>
+        <canvas.Chain canvas={canvas} steps={node.body} />
+      </section>
+    );
+  }
+
+  return (
+    <div className="plan-call">
+      <Box {...box} className={`${plan.kind} molecule`}>
+        <Named id={plan.id} what={name} />
+      </Box>
+      {toggle}
+    </div>
+  );
+};
+
 const Step = ({
   canvas,
   node,
@@ -215,11 +285,15 @@ const Step = ({
     case "stage":
       return (
         <>
-          <Box {...box} className={plan.kind}>
-            <Named id={plan.id} what={whatCalls(plan)} />
-          </Box>
+          <CallBox canvas={canvas} node={node} plan={plan} />
           <Fork canvas={canvas} node={node} />
         </>
+      );
+    case "return":
+      return (
+        <Box {...box} className="return">
+          ↩ {plan.return}
+        </Box>
       );
     case "end":
       return (
@@ -347,7 +421,33 @@ export const RunCanvas = ({
     [run, atLine, picked],
   );
 
-  const edges = useMemo(() => runEdges(run, rounds), [run, rounds]);
+  // Open where the run is in a molecule, failed in one, or at the place
+  // shown, but for the calls a person opened or closed, which stay as they
+  // left them as the run moves on, until another run is shown.
+  const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
+
+  useEffect(() => {
+    setChosen(new Map());
+  }, [runId]);
+
+  const open = useMemo((): Open => {
+    const auto = openWhereRun(
+      run,
+      Option.liftPredicate(atLine, (key) => key !== ""),
+    );
+
+    return new Set(
+      [...new Set([...auto, ...chosen.keys()])].filter((key) =>
+        Option.getOrElse(Option.fromUndefinedOr(chosen.get(key)), () => auto.has(key)),
+      ),
+    );
+  }, [run, atLine, chosen]);
+
+  const onToggle = (key: string) => {
+    setChosen((was) => new Map([...was, [key, !open.has(key)]]));
+  };
+
+  const edges = useMemo(() => runEdges(run, rounds, open), [run, rounds, open]);
   const arrows = useArrows(id, edges);
 
   const canvas: Canvas = {
@@ -359,6 +459,8 @@ export const RunCanvas = ({
     pick: (repeat, round) => {
       setPicked((held) => new Map([...held, [repeat, round]]));
     },
+    open,
+    onToggle,
     Chain,
   };
 

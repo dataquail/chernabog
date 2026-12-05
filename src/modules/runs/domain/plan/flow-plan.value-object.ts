@@ -1,3 +1,5 @@
+import * as Option from "effect/Option";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 
 // A flow's plan: the tree of the flow document it was compiled from, as data,
@@ -11,7 +13,11 @@ import * as Schema from "effect/Schema";
 // branches by outcome; how an end ends; a repeat's state and body; what a
 // next carries to the next round;
 // a forEach's items, what it names each, its scope and its lane's steps; an
-// if's condition, over the step it runs; and what a first chooses between.
+// if's condition, over the step it runs; what a first chooses between; and
+// which outcome a molecule's `return` comes back to its caller with.
+//
+// A step that uses a molecule is a `use` of the molecule's name, and the
+// plan carries each molecule's own steps under `molecules`, by name.
 
 type Wiring = { readonly [input: string]: Schema.Json };
 
@@ -55,7 +61,8 @@ export type PlanNode =
       }
     >
   | NodeOf<"if", { readonly condition: string; readonly steps: ReadonlyArray<PlanNode> }>
-  | NodeOf<"first", { readonly first: ReadonlyArray<string> }>;
+  | NodeOf<"first", { readonly first: ReadonlyArray<string> }>
+  | NodeOf<"return", { readonly return: string; readonly with: Wiring }>;
 
 const Wiring = Schema.Record(Schema.String, Schema.Json);
 
@@ -109,6 +116,7 @@ export const PlanNode: Schema.Codec<PlanNode> = Schema.Union([
   }),
   Schema.Struct({ ...node("if"), condition: Schema.String, steps: Nodes }),
   Schema.Struct({ ...node("first"), first: Schema.Array(Schema.String) }),
+  Schema.Struct({ ...node("return"), return: Schema.String, with: Wiring }),
 ]);
 
 // A flow's plan, and the hash of its content, which two compiles of one
@@ -118,7 +126,55 @@ export class FlowPlan extends Schema.Class<FlowPlan, { readonly brand: "FlowPlan
   subject: Schema.String,
   hash: Schema.String,
   steps: Nodes,
+  // Each molecule's steps, by its name, for the plan's steps that use one;
+  // absent when it uses none, and from a plan compiled before molecules.
+  molecules: Schema.optionalKey(Schema.Record(Schema.String, Nodes)),
 }) {}
+
+// The molecules of a plan, by name.
+export type PlanMolecules = { readonly [name: string]: ReadonlyArray<PlanNode> };
+
+// A node, and the nodes it holds, with `call/` before each id, as a run
+// records the steps of a molecule it ran at the node `call`.
+const under = (call: string, step: PlanNode): PlanNode => {
+  const id = `${call}/${step.id}`;
+
+  switch (step.kind) {
+    case "use":
+    case "stage":
+      return {
+        ...step,
+        id,
+        branches: step.branches.map((branch) => ({
+          ...branch,
+          steps: branch.steps.map((each) => under(call, each)),
+        })),
+      };
+    case "repeat":
+    case "forEach":
+    case "if":
+      return { ...step, id, steps: step.steps.map((each) => under(call, each)) };
+    case "end":
+    case "next":
+    case "first":
+    case "return":
+      return { ...step, id };
+  }
+};
+
+// The steps of the molecule a node runs, under the node's id, as the run
+// records them (`attempt/worktree`); none for a node that runs no molecule.
+// A molecule's own call to another is expanded the same way, from its id.
+const stepsCalled = (molecules: PlanMolecules, step: PlanNode) =>
+  Option.flatMap(
+    Option.liftPredicate(step, (each) => each.kind === "use"),
+    (call) =>
+      Option.map(Record.get(molecules, call.block), (steps) =>
+        steps.map((each) => under(call.id, each)),
+      ),
+  );
+
+export const FlowPlans = { stepsCalled } as const;
 
 // A plan by its hash, if a run started with it.
 export class FoundPlan extends Schema.Class<FoundPlan, { readonly brand: "FoundPlan" }>(
