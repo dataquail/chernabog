@@ -517,8 +517,47 @@ type OutcomeReaders<Output> = {
   readonly [Name in string]: (output: Output) => Option.Option<unknown>;
 };
 
-// What a document's checks read of an atom: all but its run and how a run
-// takes its wait up.
+// What a document's checks read of a block, an atom or a molecule alike (ADR
+// 25): all but its run and how a run takes its wait up. An atom's is written
+// in its spec; a molecule's is worked out from its body. Each field is as wide
+// as any block's, so the compiler reads the two the same way.
+export type Contract = {
+  readonly name: string;
+  readonly about: string;
+  // The errors it can fail with, by tag, which its organism says the meaning
+  // of (ADR 25, decision 2).
+  readonly raises: ReadonlyArray<string>;
+  readonly inputKinds: { readonly [input: string]: string };
+  readonly outputKinds: string | { readonly [field: string]: string };
+  readonly outcomeKinds: { readonly [outcome: string]: string };
+  readonly fixed: ReadonlyArray<string>;
+  readonly either: ReadonlyArray<string>;
+  readonly before: ReadonlyArray<string>;
+  readonly needs: ReadonlyArray<string>;
+  // What it leaves to do on every way out, and what only an outcome leaves.
+  readonly opens: ReadonlyArray<string>;
+  readonly opensOn: { readonly [outcome: string]: ReadonlyArray<string> };
+  // What it does on every way out, and what only an outcome does.
+  readonly closes: ReadonlyArray<string>;
+  readonly closesOn: { readonly [outcome: string]: ReadonlyArray<string> };
+  readonly inputs: { readonly [input: string]: "required" | "optional" };
+  // Each outcome: an atom's reader of its output, or that a molecule has it.
+  readonly outcomes: {
+    readonly [outcome: string]: true | ((output: never) => Option.Option<unknown>);
+  };
+  readonly mustRoute: ReadonlyArray<string>;
+  readonly exhaustive: boolean;
+  readonly waits: boolean;
+  readonly last: boolean;
+  readonly progressOn: ReadonlyArray<string>;
+  readonly progressUnless: Option.Option<string>;
+  readonly stepNames: ReadonlyArray<string>;
+  readonly suits: Option.Option<ReadonlyArray<string>>;
+  readonly records: ReadonlyArray<Recorded>;
+  readonly recordsInput: Option.Option<string>;
+  readonly contributes: Contribution;
+};
+
 const described = <Input, Output, E extends Tagged, R, Outcomes>(
   spec: BlockSpec<Input, Output, E, R, Outcomes> & { readonly raises: Raises<E> },
 ) => ({
@@ -536,6 +575,8 @@ const described = <Input, Output, E extends Tagged, R, Outcomes>(
   needs: spec.needs ?? [],
   opens: spec.opens ?? [],
   closes: spec.closes ?? [],
+  // An atom closes what it closes however it comes out.
+  closesOn: {},
   opensOn: opensOf(spec.opensOn ?? {}),
   inputs: inputNeedsOf(spec.inputs),
   outcomes: spec.outcomes,
