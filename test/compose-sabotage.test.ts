@@ -705,7 +705,11 @@ describe("the comparison sees a human-initiated flow that", () => {
     "hands a failure before the session to a person, rather than failing",
     target,
     "when the worktree's install fails",
-    (source) => source.replaceAll(', {"StepFailed":"fail"}', ""),
+    (source) =>
+      source.replaceAll(
+        '{"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}',
+        '{"NeedsHuman":"told","Skip":"skip","StepFailed":"person"}',
+      ),
   );
 
   sabotaged(

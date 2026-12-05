@@ -239,7 +239,9 @@ describe("chernabog recipes blocks", () => {
 
     expect(named.code).toBe(0);
     expect(named.output).toContain("gate.local: Runs the repo's local gate");
-    expect(named.output).toContain("if it fails: ");
+    expect(named.output).toContain(
+      "raises, which the flow says the meaning of under failure: NeedsHuman, Skip, StepFailed",
+    );
     expect(named.output).toContain("with labels: a list of eligible and ship");
     expect(named.output).not.toContain("agent.implement");
 

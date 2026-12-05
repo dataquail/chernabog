@@ -9,7 +9,7 @@ import * as Option from "effect/Option";
 import {
   type BaseBranch,
   type BranchName,
-  defineBlock,
+  defineAtom,
   onBase,
   type PullRequestNumber,
   type WorktreePath,
@@ -38,7 +38,7 @@ export const ciAtomBlocks = {
   // ciTimeout passes, and never parks: an organism's own park (#830, ADR 25's
   // amendment #837) replaces the polling, so the run ends while CI runs and a
   // new one takes the item up once it settles.
-  "ci.await": defineBlock({
+  "ci.await": defineAtom({
     name: "ci.await",
     about:
       "Waits for the pull request's CI to settle, in a round of its own, and says whether it is red, with the checks that failed, or clear: green, or conflicting with its base, where CI won't run.",
@@ -50,7 +50,7 @@ export const ciAtomBlocks = {
     inputs: { pr: "required", round: "required" },
     run: (input: { readonly pr: PullRequestNumber; readonly round: number }) =>
       Implement.awaitCiRound(input.pr, input.round, {}).pipe(Effect.map(readingOf)),
-    failures: { CiTimedOut: "person", NeedsHuman: "person", Skip: "skip", StepFailed: "person" },
+    raises: ["CiTimedOut", "NeedsHuman", "Skip", "StepFailed"],
     contributes: { settings: Settings.Ci.fields },
     outcomes: {
       red: (read: { readonly state: string; readonly failedChecks: ReadonlyArray<string> }) =>
@@ -62,7 +62,7 @@ export const ciAtomBlocks = {
     exhaustive: true,
   }),
 
-  "ci.withinRounds": defineBlock({
+  "ci.withinRounds": defineAtom({
     name: "ci.withinRounds",
     about:
       "Fails for a person once red CI has had every fix round the settings allow, naming the checks still failing.",
@@ -73,13 +73,13 @@ export const ciAtomBlocks = {
     inputs: { round: "required", failedChecks: "required" },
     run: (input: { readonly round: number; readonly failedChecks: ReadonlyArray<string> }) =>
       Implement.withinCiRounds(input.round, input.failedChecks),
-    failures: { NeedsHuman: "person" },
+    raises: ["NeedsHuman"],
     contributes: { settings: Settings.Ci.fields },
     outcomes: {},
     mustRoute: [],
   }),
 
-  "ci.fix": defineBlock({
+  "ci.fix": defineAtom({
     name: "ci.fix",
     about:
       "Has the agent fix red CI in this run's session, in the worktree, and pushes the fix, in steps of the round's own.",
@@ -118,13 +118,7 @@ export const ciAtomBlocks = {
         { ...Implement.thisRunsSession, branch: input.branch, ...onBase(input.base) },
         {},
       ),
-    failures: {
-      NeedsHuman: "person",
-      NothingCommitted: "person",
-      PushRejected: "person",
-      Skip: "skip",
-      StepFailed: "person",
-    },
+    raises: ["NeedsHuman", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
     contributes: {},
     outcomes: {},
     mustRoute: [],
