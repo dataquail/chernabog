@@ -44,7 +44,13 @@ steps:
         steps:
           - end: done
             summary: review.changesAsked
-failure: { NeedsHuman: told, NotFound: skip, PullRequestClosed: skip, Skip: skip, StepFailed: fail }
+failure:
+  NeedsHuman: told
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  Skip: skip
+  StepFailed: fail
 `;
 
 // An Effect stage of a repo's own, in .chernabog/stages/.

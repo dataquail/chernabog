@@ -2754,17 +2754,17 @@ const checkScopeSaid = (
   checkSaid(checking, said, at);
 
   const raised = raisedWithin(steps);
-  const known = errorNames();
+  const errors = errorNames();
 
   for (const tag of Object.keys(said).filter((each) => !raised.includes(each))) {
     say(
       checking,
       `${at}.${tag}`,
       Option.match(
-        Option.liftPredicate(tag, (each) => known.includes(each)),
+        Option.liftPredicate(tag, (each) => errors.includes(each)),
         {
           onNone: () =>
-            `no error is named ${tag}; ${pointing(tag, known, "chernabog recipes blocks lists what each block raises")}`,
+            `no error is named ${tag}; ${pointing(tag, errors, "chernabog recipes blocks lists what each block raises")}`,
           onSome: () =>
             `nothing here can raise ${tag}: its steps raise ${listed(raised, "nothing")}`,
         },
@@ -3060,7 +3060,7 @@ A reference under in, summary or reason is a step's id, for its whole output, or
 
 A block suits only the subjects its listing says, after suits; a document may use only those that suit its subject, and chernabog recipes blocks --subject <subject> lists only them and the sources for it.
 
-A flow says what each error a step raises means, by its listing's raises: person tells a person and stops, told stops because a person already knows, skip ends with nothing to do, fail ends failed. Say it as failure: { <error>: <one of those> } on the step, or on a scope of steps around it: a branch under on, a repeat, a forEach, or the whole flow at its top. The innermost that names an error wins, and an error nothing says is refused.
+A flow says what each error a step raises means, by its listing's raises: person tells a person and stops, told stops without telling anyone (say it of PersonTold, which a block raises once it told a person itself; NeedsHuman means nobody has been told), skip ends with nothing to do, fail ends failed. Say it as failure: { <error>: <one of those> } on the step, or on a scope of steps around it: a branch under on, a repeat, a forEach, or the whole flow at its top. The innermost that names an error wins, and an error nothing says is refused.
 
 A compiled flow runs once the flow file is on the default branch and a persona's flows in machine config list it.
 

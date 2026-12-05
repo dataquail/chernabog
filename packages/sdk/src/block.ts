@@ -158,9 +158,22 @@ export class ToPerson extends Schema.TaggedError<ToPerson, { readonly brand: "To
   { reason: Schema.String },
 ) {}
 
+// A person already told why the run stopped: an atom that labelled and
+// commented before it failed raises this, never NeedsHuman, so an organism
+// can say told of it and person of a NeedsHuman nobody has been told of.
+export class PersonTold extends Schema.TaggedError<PersonTold, { readonly brand: "PersonTold" }>()(
+  "PersonTold",
+  { reason: Schema.String },
+) {}
+
+// What an atom raises for a NeedsHuman that comes after it told a person:
+// `Effect.catchTag("NeedsHuman", toldPerson)`.
+export const toldPerson = (told: NeedsHuman) =>
+  Effect.fail(new PersonTold({ reason: told.reason }));
+
 const reasonOf = (error: Tagged) => {
   // Each says why in its reason; its message, as an Error's, is empty.
-  if (error instanceof NeedsHuman || error instanceof Skip) {
+  if (error instanceof NeedsHuman || error instanceof Skip || error instanceof PersonTold) {
     return error.reason;
   }
 
@@ -512,7 +525,7 @@ const described = <Input, Output, E extends Tagged, R, Outcomes>(
   name: spec.name,
   // The errors it can fail with, by tag, which its document's organism says
   // the meaning of (ADR 25, decision 2).
-  raises: [...spec.raises].toSorted(),
+  raises: [...new Set(spec.raises)].toSorted(),
   about: spec.about,
   inputKinds: kindsOf(spec.inputKinds),
   outputKinds: outputKindsOf(spec.outputKinds),
@@ -551,6 +564,15 @@ const parksOf = <Input, Output, E, R>(parks: Option.Option<Parks<Input, Output, 
     polls: each.polls,
   }));
 
+// A flow compiled by an SDK from before atoms passes each step's failures
+// beside its input, for the block to settle; an atom settles none, so such a
+// flow would leave them unsaid.
+const settledByOlderFlow = (older: ReadonlyArray<object>) =>
+  older.some((overrides) => Object.keys(overrides).length > 0);
+
+const COMPILED_BEFORE_ATOMS =
+  "this flow was compiled by an older SDK, whose blocks settled their own failures; run chernabog recipes compile";
+
 // An atom (ADR 25): it fails with the typed errors it lists under `raises`
 // and settles none of them, so the organism that uses it, directly or through
 // a molecule, says what each means.
@@ -568,7 +590,14 @@ export const defineAtom = <
 ) => ({
   ...described(spec),
   parks: parksOf(Option.fromUndefinedOr(spec.parks)),
-  run: (input: Input) => spec.run(input),
+  run: (input: Input, ...older: ReadonlyArray<object>) =>
+    Effect.suspend(() => {
+      if (settledByOlderFlow(older)) {
+        return Effect.die(new Error(COMPILED_BEFORE_ATOMS));
+      }
+
+      return spec.run(input);
+    }),
 });
 
 // What a document says each failure of a stage means: a stage has no table of

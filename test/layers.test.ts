@@ -562,8 +562,8 @@ steps:
         const sources = yield* layers;
 
         const failing = sources.organism.replace(
-          "    failure: { NotFound: skip, NothingCommitted: person, PushRejected: person }",
-          "    failure: { NeedsHuman: fail, NotFound: skip, NothingCommitted: person, PushRejected: person }",
+          "    use: implement.attempt\n",
+          "    use: implement.attempt\n    failure: { NeedsHuman: fail }\n",
         );
 
         const flow = (yield* loadedFrom({ ...sources, organism: failing })).default;
@@ -580,8 +580,8 @@ steps:
       const sources = yield* layers;
 
       const misspelt = sources.organism.replace(
-        "failure: { NeedsHuman: person, Skip: skip, StepFailed: person }",
-        "failure: { NeedHuman: person, NeedsHuman: person, Skip: skip, StepFailed: person }",
+        "  NeedsHuman: person\n",
+        "  NeedHuman: person\n  NeedsHuman: person\n",
       );
 
       const stale = sources.organism.replace(

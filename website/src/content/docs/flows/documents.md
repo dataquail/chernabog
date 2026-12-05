@@ -18,7 +18,13 @@ concurrency: 1
 trigger:
   - use: review.requested
   - use: review.waitingElsewhere
-failure: { NeedsHuman: told, NotFound: skip, PullRequestClosed: skip, Skip: skip, StepFailed: fail }
+failure:
+  NeedsHuman: told
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  Skip: skip
+  StepFailed: fail
 steps:
   - id: spec
     use: pr.specGuard
@@ -114,28 +120,36 @@ steps:
 A block fails with typed errors, and settles none of them: what an error means for the flow is the flow's to say, under `failure`, as one of four:
 
 - `person` tells a person why, as the subject does (a comment, `auto:needs-human`), and stops.
-- `told` stops without telling them again, for an error whose block already told a person, such as a claim that found the issue taken by hand.
+- `told` stops without telling anyone, because a person already knows or the flow means to stop quietly.
 - `skip` ends the run skipped: there was nothing to do.
-- `fail` ends the run failed.
+- `fail` ends the run failed. A failure inside a molecule names the block it came from, such as `implement.attempt/change.publish/branch.push`.
 
-`chernabog recipes blocks` lists what each block `raises`. Say what each error means on the step, or on a scope of steps around it: a branch under `on`, a `repeat`, a `forEach`, or the whole flow at its top. The innermost that names an error wins, so the top says what most steps mean and a step or a scope says where it means otherwise:
+`chernabog recipes blocks` lists what each block `raises`. `NeedsHuman` means nobody has been told yet. `PersonTold` means the block told a person itself before it stopped, as `issue.claim` does when it won't take an issue on, `pr.specGuard` when a behavior spec needs a person's approval, and `pr.land` when GitHub refuses the merge. So a flow usually says `NeedsHuman: person` and `PersonTold: told`.
+
+Say what each error means on the step, or on a scope of steps around it: a branch under `on`, a `repeat`, a `forEach`, or the whole flow at its top. The innermost that names an error wins, so the top says what most steps mean and a step or a scope says where it means otherwise. A scope's `failure` sits beside what it scopes, as a step's does:
 
 ```yaml
-failure: { NeedsHuman: person, NotFound: skip, Skip: skip, StepFailed: person }
+failure:
+  NeedsHuman: person
+  NotFound: skip
+  PersonTold: told
+  Skip: skip
+  StepFailed: person
 steps:
   - id: claim
     use: issue.claim
     in: { issue: trigger.issue, queued: trigger.queued }
-    # A claim that can't go on has already told the issue.
-    failure: { NeedsHuman: told }
+  # ...
   - id: ci
+    # CI that never settles goes to a person; nowhere else waits on CI.
+    failure: { CiTimedOut: person }
     repeat:
-      # CI that never settles goes to a person; nowhere else waits on CI.
-      failure: { CiTimedOut: person }
-      ...
+      state: {}
+      steps:
+        # ...
 ```
 
-There is no default. An error a step can raise that nothing around it says is refused, naming the step, the error and every scope it looked in; so is a `failure` entry for an error its step can't raise. A molecule says nothing of failures: what its blocks raise passes through it, and the step that uses it says what each means, like any block's.
+There is no default. An error a step can raise that nothing around it says is refused, naming the step, the error and every scope it looked in. So is an entry for an error nothing in its scope can raise, which catches a misspelling and an entry left behind when its step went. A molecule says nothing of failures: what its blocks raise passes through it, and the step that uses it says what each means, like any block's.
 
 ## Where the work comes from
 
@@ -326,7 +340,14 @@ subject: issue
 start: true
 failureContext:
   pr: [opened.number]
-failure: { CiTimedOut: person, NeedsHuman: person, NotFound: skip, PullRequestClosed: person, PushRejected: person, Skip: skip, StepFailed: person }
+failure:
+  CiTimedOut: person
+  NeedsHuman: person
+  NotFound: skip
+  PullRequestClosed: person
+  PushRejected: person
+  Skip: skip
+  StepFailed: person
 steps:
   - id: claim
     use: hybrid.claim

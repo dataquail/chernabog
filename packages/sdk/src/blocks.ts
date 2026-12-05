@@ -53,6 +53,7 @@ import {
   laneSession,
   onBase,
   type Parks,
+  PersonTold,
   PullRequestNumber,
   pullRequestRef,
   Pushed,
@@ -60,6 +61,7 @@ import {
   runStage,
   settle,
   type Source,
+  toldPerson,
   ToPerson,
   WorktreePath,
 } from "./block.ts";
@@ -295,13 +297,15 @@ export const catalogue = elsewhere.and("blocks.ts", {
         ...inLane(input.lane),
         adopt: input.adopt === true,
       }).pipe(
+        // An issue it won't take on is labelled, and its author told why.
+        Effect.catchTag("NeedsHuman", toldPerson),
         Effect.map((claim) => ({
           branch: BranchName(claim.branch),
           base: Option.map(Option.fromUndefinedOr(claim.base), BaseBranch),
           adopted: claim.adopted,
         })),
       ),
-    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    raises: ["PersonTold", "Skip", "StepFailed"],
     outcomes: {
       adopted: (claim: { readonly adopted?: Implement.Adopted }) =>
         Option.map(Option.fromUndefinedOr(claim.adopted), pullRequestRef),
@@ -868,8 +872,10 @@ export const catalogue = elsewhere.and("blocks.ts", {
     outputKinds: "nothing",
     outcomeKinds: {},
     inputs: { pr: "required" },
-    run: (input: { readonly pr: PullRequestNumber }) => PullRequest.specGuard(input.pr),
-    raises: ["NeedsHuman", "NotFound", "Skip", "StepFailed"],
+    // A spec no person approved hands the pull request to one, saying why.
+    run: (input: { readonly pr: PullRequestNumber }) =>
+      PullRequest.specGuard(input.pr).pipe(Effect.catchTag("NeedsHuman", toldPerson)),
+    raises: ["NotFound", "PersonTold", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
     contributes: {},
@@ -896,8 +902,10 @@ export const catalogue = elsewhere.and("blocks.ts", {
       readonly pr: PullRequestNumber;
       readonly approved: Approved;
       readonly method: MergeMethod;
-    }) => land(input.pr, input.method),
-    raises: ["NeedsHuman", "NotFound", "PullRequestClosed", "Skip", "StepFailed"],
+    }) =>
+      // A merge GitHub refuses hands the pull request to a person, saying why.
+      land(input.pr, input.method).pipe(Effect.catchTag("NeedsHuman", toldPerson)),
+    raises: ["NotFound", "PersonTold", "PullRequestClosed", "Skip", "StepFailed"],
     records: [{ item: "pull-request", phase: PHASES.pullRequest.mergeHeld }],
     // A merge held while CI on the base is red parks on the pull request's
     // record, with the flow and work item that hold it, and the run ends at
@@ -924,7 +932,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
           }
 
           return yield* land(PullRequestNumber(held.value), fixed.method ?? "squash");
-        }),
+        }).pipe(Effect.catchTag("NeedsHuman", toldPerson)),
       polls: false,
     },
     contributes: {
@@ -1078,10 +1086,12 @@ export {
   defineAtom,
   gather,
   laneScopes,
+  PersonTold,
   Pushed,
   raisedIn,
   runStage,
   settle,
+  toldPerson,
   ToPerson,
 };
 
