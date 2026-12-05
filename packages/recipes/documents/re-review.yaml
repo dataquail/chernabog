@@ -1,0 +1,124 @@
+# The re-review organism (ADR 25): what a team tunes. When the author asks
+# again, it resumes the session of its own earlier review and says which of
+# its findings are remediated; with no review of its own to resume it reviews
+# afresh, as review does. reviewRounds caps the re-reviews, past which a
+# person decides. An approval on either way lands it through pr.landing, as
+# review's does, and a held merge parks on merge-held: a new run takes the
+# pull request up at the landing, under its own work item, once the base is
+# green. A repo copies it into .chernabog/documents/, and its molecules come
+# from this package; it becomes the re-review recipe in #825.
+flow: re-review
+subject: pull-request
+concurrency: 1
+trigger:
+  - use: review.requestedAgain
+# What each error the steps raise means for this flow (ADR 25, decision 2):
+# a pull request closed or gone while it ran leaves nothing to do, and one a
+# step already handed to a person ends there.
+failure:
+  NeedsHuman: told
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  Skip: skip
+  StepFailed: fail
+steps:
+  # One that changes a behavior spec no person approved goes to a person, unreviewed.
+  - id: spec
+    use: pr.specGuard
+    in: { pr: trigger.pr }
+  - id: earlier
+    use: review.latestOwn
+    in: { pr: trigger.pr }
+    on:
+      # No review of its own to resume, as one posted before markers named
+      # their reviewer: a first review, as review's.
+      none:
+        steps:
+          - id: review
+            use: review.round
+            in: { pr: trigger.pr }
+            with: { round: 1, role: reviewer }
+            on:
+              # An approval goes on to land.
+              approve:
+                steps: []
+              changes:
+                steps:
+                  - end: done
+                    summary: review.changesAsked
+      found:
+        as: own
+        steps:
+          - id: rounds
+            use: review.roundsLeft
+            in: { review: own }
+            on:
+              exhausted:
+                as: why
+                steps:
+                  - id: capped
+                    use: pr.handToPerson
+                    in: { pr: trigger.pr, reason: why }
+                  - end: needs-human
+                    reason: capped
+          - id: recheck
+            use: review.recheck
+            in: { pr: trigger.pr, review: own }
+            on:
+              # An approval goes on to land.
+              approve:
+                steps: []
+              changes:
+                as: open
+                steps:
+                  - id: handed
+                    use: pr.handToPerson
+                    in: { pr: trigger.pr, reason: open.reason }
+                  - end: needs-human
+                    reason: handed
+  # Both ways to an approval land here, so one park takes a held merge up
+  # (one phase, one continuation), and only what pr.landing says ships
+  # merges, on every way here, a run that takes a held merge up included.
+  - id: land
+    use: "@chernabog/recipes/pr.landing@0"
+    in: { pr: trigger.pr }
+    on:
+      unshipped:
+        as: person
+        steps:
+          - end: done
+            summary: person.summary
+      stacked:
+        as: below
+        steps:
+          - end: done
+            summary: below.summary
+      conflicts:
+        as: conflicting
+        steps:
+          - end: done
+            summary: conflicting.summary
+      # While CI on the base is red, the run says so, parks and ends. A run
+      # that takes the pull request up lands it again; one whose base stayed
+      # red for a day hands it to a person.
+      held:
+        as: holding
+        steps:
+          - id: holdSaid
+            use: pr.sayHeld
+            in: { pr: trigger.pr, base: holding.base }
+          - park: merge-held
+            until: { use: pr.baseSettled, in: { pr: trigger.pr } }
+            within: 1 day
+            carry: []
+            resume: land
+            expired:
+              - id: stayedRed
+                use: pr.handToPerson
+                in: { pr: trigger.pr }
+                with: { reason: "CI on its base stayed red for a day, so the merge didn't go on." }
+              - end: needs-human
+                reason: stayedRed
+  - end: done
+    summary: land.summary
