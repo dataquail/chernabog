@@ -8,8 +8,9 @@
 // those it didn't, and on through the steps after a node that hasn't chosen
 // one yet. An `if` and a `repeat` show their steps in line, a repeat those of
 // its current round; a `forEach` is one node, with how many of its lanes are
-// done; a `next` and a `first` run nothing and show nothing; and the path
-// stops at an `end`.
+// done; a step that uses a molecule is one node, in its molecule's state; a
+// `next`, a `first` and a molecule's `return` run nothing and show nothing;
+// and the path stops at an `end`.
 //
 // Too long for its room, the strip drops the earliest nodes before the
 // current one first, behind a `…`, then the last nodes ahead of it, behind
@@ -46,7 +47,12 @@ const walk = (steps: ReadonlyArray<NodeOnPlan>): Walked => {
   const stopsOf = (step: NodeOnPlan): Walked => {
     const { node } = step;
 
-    if (step.state === "not-taken" || node.kind === "next" || node.kind === "first") {
+    if (
+      step.state === "not-taken" ||
+      node.kind === "next" ||
+      node.kind === "first" ||
+      node.kind === "return"
+    ) {
       return NOTHING;
     }
 

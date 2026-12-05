@@ -26,8 +26,10 @@ export {
 export { HoldView } from "./domain/holds/hold-view.value-object.ts";
 export {
   FlowPlan,
+  FlowPlans,
   FoundPlan,
   type PlanBranch,
+  type PlanMolecules,
   PlanNode,
 } from "./domain/plan/flow-plan.value-object.ts";
 export { NodeRef } from "./domain/plan/node-ref.value-object.ts";
