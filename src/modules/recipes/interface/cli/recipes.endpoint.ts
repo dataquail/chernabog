@@ -602,6 +602,10 @@ const describeBlock = (block: FlowCatalogue["blocks"][number]) => [
     (input) =>
       `  limits rounds: with ${input} wired to a repeat's round, on every way to next, it bounds the repeat`,
   ),
+  ...Option.toArray(Option.fromUndefinedOr(block.claims)).map(
+    (item) =>
+      `  claims: the run's ${item}, which a run that takes a park up after it claims again, before anything else`,
+  ),
 ];
 
 type CatalogueStage = NonNullable<FlowCatalogue["stages"]>[number];

@@ -139,7 +139,7 @@ export const pullRequestOf = <N>(
 // and the persona's assignment. Kept when the run is done, when the pull
 // request carries on, and on `keepOn` too. Implement.markClaimed holds them
 // before putting them on; a run that takes the issue up holds them again,
-// as its own, for what the run that parked put on (claimAgain).
+// as its own, for what the run that parked put on (claimAgainOn).
 export const holdClaimMarkers = (issue: number, options: Markers.HoldOptions = {}) =>
   Effect.gen(function* () {
     const github = yield* GitHub;
@@ -200,9 +200,6 @@ export const claimAgainKeeping = (keepOn: ReadonlyArray<Markers.Ending>) =>
       yield* claimAgainOn(item, { keepOn });
     }
   });
-
-// claimAgainOn the item a document's run records on, for issue.claim's claim.
-export const claimAgain = claimAgainKeeping([]);
 
 // The source a document whose nodes park gets: for each phase one of them
 // parks on, the items its block offers, as work a run may start, never only

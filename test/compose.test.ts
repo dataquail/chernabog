@@ -1226,6 +1226,27 @@ describe("a document's parks", () => {
     );
     expect(flow).not.toContain("kept");
   });
+
+  // ADR 25, decision 13: the claiming atom's contract says what it claims and
+  // how a run takes the claim again, and the compiler reads nothing else.
+  test("takes the claim again, as the claiming block's contract says, before the node", () => {
+    const flow = generated(implement);
+    const resumed = flow.indexOf('if (Option.contains($resumed, "awaiting-ci")) {');
+
+    expect(flow).toContain("{ claims: true }");
+    expect(flow.indexOf("yield* Resume.claimAgainKeeping([]);", resumed)).toBeGreaterThan(resumed);
+    expect(flow.indexOf("yield* Resume.claimAgainKeeping([]);", resumed)).toBeLessThan(
+      flow.indexOf('Resume.takeUp(catalogue["ci.waitAndFix"]', resumed),
+    );
+  });
+
+  test("takes no claim again, and lets none go, where nothing claimed the item", () => {
+    const flow = generated(reReview);
+
+    expect(flow).toContain("if (Option.contains($resumed, ");
+    expect(flow).not.toContain("claimAgainKeeping");
+    expect(flow).toContain("{ claims: false }");
+  });
 });
 
 // Bad wiring `check` can't see, since it needs the outputs' types.
@@ -3466,6 +3487,27 @@ describe("the plan document", () => {
         message.startsWith("rounds goes round again here with no round limit on the way"),
       ),
     ).toBe(true);
+  });
+
+  test("says which blocks claim their run's item", () => {
+    const { blocks } = Schema.decodeUnknownSync(
+      Schema.Struct({
+        blocks: Schema.Array(
+          Schema.Struct({ name: Schema.String, claims: Schema.optionalKey(Schema.String) }),
+        ),
+      }),
+    )(Compose.describe());
+
+    expect(
+      blocks.flatMap((block) =>
+        Option.toArray(
+          Option.map(Option.fromUndefinedOr(block.claims), (item) => [block.name, item]),
+        ),
+      ),
+    ).toEqual([
+      ["hybrid.claim", "issue"],
+      ["issue.claim", "issue"],
+    ]);
   });
 
   test("says which blocks limit rounds, and by which input", () => {

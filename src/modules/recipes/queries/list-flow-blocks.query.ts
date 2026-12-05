@@ -56,6 +56,9 @@ const CatalogueBlock = Schema.Struct({
   // The input a round limit's round is wired to, for a block that bounds a
   // repeat's rounds; none for any other, or from an SDK from before.
   boundsRounds: Schema.optionalKey(Schema.String),
+  // The item it claims, for a block that claims its run's item; none for any
+  // other, or from an SDK from before.
+  claims: Schema.optionalKey(Schema.String),
   // The phases it may record, each on an outcome when only that one records
   // it; the input naming the phase it records as its document says, for
   // progress.advance; and the phases its wakes find parked runs by. None from

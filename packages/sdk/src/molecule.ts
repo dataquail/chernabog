@@ -474,6 +474,8 @@ const inferContract = (
     exhaustive: true,
     waits: blocks.some((block) => block.waits),
     boundsRounds: Option.none(),
+    // A molecule that claims its run's item claims it as its claiming block.
+    claims: Option.firstSomeOf(blocks.map((block) => block.claims)),
     progressOn: outcomes.filter(() => blocks.some((block) => block.waits)),
     progressUnless: Option.none(),
     stepNames: unique(blocks.flatMap((block): ReadonlyArray<string> => block.stepNames)),

@@ -986,6 +986,48 @@ steps:
       }),
   );
 
+  effect("a molecule claims its run's item as the claiming block in it does, and no other", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      const claimed = `
+molecule: claimed.attempt
+about: Claims the issue and implements it.
+input: { issue: IssueNumber, queued: queued }
+outcomes:
+  asked: what the agent asked
+  opened: the pull request
+steps:
+  - id: claim
+    use: issue.claim
+    in: { issue: input.issue, queued: input.queued }
+  - id: attempt
+    use: ./implement.attempt
+    in: { issue: input.issue, queued: input.queued, branch: claim.branch, base: claim.base }
+    on:
+      questions:
+        as: asked
+        steps:
+          - return: asked
+            with: { outcome: asked.outcome }
+  - return: opened
+    with: { pr: attempt.pr }
+`;
+
+      const modules = Result.getOrThrow(
+        Molecules.compileMolecules([...sources.molecules, claimed].map(moleculeOf)),
+      );
+
+      const claimsOf = (name: string) =>
+        modules.find((each) => each.name === name)?.contract.claims;
+
+      expect(claimsOf("@chernabog/recipes/claimed.attempt@0")).toEqual(
+        Option.some({ item: "issue", keepOn: [] }),
+      );
+      expect(claimsOf(ATTEMPT)).toEqual(Option.none());
+    }),
+  );
+
   effect("a molecule's contract carries what it can raise", () =>
     Effect.gen(function* () {
       const modules = Result.getOrThrow(
