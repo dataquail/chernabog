@@ -9,8 +9,12 @@ import { RecipeFilesFailed } from "../domain/recipe/recipe.errors.ts";
 import { FlowCompilerClientFake } from "../infrastructure/clients/flow-compiler.client-fake.ts";
 import { compileFlowDocumentsHandler } from "./compile-flow-documents.handler.ts";
 
-const compiling = (source: string) => ({
+const compiling = (
+  source: string,
+  modules: ReadonlyArray<{ readonly module: string; readonly source: string }> = [],
+) => ({
   source: Option.some(source),
+  modules,
   problems: [],
   typeChecked: true,
 });
@@ -26,7 +30,7 @@ const problem = new DocumentProblem({
 const documents = {
   good: compiling("flow good"),
   same: compiling("flow same"),
-  bad: { source: Option.none<string>(), problems: [problem], typeChecked: false },
+  bad: { source: Option.none<string>(), modules: [], problems: [problem], typeChecked: false },
 };
 
 const outcomes = (names: ReadonlyArray<string>, check: boolean, files: Map<string, string>) =>
@@ -157,6 +161,99 @@ describe("compileFlowDocumentsHandler", () => {
       expect(compiled.flows).toEqual([]);
       expect(compiled.unknown).toEqual([]);
       expect(compiled.phaseGaps).toBeUndefined();
+    }),
+  );
+
+  // Documents over molecules: two flows that share one, and one alone.
+  const overMolecules = {
+    implement: compiling("flow implement", [
+      { module: "attempt.ts", source: "module attempt" },
+      { module: "publish.ts", source: "module publish" },
+    ]),
+    fix: compiling("flow fix", [{ module: "publish.ts", source: "module publish" }]),
+  };
+
+  const compiledOver = (
+    compiled: Parameters<typeof FlowCompilerClientFake>[0],
+    names: ReadonlyArray<string>,
+    check: boolean,
+    files: Map<string, string>,
+  ) =>
+    compileFlowDocumentsHandler({ root: "/repo", names, check }).pipe(
+      Effect.provide([FlowCompilerClientFake(compiled, files), PassThroughUnitOfWork]),
+    );
+
+  effect("writes the modules of the molecules a flow uses beside it", () =>
+    Effect.gen(function* () {
+      const files = new Map<string, string>();
+      const compiled = yield* compiledOver(overMolecules, [], false, files);
+
+      expect(compiled.flows.map((flow) => [flow.flow, flow.outcome])).toEqual([
+        ["fix", "wrote"],
+        ["implement", "wrote"],
+      ]);
+      expect(Object.fromEntries(files)).toEqual({
+        fix: "flow fix",
+        implement: "flow implement",
+        "molecules/attempt.ts": "module attempt",
+        "molecules/publish.ts": "module publish",
+      });
+    }),
+  );
+
+  effect("a flow whose molecule's module changed is stale, though its own file isn't", () =>
+    Effect.gen(function* () {
+      const files = new Map([
+        ["implement", "flow implement"],
+        ["molecules/attempt.ts", "module attempt"],
+        ["molecules/publish.ts", "edited by hand"],
+      ]);
+
+      const compiled = yield* compiledOver(overMolecules, ["implement"], true, files);
+
+      expect(compiled.flows.map((flow) => [flow.flow, flow.outcome])).toEqual([
+        ["implement", "stale"],
+      ]);
+      expect(files.get("molecules/publish.ts")).toBe("edited by hand");
+    }),
+  );
+
+  effect("removes a module no flow uses, only on a compile of every document", () =>
+    Effect.gen(function* () {
+      const files = new Map([["molecules/gone.ts", "module gone"]]);
+
+      // Named, a compile can't know the other documents' uses.
+      const named = yield* compiledOver(overMolecules, ["fix"], false, files);
+
+      expect(named.unusedModules).toEqual([]);
+      expect(files.has("molecules/gone.ts")).toBe(true);
+
+      const checked = yield* compiledOver(overMolecules, [], true, files);
+
+      expect(checked.unusedModules).toEqual(["gone.ts"]);
+      expect(files.has("molecules/gone.ts")).toBe(true);
+
+      const all = yield* compiledOver(overMolecules, [], false, files);
+
+      expect(all.unusedModules).toEqual(["gone.ts"]);
+      expect(files.has("molecules/gone.ts")).toBe(false);
+      expect(files.has("molecules/publish.ts")).toBe(true);
+    }),
+  );
+
+  effect("removes no module while a document has problems, whose uses aren't known", () =>
+    Effect.gen(function* () {
+      const files = new Map([["molecules/gone.ts", "module gone"]]);
+
+      const compiled = yield* compiledOver(
+        { ...overMolecules, bad: documents.bad },
+        [],
+        false,
+        files,
+      );
+
+      expect(compiled.unusedModules).toEqual([]);
+      expect(files.has("molecules/gone.ts")).toBe(true);
     }),
   );
 });

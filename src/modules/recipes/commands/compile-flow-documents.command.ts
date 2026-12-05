@@ -22,13 +22,18 @@ export class FlowDocumentsCompiled extends Schema.Class<
   flows: Schema.Array(CompiledFlow),
   // A document named that the checkout doesn't have.
   unknown: Schema.Array(Schema.String),
+  // The molecules' modules in .chernabog/flows/molecules/ that no flow uses
+  // any more, by file name: removed, or, when checking, left to remove. Only
+  // a compile of every document, all without problems, can say.
+  unusedModules: Schema.Array(Schema.String),
   // The gaps across the repo's flows in what they read and record of phases;
   // left out when the repo's SDK is from before phases.
   phaseGaps: Schema.optionalKey(Schema.Array(PhaseGap)),
 }) {}
 
 // Compiles the flow documents in .chernabog/documents/ of the checkout at
-// `root`, those named or else all, each to its flow file in .chernabog/flows/.
+// `root`, those named or else all, each to its flow file in .chernabog/flows/,
+// and the molecules each uses to their modules in .chernabog/flows/molecules/.
 // A document with problems leaves its flow file as it was. With `check`,
 // nothing is written: a flow file that isn't what its document compiles to is
 // reported as stale. Either way, the phases all the repo's flows read and

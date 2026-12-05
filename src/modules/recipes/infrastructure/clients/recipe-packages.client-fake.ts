@@ -64,7 +64,7 @@ export const RecipePackagesClientFake = (
         onNone: () => ({}),
         onSome: (range) => ({ "@chernabog/sdk": range }),
       }),
-      chernabog: { recipes: release.recipes },
+      chernabog: { recipes: release.recipes, molecules: {} },
     });
 
   const unavailable = (name: string) =>

@@ -1,8 +1,9 @@
 // Flow documents through the CLI, and the recipes' own suites on the flows their
 // documents compile to.
 
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
@@ -412,4 +413,87 @@ describe("the recipes' own suites", () => {
     expect(code).toBe(0);
     expect(passed).toBeGreaterThan(150);
   }, 300_000);
+});
+
+// The implement organism @chernabog/recipes ships, under a name free in the
+// sandbox's repo, whose flows include `implement`.
+const ORGANISM = readFileSync(
+  fileURLToPath(new URL("../../packages/recipes/documents/implement.yaml", import.meta.url)),
+  "utf8",
+).replace("flow: implement", "flow: composed-implement");
+
+describe("chernabog recipes compile, over molecules from a package", () => {
+  let sandbox: Sandbox;
+  const dir = () => join(sandbox.checkout, ".chernabog");
+  const molecule = (name: string) => join(dir(), "flows", "molecules", `${name}.ts`);
+
+  // bun in .chernabog/, as a person runs it there; never synchronously, as
+  // this process serves the registry it installs from.
+  const bun = async (...args: ReadonlyArray<string>) => {
+    const child = Bun.spawn([process.execPath, ...args], {
+      cwd: dir(),
+      env: sandbox.env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    if ((await child.exited) !== 0) {
+      throw new Error(`bun ${args.join(" ")}: ${await new Response(child.stderr).text()}`);
+    }
+  };
+
+  beforeAll(async () => {
+    sandbox = openSandbox({}, { repoFiles: { "documents/composed-implement.yaml": ORGANISM } });
+    await sandbox.installCheckout();
+    await bun("add", "@chernabog/recipes@0.2.0");
+  });
+
+  afterAll(async () => {
+    await sandbox.github.stop();
+  });
+
+  test("compiles the molecules the organism uses, then the organism, beside the flows", async () => {
+    const { code, output } = await sandbox.runCli(["recipes", "compile"]);
+
+    expect(output).toContain(".chernabog/flows/composed-implement.ts: written");
+    expect(code).toBe(0);
+    expect(readFileSync(molecule("implement.attempt"), "utf8")).toStartWith(
+      "// Generated from the molecule implement.attempt",
+    );
+    expect(readFileSync(molecule("change.publish"), "utf8")).toStartWith(
+      "// Generated from the molecule change.publish",
+    );
+
+    const current = await sandbox.runCli(["recipes", "compile", "--check"]);
+
+    expect(current.output).toContain(".chernabog/flows/composed-implement.ts: up to date");
+    expect(current.code).toBe(0);
+  });
+
+  test("a molecule's module changed by hand makes its flow stale", async () => {
+    await sandbox.runCli(["recipes", "compile"]);
+    writeFileSync(molecule("change.publish"), "// by hand\n");
+
+    const stale = await sandbox.runCli(["recipes", "compile", "--check"]);
+
+    expect(stale.output).toContain("composed-implement.ts: not what its document compiles to");
+    expect(stale.code).not.toBe(0);
+
+    await sandbox.runCli(["recipes", "compile"]);
+    expect(readFileSync(molecule("change.publish"), "utf8")).toStartWith("// Generated");
+  });
+
+  test("removes the modules of molecules no flow uses any more", async () => {
+    await sandbox.runCli(["recipes", "compile"]);
+    rmSync(join(dir(), "documents", "composed-implement.yaml"));
+    rmSync(join(dir(), "flows", "composed-implement.ts"));
+
+    const { code, output } = await sandbox.runCli(["recipes", "compile"]);
+
+    expect(output).toContain(
+      ".chernabog/flows/molecules/implement.attempt.ts: removed, as no flow uses it",
+    );
+    expect(code).toBe(0);
+    expect(existsSync(molecule("implement.attempt"))).toBe(false);
+  });
 });

@@ -11,7 +11,8 @@ import {
 import { type RecipeFilesFailed } from "../../domain/recipe/recipe.errors.ts";
 
 // A checkout whose documents compile as `compiled` says, keeping what it
-// writes in `files`, by flow, and whose SDK finds these gaps across its flows,
+// writes in `files`, by flow, and its molecules' modules as
+// `molecules/<module>`, and whose SDK finds these gaps across its flows,
 // none from before phases, or fails to.
 export const FlowCompilerClientFake = (
   compiled: { readonly [flow: string]: CompiledDocument },
@@ -38,6 +39,7 @@ export const FlowCompilerClientFake = (
         Effect.succeed(
           Option.getOrElse(Record.get(compiled, flow), () => ({
             source: Option.none<string>(),
+            modules: [],
             problems: [],
             typeChecked: false,
           })),
@@ -47,6 +49,27 @@ export const FlowCompilerClientFake = (
       write: (_, flow, source) =>
         Effect.sync(() => {
           files.set(flow, source);
+        }),
+      writtenModule: (_, module) =>
+        Effect.succeed(Option.fromUndefinedOr(files.get(`molecules/${module}`))),
+      writeModule: (_, module, source) =>
+        Effect.sync(() => {
+          files.set(`molecules/${module}`, source);
+        }),
+      generatedModules: () =>
+        Effect.succeed(
+          [...files.keys()].flatMap((key) =>
+            Option.toArray(
+              Option.map(
+                Option.liftPredicate(key, (each) => each.startsWith("molecules/")),
+                (each) => each.slice("molecules/".length),
+              ),
+            ),
+          ),
+        ),
+      removeModule: (_, module) =>
+        Effect.sync(() => {
+          files.delete(`molecules/${module}`);
         }),
     }),
   );
