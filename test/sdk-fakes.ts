@@ -626,6 +626,19 @@ export const makeFake = (
     parent: "parent1234",
   };
 
+  // The pull request, once it merged, as GitHub's REST API gives it.
+  const mergedJson = () => ({
+    number: PULL,
+    title: "feat: a change",
+    html_url: `https://github.com/dataquail/demo/pull/${PULL}`,
+    body: "",
+    user: { login: authored.author },
+    merged_at: merged.at,
+    merge_commit_sha: merged.sha,
+    base: { ref: stack.base },
+    head: { ref: authored.headRef },
+  });
+
   const commitCi = new Map<string, CiReport>();
   const ciReads: Array<string> = [];
   const logTails = new Map<string, string>();
@@ -1335,7 +1348,20 @@ export const makeFake = (
             }
 
             if (method === "GET" && path === `/repos/${settings.slug}/pulls/${PULL}`) {
-              return { number: PULL, mergeable_state: merge.state, draft: authored.draft };
+              return {
+                number: PULL,
+                mergeable_state: merge.state,
+                draft: authored.draft,
+                // GitHub says a merged pull request is closed too.
+                state: { open: "open", closed: "closed", merged: "closed" }[states.pull],
+                ...Option.match(
+                  Option.liftPredicate(states.pull, (state) => state === "merged"),
+                  {
+                    onNone: () => ({}),
+                    onSome: () => mergedJson(),
+                  },
+                ),
+              };
             }
 
             const closedOne = Option.fromUndefinedOr(
@@ -1353,20 +1379,7 @@ export const makeFake = (
                 return [...closed];
               }
 
-              return [
-                ...closed,
-                {
-                  number: PULL,
-                  title: "feat: a change",
-                  html_url: `https://github.com/dataquail/demo/pull/${PULL}`,
-                  body: "",
-                  user: { login: authored.author },
-                  merged_at: merged.at,
-                  merge_commit_sha: merged.sha,
-                  base: { ref: stack.base },
-                  head: { ref: authored.headRef },
-                },
-              ];
+              return [...closed, mergedJson()];
             }
 
             if (method === "GET" && path === `/repos/${settings.slug}/commits/${merged.sha}`) {
@@ -1873,7 +1886,7 @@ export const pollRun = (run: EngineRun) =>
   }).pipe(Effect.orDie);
 
 // A run log that keeps nothing, for a flow's trigger run outside the engine.
-const quietLog = Layer.succeed(
+export const quietLog = Layer.succeed(
   RunLog,
   RunLog.of({
     log: () => Effect.void,

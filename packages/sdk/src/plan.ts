@@ -45,6 +45,7 @@ import {
 import * as Phases from "./phases.ts";
 import { LABELS } from "./plan-labels.ts";
 import { renderPrompt } from "./prompt.ts";
+import * as Resume from "./resume.ts";
 import * as Settings from "./settings.ts";
 import { issueValidity } from "./still-valid.ts";
 
@@ -732,14 +733,15 @@ const waitingOn = (spec: number, round: number) =>
 // What the plan organism's run reads of a person's answer to the plan of
 // `round` (ADR 25, decision 11), with no time limit, which its park keeps:
 // approved, changes asked, none yet (pending), or the spec closed or a
-// person's (gone). Journaled as the recipe's reading is, `plan-answer-<round>`.
+// person's (gone). Journaled as `plan-answer-read-<round>`, apart from
+// plan.awaitAnswer's `plan-answer-<round>`, whose reading is another shape.
 export const AnswerRead = Schema.Literals(["approved", "changes-requested", "pending", "gone"]);
 
 export type AnswerRead = typeof AnswerRead.Type;
 
 export const answerRead = (spec: number, round: number) =>
   activity(
-    `plan-answer-${round}`,
+    `plan-answer-read-${round}`,
     Effect.gen(function* () {
       const waiting = yield* waitingOn(spec, round);
 
@@ -1302,10 +1304,12 @@ export const handToHuman = (spec: number, reason: string) =>
   );
 
 // For a plan organism parked on a person's answer (ADR 25, decision 11): the
-// spec its record `name` is kept for, as a work item, routed by its
-// assignees as plan.queued routes a spec, and under the key of the run's
-// work item that parked. None once the spec is closed or a person's.
-export const parkedSpec = (name: string, key: Option.Option<string>) =>
+// spec its record `name` is kept for, as a work item under the key of the
+// run's work item that parked. Only the persona that parked takes it up
+// while its wait lasts (Resume.routeParked); past within, or with that
+// persona gone, it goes by its assignees, as plan.queued routes a spec.
+// None once the spec is closed or a person's.
+export const parkedSpec = (name: string, parked: Resume.Parked) =>
   Effect.gen(function* () {
     const number = Option.map(Option.fromNullOr(SPEC_RECORD.exec(name)), (match) =>
       Number(match[1]),
@@ -1313,9 +1317,10 @@ export const parkedSpec = (name: string, key: Option.Option<string>) =>
 
     for (const found of Option.toArray(number)) {
       for (const open of Option.toArray(yield* specWaiting(found))) {
-        const item = yield* routed(open, issueItem(open, Option.some(LABELS.plan)));
+        const work = issueItem(open, Option.some(LABELS.plan));
+        const item = { ...work, key: Option.getOrElse(parked.key, () => work.key) };
 
-        return Option.some<WorkItem>({ ...item, key: Option.getOrElse(key, () => item.key) });
+        return Option.some(yield* Resume.routeParked(item, parked, routed(open, item)));
       }
     }
 

@@ -40,11 +40,11 @@ const flowFileOf = (recipe: RecipeRoot) => recipe.flow;
 const isDocument = (recipe: RecipeRoot) => recipe.flow.startsWith(DOCUMENTS);
 
 // The flow file a repo runs it from: its own, or the one its document
-// compiles to, named for the recipe.
+// compiles to, which takes the document's file name, whatever the recipe's.
 const runsFrom = (recipe: RecipeRoot) =>
   Option.match(Option.liftPredicate(recipe, isDocument), {
     onNone: () => recipe.flow,
-    onSome: (document) => `flows/${document.name}.ts`,
+    onSome: (document) => document.flow.replace(/^documents\/(.+)\.ya?ml$/, "flows/$1.ts"),
   });
 
 // The official package first, then the rest by name, so where two packages

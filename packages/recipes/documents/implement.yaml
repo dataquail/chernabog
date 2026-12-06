@@ -15,6 +15,8 @@ concurrency: 1
 trigger:
   - use: issues.queued
     with: { labels: [eligible, ship] }
+  # An adopted draft an earlier version waited on, once it is ready.
+  - use: issues.readiedBefore
 failureContext:
   pr: [adopted.number, attempt.pr.number]
 # What each error the steps raise means for this flow (ADR 25, decision 2): a

@@ -324,9 +324,11 @@ describe("the review organism's held merge", () => {
         fake.merge.baseCi = Option.some({ state: "red", failedChecks: ["test"] });
         heldSince(fake, "review", `pr-${PULL}`, REVIEW_PARK, 0);
 
-        const late = yield* Effect.fromOption(Arr.head(yield* parkedItems(fake, flow))).pipe(
-          Effect.orDie,
-        );
+        // Still held: the team holds merges on a red base, and its base is
+        // red, so past its time the park expires rather than landing.
+        const late = yield* Effect.fromOption(
+          Arr.head(yield* parkedItems(fake, flow, { holdMergesOnBrokenBase: true })),
+        ).pipe(Effect.orDie);
 
         expect(Option.map(Resume.takenUp(late), (park) => park.expired)).toEqual(Option.some(true));
 

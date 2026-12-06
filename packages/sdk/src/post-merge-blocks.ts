@@ -61,7 +61,7 @@ import {
   recordWithPerson,
 } from "./phases.ts";
 import * as PullRequest from "./pull-request.ts";
-import type { Parked, Settled } from "./resume.ts";
+import { type Parked, routeParked, type Settled } from "./resume.ts";
 import * as Settings from "./settings.ts";
 
 // A commit, by its sha: the merge commit a run watches.
@@ -160,19 +160,19 @@ const MergedItem = Schema.Struct({
   issue: Schema.optionalKey(Schema.Finite),
 });
 
-const ClosedPulls = Schema.Array(
-  Schema.Struct({
-    number: Schema.Finite,
-    title: Schema.String,
-    html_url: Schema.String,
-    body: Schema.OptionFromNullOr(Schema.String),
-    user: Schema.Struct({ login: Schema.String }),
-    merged_at: Schema.OptionFromNullOr(Schema.String),
-    merge_commit_sha: Schema.OptionFromNullOr(Schema.String),
-    base: Schema.Struct({ ref: Schema.String }),
-    head: Schema.Struct({ ref: Schema.String }),
-  }),
-);
+const ClosedPull = Schema.Struct({
+  number: Schema.Finite,
+  title: Schema.String,
+  html_url: Schema.String,
+  body: Schema.OptionFromNullOr(Schema.String),
+  user: Schema.Struct({ login: Schema.String }),
+  merged_at: Schema.OptionFromNullOr(Schema.String),
+  merge_commit_sha: Schema.OptionFromNullOr(Schema.String),
+  base: Schema.Struct({ ref: Schema.String }),
+  head: Schema.Struct({ ref: Schema.String }),
+});
+
+const ClosedPulls = Schema.Array(ClosedPull);
 
 const decodeIn =
   <A>(schema: Schema.Codec<A, Json>, step: string) =>
@@ -754,15 +754,27 @@ const watchBegan = Effect.andThen(
   ),
 );
 
-// How long the watch has gone, from when it began.
-const waitedSince = (since: string) =>
-  Effect.map(DateTime.now, (now) =>
-    Option.match(DateTime.make(since), {
-      onNone: () => Duration.zero,
-      onSome: (began) =>
-        Duration.millis(Math.max(0, DateTime.toEpochMillis(now) - DateTime.toEpochMillis(began))),
-    }),
-  );
+// What a reading of the watch decides by, journaled (watch-read): the
+// flow's settings and the clock, so a run that resumes past
+// merged.watchSince, and its replay, decide alike.
+const watchRead = activity(
+  "watch-read",
+  Effect.zipWith(limitsNow, DateTime.now, (limits, now) => ({
+    limits,
+    now: DateTime.formatIso(now),
+  })),
+  Schema.Struct({ limits: WatchLimits, now: Schema.String }),
+);
+
+// How long the watch has gone at `now`, from when it began. A `since` that
+// won't parse has gone for ever, as merged.ciSettled reads it, so the watch
+// ends rather than parking again on every tick.
+const waitedSince = (since: string, now: string) =>
+  Option.match(Option.all([DateTime.make(since), DateTime.make(now)]), {
+    onNone: () => Duration.infinity,
+    onSome: ([began, at]) =>
+      Duration.millis(Math.max(0, DateTime.toEpochMillis(at) - DateTime.toEpochMillis(began))),
+  });
 
 // The watch is over: a pull request an organism's watch parked on
 // (awaiting-merge-ci) is recorded watched again, which the source takes for
@@ -804,10 +816,9 @@ const asReading = (ended: Watched): Reading => ended;
 
 const readWatch = (merge: Merge, since: string) =>
   Effect.gen(function* () {
-    // The flow's settings, fixed for its run; merged.watchSince journals them.
-    const limits = yield* limitsNow;
+    const { limits, now } = yield* watchRead;
     const reading = yield* readMergeCi(merge.sha, 1);
-    const waited = yield* waitedSince(since);
+    const waited = waitedSince(since, now);
     const ended = endParkedWatch(merge.pr, merge.sha);
 
     if (reading.state !== "pending") {
@@ -984,7 +995,7 @@ export const postMergeBlocks = {
       green: "an object: summary, for end's summary",
       red: "the red CI: failedChecks and failedRuns, for merged.failureDetails and merged.fileFollowUp",
     },
-    stepNames: ["watch-ended", CI_STEPS],
+    stepNames: ["watch-read", "watch-ended", CI_STEPS],
     inputs: { pr: "required", sha: "required", base: "required", since: "required" },
     run: (input: Merge & { readonly since: string }) => readWatch(input, input.since),
     raises: ["NeedsHuman", "Skip", "StepFailed"],
@@ -1219,28 +1230,51 @@ export const postMergeBlocks = {
   }),
 };
 
+// The pull request a record names (`pr-7`), if it names one.
+const pullRequestNamed = (name: string) =>
+  Option.map(Option.fromNullOr(/^pr-(\d+)$/.exec(name)), (found) => Number(found[1]));
+
 // For a post-merge organism whose watch parked on push CI (ADR 25, decision
-// 11): the merged pull request its record `name` is kept for, as the work
-// item of the run that parked, by its `key`, found among the recent merges
-// pr.mergedRecently reads, which a park inside ciTimeout stays among. Only
-// the persona that parked takes it up. None for one not among them.
+// 11): the merged pull request its record `name` is kept for, read by its
+// number, wherever it is among the closed ones, as the work item of the run
+// that parked, by its `key`. Only the persona that parked takes it up while
+// its wait lasts (Resume.routeParked); past within, or with that persona
+// gone, its author's persona does, as pr.mergedRecently offers a merge. None
+// for one not merged.
 export const parkedMerge = (name: string, parked: Parked) =>
   Effect.gen(function* () {
-    const me = yield* GitHub.use((github) => github.login);
+    for (const number of Option.toArray(pullRequestNamed(name))) {
+      const github = yield* GitHub;
+      const repo = yield* Repo;
 
-    const found = Arr.findFirst(yield* recentMerges, (merge) => `pr-${merge.pr}` === name);
+      const pull = yield* github
+        .request("GET", `/repos/${repo.slug}/pulls/${number}`, Option.none())
+        .pipe(Effect.flatMap(decodeIn(ClosedPull, "trigger")));
 
-    return Option.map(found, (merge): WorkItem => {
-      const item = { ...merge.item, key: Option.getOrElse(parked.key, () => merge.item.key) };
+      const merged = Option.filter(pull.merge_commit_sha, () => Option.isSome(pull.merged_at));
 
-      return Option.match(
-        Option.filter(parked.persona, (login) => !sameLogin(login, me)),
-        {
-          onNone: () => item,
-          onSome: (login) => ({ ...item, elsewhere: `parked by ${login}` }),
-        },
-      );
-    });
+      for (const sha of Option.toArray(merged)) {
+        const item = mergedItem(
+          pull,
+          sha,
+          Option.getOrElse(parked.key, () => `merged-${number}`),
+        );
+
+        const mine = sameLogin(pull.user.login, yield* github.login);
+
+        const ordinary = Option.match(
+          Option.liftPredicate(item, () => mine),
+          {
+            onNone: (): WorkItem => ({ ...item, elsewhere: "not this persona's merge" }),
+            onSome: (own): WorkItem => own,
+          },
+        );
+
+        return Option.some(yield* routeParked(item, parked, Effect.succeed(ordinary)));
+      }
+    }
+
+    return Option.none<WorkItem>();
   });
 
 export const postMergeSources = {

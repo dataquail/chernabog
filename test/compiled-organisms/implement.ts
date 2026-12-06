@@ -16,6 +16,8 @@ export default assemble({
   sources: [
     // trigger[0]
     sources["issues.queued"].find({"labels":["eligible","ship"]}),
+    // trigger[1]
+    sources["issues.readiedBefore"].find(),
   ],
   parks: [
     { flow: "implement", node: "steps[0].on.adopted.steps[0].on.draft.steps[0]", phase: "awaiting-ready", within: "14 days", until: (_item, taken) => catalogue["pr.markedReady"].run({ "pr": Resume.carriedAt(taken, "adopted.number") as never }) },

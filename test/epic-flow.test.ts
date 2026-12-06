@@ -45,12 +45,11 @@ const EPIC = 40;
 // The epic organism (ADR 25), which the recipe ships as.
 const epic = organismFlow("epic");
 
+// The repo with ship set, so the epic's layers are on the automated path.
 const shippingRepo = {
   ...repo,
   personas: Arr.map(repo.personas, (persona) => ({ ...persona, shared: { ship: true } })),
 };
-
-// The epic flow with ship set, so its layers are on the automated path.
 
 const work = item(`issue-${EPIC}`, { issue: EPIC });
 

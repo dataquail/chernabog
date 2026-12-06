@@ -8,6 +8,7 @@ import { describe, expect } from "bun:test";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import {
@@ -22,21 +23,23 @@ import { effect } from "./effect-test.ts";
 import { organism } from "./organisms.ts";
 import { type Fake, ISSUE, repo, runToEnd, summaryOf } from "./sdk-fakes.ts";
 
-// The recipe's run as the organism tells it, its intended difference: a
-// branch with nothing committed past its base goes to a person with the
-// push's own words (the agent finished without committing anything), where
-// the recipe caught it and said "before open-pr". The organism's failure
-// table routes an error; it doesn't reword it.
-const reworded = (text: string) =>
-  text.replace(
-    "nothing was committed on auto/issue-3 before open-pr",
-    "the agent finished without committing anything on auto/issue-3",
-  );
+// The recipe's run as the organism tells it, its intended difference: it
+// sets when its rounds of CI stop waiting, together (ci.deadline), once it
+// opened the pull request, where the recipe waits each round anew.
+const withDeadline = (steps: ReadonlyArray<string>) =>
+  steps.flatMap((step) => [
+    step,
+    ...Option.toArray(
+      Option.as(
+        Option.liftPredicate(step, (said) => said === "open-pull-request"),
+        "ci-deadline",
+      ),
+    ),
+  ]);
 
 const asTheOrganismSays = (run: Observed): Observed => ({
   ...run,
-  summary: reworded(run.summary),
-  comments: run.comments.map(reworded),
+  steps: withDeadline(run.steps),
 });
 
 describe("the human-initiated organism runs as the recipe does", () => {
@@ -76,8 +79,9 @@ describe("the human-initiated organism runs as the recipe does", () => {
 });
 
 // A person starts each run, so nothing would take a park up: the organism
-// waits for CI in its run, for the team's ciTimeout but never past
-// Settings.InRunWaitMost (an hour), inside a spoke's phase bound.
+// waits for CI in its run, each round for the team's ciTimeout, but all its
+// rounds together never past Settings.InRunWaitMost (an hour) from when it
+// opened the pull request (ci.deadline), inside a spoke's phase bound.
 describe("the human-initiated organism's wait for CI", () => {
   effect(
     "stops at the most a run may wait, under a longer ciTimeout, and goes to a person",
@@ -105,6 +109,56 @@ describe("the human-initiated organism's wait for CI", () => {
         expect(finished.status).toBe("needs-human");
         expect(summaryOf(finished)).toContain("still pending after");
         expect(fake.labelsOf(ISSUE)).toContain(DEFAULT_LABELS.needsHuman);
+      }),
+    60_000,
+  );
+
+  // ci.deadline bounds every round together, not each round: the time the
+  // first round spent leaves the second only what is left of it.
+  const waitingAtMost = (fake: ReturnType<typeof started>, most: Duration.Duration) => ({
+    ...fake,
+    services: Layer.merge(fake.services, Layer.succeed(Settings.InRunWaitMost, most)),
+  });
+
+  effect(
+    "waits in a later round only for what is left of the run's time for CI",
+    () =>
+      Effect.gen(function* () {
+        const flow = (yield* organism("human-initiated")).default;
+        const fake = started();
+        fake.merge.ciReads.push({ state: "red", failedChecks: ["test"] });
+        fake.merge.ci = { state: "pending", waitingOn: ["test"] };
+
+        const finished = yield* runToEnd(
+          flowHandle(repo, "human-initiated", flow),
+          waitingAtMost(fake, Duration.seconds(2)),
+          HUMAN_INITIATED_WORK_ITEM,
+        );
+
+        expect(finished.status).toBe("needs-human");
+        expect(summaryOf(finished)).toContain("still pending after");
+        // A round of its own would wait the whole two seconds again.
+        expect(summaryOf(finished)).not.toContain("after 2s");
+      }),
+    60_000,
+  );
+
+  effect(
+    "reads CI once in a round begun past the run's time for CI, and goes on when it passed",
+    () =>
+      Effect.gen(function* () {
+        const flow = (yield* organism("human-initiated")).default;
+        const fake = started();
+        fake.merge.ciReads.push({ state: "red", failedChecks: ["test"] });
+        fake.merge.ci = { state: "green" };
+
+        const finished = yield* runToEnd(
+          flowHandle(repo, "human-initiated", flow),
+          waitingAtMost(fake, Duration.zero),
+          HUMAN_INITIATED_WORK_ITEM,
+        );
+
+        expect(finished.status).toBe("done");
       }),
     60_000,
   );

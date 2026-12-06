@@ -574,7 +574,7 @@ const resolveImport = (
         () =>
           new LoadError({
             path: `${dir}/package.json`,
-            message: `${where}, but ${ref.package}'s ${ref.name} is a flow document, which a repo copies rather than imports: remove flows.${ref.name}.from, then chernabog recipes add ${formatRecipeRef(ref)}`,
+            message: `${where}, but ${ref.package}'s ${ref.name} is a flow document, which a repo copies rather than imports: remove flows.${name}.from, then chernabog recipes add ${formatRecipeRef(ref)}`,
           }),
       ),
     );
