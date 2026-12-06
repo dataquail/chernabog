@@ -1470,7 +1470,10 @@ export const parkedConflict = (name: string, parked: Resume.Parked) =>
         return Option.some<WorkItem>({ ...item, elsewhere: "not this persona's pull request" });
       }
 
-      return Option.some(yield* Resume.routeParked(item, parked, routed(open, item)));
+      // Its author's, unrouted, as pr.conflicting offers a conflict: routing
+      // by review requests or assignees could leave an expired park for a
+      // persona that never takes it, and its late hand-off would never run.
+      return Option.some(yield* Resume.routeParked(item, parked, Effect.succeed(item)));
     }
 
     return Option.none<WorkItem>();

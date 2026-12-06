@@ -359,6 +359,14 @@ const CARRIED: ReadonlyArray<{ readonly key: string; readonly carries: (value: J
     { key: StatusLabels.ADOPTED_KEY, carries: (value) => value === true },
   ];
 
+// `data` without what a record carries into every record after it anyway,
+// for a copy of a record to record again, which then gets it from the
+// record it follows: kept once, not twice.
+export const withoutCarried = (data: Data): Data =>
+  Object.fromEntries(
+    Object.entries(data).filter(([key]) => !CARRIED.some((each) => each.key === key)),
+  );
+
 const carryingReview = (from: Option.Option<PhaseRecord>, data: Option.Option<Data>) => {
   const kept = Option.getOrElse(
     Option.flatMap(from, (found) => found.data),
