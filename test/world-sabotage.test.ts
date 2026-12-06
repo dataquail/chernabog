@@ -454,6 +454,7 @@ const PARKS: ReadonlyArray<Park> = [
     flow: "epic",
     recipe: epic,
     document: Option.some({ source: EPIC_DOCUMENT }),
+    organism: "epic",
     world: () => {
       const fake = makeFake("approve", { ciJob: true });
       fake.graph.made.set(EPIC, madeIssue(EPIC, "An epic"));
@@ -730,7 +731,14 @@ for (const park of PARKS) {
           [
             "organism",
             Effect.map(organism(name), (loaded) => loaded.default),
-            { ...park, parked: endedAtPark },
+            // Its run that takes the item up parks again the same way.
+            {
+              ...park,
+              parked: endedAtPark,
+              resumed: Option.as(Option.fromUndefinedOr(park.resumed), endedAtPark).pipe(
+                Option.getOrUndefined,
+              ),
+            },
           ] as const,
       ),
     ),

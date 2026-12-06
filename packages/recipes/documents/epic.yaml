@@ -1,0 +1,198 @@
+# The epic organism (ADR 25): what a team tunes. It works through an epic:
+# it claims an open issue labelled auto:epic, and for each of its tasks an
+# agent may take that nothing holds back, implements it as implement does,
+# as a pull request on the base branch or stacked on the branch of the one
+# task it builds on. Tasks that don't build on each other run at once, each
+# in a lane of its own. Between rounds the run keeps one status comment on
+# the epic. When a layer's head moves, the run carries the change up its
+# stack; with ship set, it lands each approved layer once the layers below
+# it have merged. It ends once every sub-issue is closed.
+#
+# With nothing to start, the run parks on the epic's waiting record, and
+# ends: a new run takes the epic up once a layer changes, a task's CI it
+# left pending settles, or a day passes. A repo copies it into
+# .chernabog/documents/.
+flow: epic
+subject: epic
+gate: usage
+concurrency: 1
+trigger:
+  - use: epic.queued
+failure:
+  CiTimedOut: person
+  NeedsHuman: told
+  NotFound: skip
+  NothingCommitted: person
+  PersonTold: told
+  PullRequestClosed: person
+  PushRejected: person
+  Skip: skip
+  StepFailed: fail
+steps:
+  - id: claimed
+    use: epic.claim
+    in: { epic: trigger.epic }
+  - id: ships
+    use: epic.ships
+  - id: howMany
+    use: epic.atOnce
+  - id: rounds
+    failure: { RoundsSpent: person }
+    repeat:
+      state: { tasks: epic.tasks, stack: stack.upkeep }
+      steps:
+        - id: limit
+          use: rounds.within
+          in: { round: round }
+          with: { most: 200 }
+        - id: progress
+          use: epic.progress
+          in: { epic: trigger.epic, round: round }
+        - id: status
+          use: epic.postStatus
+          in: { epic: trigger.epic, round: round, progress: progress }
+        - id: noted
+          use: epic.noteWaits
+          in: { progress: progress, tasks: state.tasks }
+        - id: closed
+          use: epic.finished
+          in: { epic: trigger.epic, round: round, progress: progress }
+          on:
+            finished:
+              as: summary
+              steps:
+                - end: done
+                  summary: summary
+        - id: carried
+          use: stack.carryUp
+          in: { epic: trigger.epic, round: round, progress: progress, stack: state.stack }
+          on:
+            moved:
+              as: moved
+              steps:
+                - next: { tasks: noted.tasks, stack: moved }
+        - id: landed
+          use: stack.land
+          if: ships.value
+          in: { round: round, progress: progress, stack: carried.stack }
+          on:
+            moved:
+              as: moved
+              steps:
+                - next: { tasks: noted.tasks, stack: moved }
+        - id: latest
+          first: [landed, carried]
+        - id: settled
+          use: epic.settleCi
+          in: { epic: trigger.epic, round: round, tasks: noted.tasks, atOnce: howMany.value }
+          on:
+            moved:
+              as: tookUp
+              steps:
+                - next: { tasks: tookUp, stack: latest.stack }
+        - id: ready
+          use: epic.startable
+          in: { progress: progress, tasks: settled.tasks }
+          on:
+            none:
+              as: waiting
+              steps:
+                # Nothing to start: the run records what the round kept on
+                # the epic's waiting record, parks there, and ends. A new run
+                # takes the epic up from the top of a round, with what was
+                # kept, once a layer changes, a task's CI settles, or a day
+                # passes; nothing for waitWithin goes to a person.
+                - id: kept
+                  use: epic.recordWaiting
+                  in:
+                    {
+                      round: round,
+                      epic: trigger.epic,
+                      progress: progress,
+                      tasks: waiting,
+                      stack: latest.stack,
+                    }
+                - park: waiting
+                  until: { use: epic.waitSettled, in: { epic: trigger.epic } }
+                  within: { setting: waitWithin, default: 30 days }
+                  carry: [ships.value, howMany.value]
+                  resume: rounds
+                  expired:
+                    - id: tooLong
+                      use: epic.waitedTooLong
+                      in: { epic: trigger.epic }
+                    - end: needs-human
+                      reason: tooLong
+        - id: started
+          forEach: ready.starts
+          as: task
+          scope: epic.task
+          atOnce: howMany.value
+          failureContext:
+            pr: [published.pr.number]
+          steps:
+            - id: claim
+              use: issue.claim
+              failure: { StepFailed: person }
+              in: { issue: task.issue, base: task.base, lane: task.lane }
+            - id: worktree
+              use: worktree.prepare
+              in: { branch: claim.branch, base: claim.base, lane: task.lane }
+              failure: { StepFailed: person }
+            - id: agent
+              use: agent.implement
+              in: { issue: task.issue, worktree: worktree, base: claim.base, lane: task.lane }
+              failure: { StepFailed: person }
+              on:
+                needs-clarification:
+                  as: questions
+                  steps:
+                    - id: asked
+                      use: issue.askClarification
+                      failure: { StepFailed: person }
+                      in: { issue: task.issue, outcome: questions, lane: task.lane }
+                    - id: released
+                      use: issue.releaseClaim
+                      failure: { NeedsHuman: person, StepFailed: person }
+                      in: { issue: task.issue, lane: task.lane }
+                    - end: done
+            - id: gate
+              use: gate.local
+              failure: { NeedsHuman: person, StepFailed: person }
+              in: { worktree: worktree, lane: task.lane }
+            - id: published
+              use: stack.publish
+              failure: { NeedsHuman: person, StepFailed: person }
+              in:
+                issue: task.issue
+                epic: trigger.epic
+                worktree: worktree
+                branch: claim.branch
+                base: claim.base
+                outcome: agent.outcome
+                ship: ships.value
+                lane: task.lane
+                committed: agent.committed
+            - id: ci
+              use: ci.waitAndFix
+              failure: { NeedsHuman: person, StepFailed: person }
+              in:
+                pr: published.pr
+                worktree: worktree
+                branch: claim.branch
+                base: published.base
+                lane: task.lane
+            - id: done
+              use: issue.handOff
+              failure: { NeedsHuman: person, StepFailed: person }
+              in:
+                {
+                  issue: task.issue,
+                  pr: published.pr,
+                  summary: agent.outcome.summary,
+                  lane: task.lane,
+                }
+        - id: recorded
+          use: epic.recordEndings
+          in: { tasks: ready.started, endings: started }
+        - next: { tasks: recorded.tasks, stack: latest.stack }

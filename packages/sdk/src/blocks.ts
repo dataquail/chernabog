@@ -1645,6 +1645,7 @@ export const parkingSubjects: ReadonlyArray<SubjectName> = [
   "conflict",
   "merged",
   "spec",
+  "epic",
 ];
 
 const parkedItemOf =
@@ -1674,7 +1675,8 @@ const parkedItemOf =
       return parkedSpec(name, parked.key).pipe(reportAs("trigger"));
     }
 
-    return Effect.succeedNone;
+    // The epic, the last subject.
+    return Epic.parkedEpic(name, parked.key).pipe(reportAs("trigger"));
   };
 
 // What a document's parks read on its subject's items: each park's phase and

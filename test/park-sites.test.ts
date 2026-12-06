@@ -76,9 +76,12 @@ describe("the park sites' catalogue", () => {
   // - plan.propose records the spec proposed with the plan as a blob, before
   //   plan.awaitAnswer's wait, which carries that plan on (#563).
   const RECORDS_WITHOUT_PARKING: ReadonlyArray<{ readonly block: string; readonly phase: string }> =
-    [{ block: "plan.propose", phase: Phases.PHASES.issue.proposed }];
+    [
+      { block: "plan.propose", phase: Phases.PHASES.issue.proposed },
+      // What the epic organism's round kept, which its park joins.
+      { block: "epic.recordWaiting", phase: Phases.PHASES.epic.waiting },
+    ];
 
-  // The block a site names, as "(block.name)" at the end of its description.
   // The block a site names in its parentheses, before any note on the
   // organism that parks there too.
   const siteBlock = (site: Phases.ParkSite) =>
@@ -116,6 +119,7 @@ describe("the park sites' catalogue", () => {
 
     expect(recording.map((recorded) => recorded.block).toSorted()).toEqual([
       "epic.park",
+      "epic.recordWaiting",
       "plan.propose",
       "pr.awaitReady",
     ]);

@@ -42,6 +42,7 @@ import * as Implement from "./implement.ts";
 import { NO_RECORD, PHASES, pullRequestItem, withPerson as isWithPerson } from "./phases.ts";
 import * as Plan from "./plan.ts";
 import * as PullRequest from "./pull-request.ts";
+import * as Resume from "./resume.ts";
 import * as Routing from "./routing.ts";
 import * as Settings from "./settings.ts";
 import * as Stack from "./stack.ts";
@@ -1288,6 +1289,101 @@ export const epicBlocks = {
     mustRoute: [],
     waits: true,
     records: [{ item: "epic", phase: PHASES.epic.waiting }],
+    contributes: {},
+  }),
+
+  "epic.recordWaiting": defineAtom({
+    name: "epic.recordWaiting",
+    about:
+      "Records that the run waits for a layer to change, with what the round kept (epic-waiting-<round>), on the epic's waiting record, which projects nothing new. The epic organism's park on waiting then joins the record, and the run that takes the epic up carries on from what it kept.",
+    inputKinds: {
+      round: "the round",
+      epic: "EpicNumber",
+      progress: "from epic.progress",
+      tasks: "the epic.tasks state",
+      stack: "the stack.upkeep state",
+    },
+    outputKinds: "nothing",
+    outcomeKinds: {},
+    inputs: {
+      round: "required",
+      epic: "required",
+      progress: "required",
+      tasks: "optional",
+      stack: "optional",
+    },
+    run: (input: {
+      readonly round: number;
+      readonly epic: EpicNumber;
+      readonly progress: Epic.Progress;
+      readonly tasks?: TaskState;
+      readonly stack?: Upkeep;
+    }) =>
+      Epic.recordWaiting(
+        input.epic,
+        input.round,
+        waitingOf(
+          input.progress,
+          Option.fromUndefinedOr(input.tasks),
+          Option.fromUndefinedOr(input.stack),
+        ),
+      ),
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    outcomes: {},
+    mustRoute: [],
+    records: [{ item: "epic", phase: PHASES.epic.waiting }],
+    contributes: {},
+  }),
+
+  "epic.waitSettled": defineAtom({
+    name: "epic.waitSettled",
+    about:
+      "Says whether an epic parked on waiting may be taken up: once a layer changed since, a task's or a layer refresh's CI it left on pending CI settled, or a day passed since it parked. A park's until: the epic is held, with why, while none has.",
+    inputKinds: { epic: "EpicNumber" },
+    outputKinds: {
+      settled: "whether the epic has something to take up",
+      why: "why it waits, while it does; empty once settled",
+    },
+    outcomeKinds: {},
+    stepNames: [],
+    inputs: { epic: "required" },
+    run: (input: { readonly epic: EpicNumber }) =>
+      Epic.waitSettled(input.epic).pipe(reportAs("epic-wait-settled")),
+    raises: ["StepFailed"],
+    contributes: {
+      settings: Settings.EpicWait.fields,
+      wakeEvents: [...Events.layerChanged, Events.ciRunCompleted],
+      wakeReads: [
+        { item: "issue", phases: [PHASES.issue.awaitingTaskCi] },
+        { item: "pull-request", phases: [PHASES.pullRequest.awaitingRefreshCi] },
+      ],
+    },
+    outcomes: {},
+    mustRoute: [],
+  }),
+
+  "epic.waitedTooLong": defineAtom({
+    name: "epic.waitedTooLong",
+    about:
+      "Hands the epic to a person, since it waited the park's within with no layer changing and no task to start: records it with a person and says so on the epic (epic-waited-too-long). A park's expired: its output is the reason to end with, end: needs-human.",
+    inputKinds: { epic: "EpicNumber" },
+    outputKinds: "the reason, for end: needs-human",
+    outcomeKinds: {},
+    inputs: { epic: "required" },
+    run: (input: { readonly epic: EpicNumber }) =>
+      Effect.gen(function* () {
+        const run = yield* Run;
+
+        const within = Option.getOrElse(
+          Option.flatMap(Resume.takenUp(run.item), (park) => Option.fromUndefinedOr(park.within)),
+          () => "its time",
+        );
+
+        return yield* Epic.waitedTooLong(input.epic, within);
+      }),
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    outcomes: {},
+    mustRoute: [],
     contributes: {},
   }),
 
