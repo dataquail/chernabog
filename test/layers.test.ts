@@ -361,6 +361,103 @@ steps:
     }),
   );
 
+  effect("takes an optional input only where a caller may leave it out", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      // Wired where a block must be given it; returned; and declared both ways.
+      const required = `
+molecule: opt.required
+about: gates a worktree it may not be given
+input: { worktree?: WorktreePath }
+outcomes: { done: nothing }
+steps:
+  - id: gate
+    use: gate.local
+    in: { worktree: input.worktree }
+  - return: done
+`;
+
+      const returned = `
+molecule: opt.returned
+about: returns a scope it may not be given
+input: { worktree: WorktreePath, scope?: StepScope }
+outcomes: { done: the scope }
+steps:
+  - id: gate
+    use: gate.local
+    in: { worktree: input.worktree, scope: input.scope }
+  - return: done
+    with: { scope: input.scope }
+`;
+
+      const twice = `
+molecule: opt.twice
+about: declares its worktree twice
+input: { worktree: WorktreePath, worktree?: WorktreePath }
+outcomes: { done: nothing }
+steps:
+  - id: gate
+    use: gate.local
+    in: { worktree: input.worktree }
+  - return: done
+`;
+
+      expect(problemsOf(sources, [required])).toContain(
+        "input.worktree: is optional, so gate.local's worktree, which it must be given, can't take it",
+      );
+      expect(problemsOf(sources, [returned])).toContain(
+        "input.scope: is optional, so return done can't give it as scope",
+      );
+      expect(problemsOf(sources, [twice])).toContain(
+        "input.worktree?: worktree is declared twice, optional and not: keep one",
+      );
+    }),
+  );
+
+  effect("records a body moved into a molecule of its own as the same contract", () =>
+    Effect.gen(function* () {
+      const sources = yield* layers;
+
+      // change.publish as it was before change.check: the gate and the push
+      // its own steps.
+      const before = sources.molecules.map((text) =>
+        text.replace(
+          /(\nmolecule: change\.publish\n[\s\S]*?)\nsteps:\n[\s\S]*$/,
+          `$1
+steps:
+  - id: gate
+    use: gate.local
+    in: { worktree: input.worktree }
+  - id: push
+    use: branch.push
+    in: { worktree: input.worktree, branch: input.branch, base: input.base, committed: input.committed }
+  - id: opened
+    use: pr.open
+    in: { issue: input.issue, outcome: input.outcome, queued: input.queued, base: input.base, pushed: push.pushed }
+  - return: opened
+    with: { pr: opened }
+`,
+        ),
+      );
+
+      const contractOf = (molecules: ReadonlyArray<string>) =>
+        Option.getOrThrow(
+          Option.fromUndefinedOr(
+            Result.getOrThrow(compiled({ ...sources, molecules: [...molecules] })).contracts[
+              PUBLISH
+            ]?.contract,
+          ),
+        );
+
+      expect(before).not.toEqual(sources.molecules);
+      expect(Molecules.contractChanges(contractOf(before), contractOf(sources.molecules))).toEqual({
+        breaking: [],
+        growth: [],
+      });
+    }),
+  );
+
   effect("names each molecule apart from the blocks and the other molecules", () =>
     Effect.gen(function* () {
       const sources = yield* layers;
