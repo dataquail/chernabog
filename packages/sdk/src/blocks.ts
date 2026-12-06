@@ -42,7 +42,6 @@ import {
   BranchName,
   Committed,
   type Contribution,
-  type Days,
   defineAtom,
   defineSource,
   type FailureContext,
@@ -167,17 +166,6 @@ type OpenedPullRequest = {
   readonly url: string;
   readonly draft?: boolean;
 };
-
-// Waits for CI on an adopted pull request inside the run, making a worktree
-// only for a fix.
-const waitPreparing = (pullRequest: number, branch: BranchName, base: Option.Option<BaseBranch>) =>
-  Implement.waitForCiMaking(
-    pullRequest,
-    // The worktree is made only for a fix.
-    Implement.prepareWorktree(branch, onBase(base)),
-    { ...Implement.thisRunsSession, branch, ...onBase(base) },
-    {},
-  );
 
 type MergeMethod = "squash" | "merge" | "rebase";
 
@@ -340,52 +328,6 @@ export const catalogue = elsewhere.and("blocks.ts", {
     mustRoute: [],
   }),
 
-  "pr.awaitReady": defineAtom({
-    name: "pr.awaitReady",
-    fixed: ["within"],
-    about:
-      "Waits, parked, for the author of an adopted draft to mark it ready, up to `within`; goes to a person if they don't. Doesn't wait for one that isn't a draft.",
-    inputKinds: {
-      issue: "IssueNumber",
-      adopted: "the adopted pull request, from issue.claim's adopted",
-      within: 'how long, as "14 days"',
-    },
-    outputKinds: "nothing",
-    outcomeKinds: {},
-    before: ["ci.waitPreparing", "issue.handOffAdopted"],
-    inputs: { issue: "required", adopted: "required", within: "required" },
-    run: (input: {
-      readonly issue: IssueNumber;
-      readonly adopted: Implement.Adopted;
-      readonly within: Days;
-    }) =>
-      Effect.gen(function* () {
-        // A draft is its author's until they mark it ready.
-        if (
-          input.adopted.draft &&
-          (yield* Implement.awaitReady(input.issue, input.adopted.number, input.within)) ===
-            "timeout"
-        ) {
-          return yield* new NeedsHuman({
-            reason: `#${input.adopted.number} is still a draft after ${input.within}`,
-          });
-        }
-      }),
-    raises: ["NeedsHuman", "Skip", "StepFailed"],
-    records: [
-      { item: "issue", phase: PHASES.issue.awaitingReady },
-      { item: "issue", phase: PHASES.issue.readyTimedOut },
-    ],
-    contributes: {
-      labels: Implement.adoptionLabels,
-      wakes: Implement.readied.pipe(reportAs("trigger")),
-      wakeEvents: [Events.readyForReview],
-      wakeReads: [{ item: "issue", phases: [PHASES.issue.awaitingReady] }],
-    },
-    outcomes: {},
-    mustRoute: [],
-  }),
-
   "pr.readDraft": defineAtom({
     name: "pr.readDraft",
     about:
@@ -396,7 +338,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
       ready: "nothing: go on with the adopted pull request",
       draft: "nothing: park until its author marks it ready",
     },
-    before: ["ci.waitPreparing", "issue.handOffAdopted"],
+    before: ["issue.handOffAdopted"],
     inputs: { adopted: "required" },
     run: (input: { readonly adopted: Implement.Adopted }) =>
       Effect.map(
@@ -465,37 +407,6 @@ export const catalogue = elsewhere.and("blocks.ts", {
     raises: ["NeedsHuman", "Skip", "StepFailed"],
     records: [{ item: "issue", phase: PHASES.issue.readyTimedOut }],
     contributes: {},
-    outcomes: {},
-    mustRoute: [],
-  }),
-
-  "ci.waitPreparing": defineAtom({
-    name: "ci.waitPreparing",
-    about:
-      "Waits for CI on an adopted pull request with no worktree yet, making one only if CI needs a fix. It waits inside the run and never parks; CI that stays pending past ciTimeout raises CiTimedOut. Its output, the adopted pull request and its branch, is what the steps after it read.",
-    inputKinds: {
-      adopted: "the adopted pull request, from issue.claim's adopted",
-      branch: "BranchName",
-      base: "Option<BaseBranch>",
-    },
-    outputKinds: {
-      adopted: "the adopted pull request, for issue.handOffAdopted",
-      branch: "BranchName: its branch, for issue.handOffAdopted",
-    },
-    outcomeKinds: {},
-    before: ["issue.handOffAdopted"],
-    stepNames: [CI_STEPS, WORKTREE_STEPS],
-    inputs: { adopted: "required", branch: "required", base: "required" },
-    run: (input: {
-      readonly adopted: Implement.Adopted;
-      readonly branch: BranchName;
-      readonly base: Option.Option<BaseBranch>;
-    }) =>
-      waitPreparing(input.adopted.number, input.branch, input.base).pipe(
-        Effect.as({ adopted: input.adopted, branch: input.branch }),
-      ),
-    raises: ["CiTimedOut", "NeedsHuman", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
-    contributes: { settings: Settings.Ci.fields },
     outcomes: {},
     mustRoute: [],
   }),
@@ -1624,12 +1535,41 @@ const blocksByName: {
 const handingBack = <E, R>(trigger: Effect.Effect<ReadonlyArray<WorkItem>, E, R>) =>
   Effect.andThen(Phases.reconcileHandedBack.pipe(reportAs("handed-back")), trigger);
 
+// The blocks that waited inside a run, which the organisms' parks replaced
+// and documents can no longer use (#825), by what they read. A TypeScript
+// recipe copied before then names them in Blocks.checked, and still checks
+// what it did.
+const retiredReads = {
+  "author.localGate": [],
+  "author.push": [],
+  "author.waitForCi": [],
+  "ci.waitPreparing": [],
+  "conflict.localGate": [],
+  "conflict.push": [],
+  "conflict.waitForCi": [],
+  "epic.park": [{ item: "epic", phases: [PHASES.epic.waiting] }],
+  "hybrid.localGate": [],
+  "hybrid.push": [],
+  "hybrid.waitForCi": [],
+  "merged.awaitCi": [],
+  "plan.awaitAnswer": [],
+  "pr.awaitReady": [
+    { item: "issue", phases: [PHASES.issue.awaitingReady] },
+    { item: "issue", phases: [PHASES.issue.readyTimedOut] },
+  ],
+} as const satisfies { readonly [name: string]: ReadonlyArray<Phases.Reading> };
+
+// A block a copied recipe may name in Blocks.checked that is no longer one.
+export type RetiredBlockName = keyof typeof retiredReads;
+
+const retiredReadsOf = new Map<string, ReadonlyArray<Phases.Reading>>(Object.entries(retiredReads));
+
 // A recipe's trigger, checked as a document's is: `names` are the document
 // sources and blocks its trigger does the work of, whose reads it holds an
 // anomaly by (ledger-check.ts), and `parks` what it reads of its own parks
 // (Phases.parkReadings), which no block records now.
 export const checked =
-  (...names: ReadonlyArray<SourceName | BlockName | Phases.Reading>) =>
+  (...names: ReadonlyArray<SourceName | BlockName | RetiredBlockName | Phases.Reading>) =>
   <E, R>(trigger: Effect.Effect<ReadonlyArray<WorkItem>, E, R>) =>
     Ledger.checking(
       transitions,
@@ -1640,6 +1580,7 @@ export const checked =
 
         return [
           ...(sourceReads[name] ?? []),
+          ...(retiredReadsOf.get(name) ?? []),
           ...Option.toArray(Option.fromUndefinedOr(blocksByName[name])).flatMap((block) =>
             readingsOf([], [block], [block]),
           ),

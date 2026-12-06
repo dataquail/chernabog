@@ -140,9 +140,9 @@ export type Inspect = (
 const MOST_RUNS = 12;
 
 // The first reading of a wait a document's block makes inside its run, where
-// the recipe parks: plan.awaitAnswer's of a round's answer, and pr.land's
-// hold on a red base. Each names its wait, which meets one change.
-const IN_RUN_WAIT = /^(plan-answer-\d+(?=-1$)|merge-hold-limit-pr-\d+$)/;
+// the recipe parks: pr.land's hold on a red base. Each names its wait, which
+// meets one change.
+const IN_RUN_WAIT = /^(merge-hold-limit-pr-\d+)$/;
 
 // Runs the flow on a fake as `setup` makes it, from `work`, as one machine
 // would: each run to its end or its park, which ends it (ADR 23, decision 2).
@@ -3016,7 +3016,7 @@ const WAIT_STEP =
   /^(?:plan-\d+-waits|await-.+|claim-again|plan-answer-\d+(?:-\d+)?|plan-\d+-still-waiting-\d+|posted-plan-\d+|merge-held-pr-\d+-.+|merge-hold-person-pr-\d+-.+|base-ci-pr-\d+-(?:[2-9]|\d{2,}))$/;
 
 // A document whose block waits inside its run where the recipe parks
-// (plan.awaitAnswer, pr.land; interim until #824 and #825) journals its
+// (pr.land; interim until #824) journals its
 // readings where the recipe journals its park and its claim taken again,
 // keeps its run's agent session where the recipe's run that takes the item
 // up starts another, and leaves a held merge's pull request approved, with

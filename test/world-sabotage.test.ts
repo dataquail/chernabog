@@ -35,7 +35,7 @@ import * as Schema from "effect/Schema";
 import { mayStart } from "../src/modules/runs/domain/run/work-item.value-object.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { listRunWaitsHandler } from "../src/modules/runs/queries/list-run-waits.handler.ts";
-import { documentOf, EPIC_DOCUMENT, IMPLEMENT_DOCUMENT, loadFlow } from "./compose-harness.ts";
+import { documentOf, IMPLEMENT_DOCUMENT, loadFlow } from "./compose-harness.ts";
 import addressReview from "./copied-recipes/address-review.ts";
 import epic from "./copied-recipes/epic.ts";
 import implement from "./copied-recipes/implement.ts";
@@ -258,7 +258,7 @@ const PARKS: ReadonlyArray<Park> = [
     agent: false,
     flow: "implement",
     recipe: implement,
-    document: Option.some({ source: IMPLEMENT_DOCUMENT }),
+    document: Option.some({ source: IMPLEMENT_DOCUMENT, parked: endedAtPark }),
     world: () => {
       const fake = withPull(makeFake("approve", { ...POOL, ciJob: true }), true);
       fake.setLabels(ISSUE, [DEFAULT_LABELS.eligible]);
@@ -453,7 +453,8 @@ const PARKS: ReadonlyArray<Park> = [
     agent: true,
     flow: "epic",
     recipe: epic,
-    document: Option.some({ source: EPIC_DOCUMENT }),
+    // The epic document is the organism's text (#825): the organism's form runs it.
+    document: Option.none(),
     organism: "epic",
     world: () => {
       const fake = makeFake("approve", { ciJob: true });

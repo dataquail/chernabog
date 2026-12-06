@@ -612,7 +612,7 @@ const byNearness = Order.combine(
 
 // At most three of the names nearest to one that isn't among them, a long
 // list burying the answer: those a few edits away; failing those, the same
-// last segment under another prefix (conflict.localGate for review.localGate);
+// last segment under another prefix (conflict.resolve for review.resolve);
 // failing those, the names of its prefix when there are no more than three
 // (gate.local for gate.lint).
 const nearest = (name: string, names: ReadonlyArray<string>) => {

@@ -1,8 +1,7 @@
-// The epic document parked in a CI job (audit W8, ADR 0021 decision 4): a
+// The epic organism parked in a CI job (audit W8, ADR 0021 decision 4): a
 // run ends at the epic's park between rounds, a phase boundary, and a new
-// run starts its rounds from what the waiting record kept. The documents'
-// waits for CI wait in their runs now; an organism parks on a park step of
-// its own (ADR 25, decision 11, organism-park.test.ts).
+// run starts its rounds from what the waiting record kept (ADR 25, decision
+// 11, organism-park.test.ts).
 
 import {
   Blocks,
@@ -21,7 +20,6 @@ import * as Option from "effect/Option";
 
 import { mayStart } from "../src/modules/runs/domain/run/work-item.value-object.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
-import { listRunWaitsHandler } from "../src/modules/runs/queries/list-run-waits.handler.ts";
 import { documentOf, EPIC_DOCUMENT, loadFlow } from "./compose-harness.ts";
 import { effect } from "./effect-test.ts";
 import {
@@ -75,10 +73,8 @@ describe("the epic document", () => {
     return fake;
   };
 
-  const parkedAt = (round: number) => (run: EngineRun) =>
-    Effect.map(listRunWaitsHandler({ runId: run.id, signal: Epic.LAYER_CHANGED }), ({ waits }) =>
-      waits.some((wait) => wait.deferred === `${Epic.LAYER_CHANGED}:epic-${round}`),
-    );
+  // A run of the epic ends at its park, a phase boundary.
+  const ended = (run: EngineRun) => Effect.succeed(run.status !== "running");
 
   const offered = (fake: Fake, flow: Flow) =>
     Effect.flatMap(flowTriggered(fake, flow), (items) => Effect.fromOption(Arr.head(items))).pipe(
@@ -142,8 +138,9 @@ describe("the epic document", () => {
         fake.author.asks.push("/tmp/demo-worktrees/auto/issue-12");
 
         // #10 and #12 in its first round, #11 once #10 is done in its second, and
-        // nothing left to start in its third.
-        yield* runUntil(handle, fake, fresh, parkedAt(3));
+        // nothing left to start in its third, where it parks.
+        const first = yield* runUntil(handle, fake, fresh, ended);
+        expect(first.status).toBe("ended-at-park");
         fake.refs.clear();
         expect(fake.phases()[EPIC_ITEM]).toBe("waiting");
 
@@ -153,8 +150,10 @@ describe("the epic document", () => {
         const again = yield* offered(fake, flow);
         expect(mayStart(again)).toBe(true);
 
-        // A new run counts its rounds afresh: #12 in its first, then nothing left to start.
-        yield* runUntil(handle, fake, again, parkedAt(2));
+        // A new run counts its rounds afresh: #12 in its first, then nothing
+        // left to start, and it parks again.
+        const second = yield* runUntil(handle, fake, again, ended);
+        expect(second.status).toBe("ended-at-park");
 
         // The new run took #12 up as its second attempt, and started nothing else again.
         const steps = fake.steps.flatMap(Option.toArray);

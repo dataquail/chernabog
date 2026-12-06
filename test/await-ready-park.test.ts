@@ -1,5 +1,5 @@
 // The implement organism's park on an adopted draft (ADR 25, decision 11,
-// #825): where pr.awaitReady waited, parked by a block, the organism reads
+// #825): where a block once waited in its run, the organism reads
 // the draft once (pr.readDraft) and parks on awaiting-ready until its
 // author marks it ready (pr.markedReady); past 14 days, pr.stillDraft hands
 // it to a person.

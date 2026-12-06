@@ -5,6 +5,7 @@
 import { DEFAULT_LABELS, type Flow, labelsOf, Settings } from "@chernabog/sdk";
 import { describe, expect } from "bun:test";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import {
   ADDRESS_REVIEW_DOCUMENT,
@@ -66,6 +67,7 @@ import reReview from "./copied-recipes/re-review.ts";
 import resolveConflicts from "./copied-recipes/resolve-conflicts.ts";
 import review from "./copied-recipes/review.ts";
 import { effect } from "./effect-test.ts";
+import { organismFlow } from "./organisms.ts";
 import { makeFake } from "./sdk-fakes.ts";
 
 type Target = {
@@ -74,6 +76,10 @@ type Target = {
   readonly source: string;
   readonly work: Parameters<typeof observe>[3];
   readonly scenarios: ReadonlyArray<Scenario>;
+  // A document that is its organism's text, with its molecules written in
+  // (#825), is compared with the organism, which parks where the recipe
+  // waits in its run.
+  readonly organism?: string;
 };
 
 const targets = {
@@ -104,6 +110,7 @@ const targets = {
     source: generated(documentOf(ADDRESS_REVIEW_DOCUMENT)),
     work: ADDRESS_REVIEW_WORK_ITEM,
     scenarios: ADDRESS_REVIEW_SCENARIOS,
+    organism: "address-review",
   },
   addressReviewLayer: {
     name: "address-review",
@@ -111,6 +118,7 @@ const targets = {
     source: generated(documentOf(ADDRESS_REVIEW_DOCUMENT)),
     work: ADDRESS_REVIEW_LAYER_WORK_ITEM,
     scenarios: ADDRESS_REVIEW_LAYER_SCENARIOS,
+    organism: "address-review",
   },
   resolveConflicts: {
     name: "resolve-conflicts",
@@ -118,6 +126,7 @@ const targets = {
     source: generated(documentOf(RESOLVE_CONFLICTS_DOCUMENT)),
     work: RESOLVE_CONFLICTS_WORK_ITEM,
     scenarios: RESOLVE_CONFLICTS_SCENARIOS,
+    organism: "resolve-conflicts",
   },
   resolveConflictsLayer: {
     name: "resolve-conflicts",
@@ -125,6 +134,7 @@ const targets = {
     source: generated(documentOf(RESOLVE_CONFLICTS_DOCUMENT)),
     work: RESOLVE_CONFLICTS_LAYER_WORK_ITEM,
     scenarios: RESOLVE_CONFLICTS_LAYER_SCENARIOS,
+    organism: "resolve-conflicts",
   },
   postMerge: {
     name: "post-merge",
@@ -139,15 +149,15 @@ const targets = {
     source: generated(documentOf(HUMAN_INITIATED_DOCUMENT)),
     work: HUMAN_INITIATED_WORK_ITEM,
     scenarios: HUMAN_INITIATED_SCENARIOS,
+    organism: "human-initiated",
   },
   plan: {
     name: "plan",
     recipe: plan,
-    // Its wait for a person's answer in the run reads again about a second
-    // apart, as the document's own comparison's does.
-    source: generated(documentOf(PLAN_DOCUMENT.replace("within: 14 days", "within: 0.0001 days"))),
+    source: generated(documentOf(PLAN_DOCUMENT)),
     work: PLAN_WORK_ITEM,
     scenarios: PLAN_SCENARIOS,
+    organism: "plan",
   },
   epic: {
     name: "epic",
@@ -155,14 +165,19 @@ const targets = {
     source: generated(documentOf(EPIC_DOCUMENT)),
     work: EPIC_WORK_ITEM,
     scenarios: EPIC_SCENARIOS,
+    organism: "epic",
   },
 } satisfies Record<string, Target>;
 
-// The step `id`, written out of the flow, or as `standIn` where it was.
+// The step `id`, written out of the flow, or as `standIn` where it was: as
+// it runs, or as a resumed run restores it.
 const dropping =
   (id: string, standIn = "") =>
   (source: string) =>
-    source.replaceAll(new RegExp(`const ${id} = yield\\* [^\\n]*`, "g"), standIn);
+    source.replaceAll(
+      new RegExp(`const ${id} = (?:${id}\\$passed \\? [^\\n]*?: \\()?yield\\* [^\\n]*`, "g"),
+      standIn,
+    );
 
 const sabotaged = (
   title: string,
@@ -183,6 +198,25 @@ const sabotaged = (
         const { settings, setup, wake } = scenario;
         const flow = yield* loadSource(source);
 
+        const fromFlow = yield* observe(flow, target.name, setup, target.work, wake, settings);
+
+        for (const name of Option.toArray(Option.fromUndefinedOr(target.organism))) {
+          const organism = yield* organismFlow(name);
+
+          const fromOrganism = yield* observe(
+            organism,
+            target.name,
+            setup,
+            target.work,
+            wake,
+            settings,
+          );
+
+          expect(fromFlow).not.toEqual(fromOrganism);
+
+          return;
+        }
+
         const fromRecipe = yield* observe(
           target.recipe,
           target.name,
@@ -191,8 +225,6 @@ const sabotaged = (
           wake,
           settings,
         );
-
-        const fromFlow = yield* observe(flow, target.name, setup, target.work, wake, settings);
 
         // As the document's own comparison: without what a wait in its run
         // journals where the recipe parks.
@@ -203,6 +235,11 @@ const sabotaged = (
     60_000,
   );
 };
+
+// The generated flow with its CI loop taking whatever `block` reads as clear,
+// as a flow that doesn't wait for CI would.
+const takingAnyCiAsClear = (block: string) => (source: string) =>
+  source.replaceAll(`catalogue["${block}"].outcomes["clear"](checks)`, "Option.some(checks)");
 
 // The generated flow with what its organism says of one error at a block's
 // step changed: the table that step's settle call takes.
@@ -391,7 +428,7 @@ describe("the comparison sees an address-review flow that", () => {
     "pushes without waiting for CI",
     target,
     "when CI is red and stays red",
-    dropping("ci"),
+    takingAnyCiAsClear("ci.read"),
   );
 
   sabotaged(
@@ -409,7 +446,10 @@ describe("the comparison sees an address-review flow that", () => {
   );
 
   sabotaged("asks another persona to review again", target, agrees, (source) =>
-    source.replaceAll('"reviewer": trigger.reviewer, "summary"', '"reviewer": "zach", "summary"'),
+    source.replaceAll(
+      '"round": asked.round, "reviewer": trigger.reviewer }',
+      '"round": asked.round, "reviewer": "zach" }',
+    ),
   );
 
   sabotaged(
@@ -488,7 +528,7 @@ describe("the comparison sees a resolve-conflicts flow that", () => {
     "pushes without waiting for CI",
     target,
     "when CI is red and stays red",
-    dropping("ci"),
+    takingAnyCiAsClear("ci.read"),
   );
 
   sabotaged(
@@ -497,8 +537,8 @@ describe("the comparison sees a resolve-conflicts flow that", () => {
     "when CI is red and stays red",
     (source) =>
       source.replaceAll(
-        '"base": trigger.base, "session": resolved.session',
-        '"base": trigger.base, "session": { sessionId: Option.none(), adapter: Option.none() }',
+        '"base": trigger.checkedAgainst, "session": resolved.session, "scope": scope }',
+        '"base": trigger.checkedAgainst, "session": { sessionId: Option.none(), adapter: Option.none() }, "scope": scope }',
       ),
   );
 
@@ -525,7 +565,10 @@ describe("the comparison sees a resolve-conflicts flow that", () => {
     layer,
     "when a layer of a stack conflicts with the layer below",
     (source) =>
-      source.replaceAll('"base": trigger.base, "committed"', '"base": "main", "committed"'),
+      source.replaceAll(
+        '"base": trigger.checkedAgainst, "committed"',
+        '"base": "main", "committed"',
+      ),
   );
 });
 
@@ -541,7 +584,7 @@ describe("the comparison sees an epic flow that", () => {
   );
 
   sabotaged("never lands", target, "when its layers ship", (source) =>
-    source.replaceAll("const landed = ships.value === true ?", "const landed = false ?"),
+    source.replaceAll("(ships.value === true ? Option.some(", "(false ? Option.some("),
   );
 
   sabotaged("posts no status", target, opens, dropping("status"));
@@ -643,23 +686,23 @@ describe("the comparison sees a post-merge flow that", () => {
     dropping("watching", "const watching = void 0;"),
   );
 
-  sabotaged("goes on past green CI", target, green, notTaking("merged.awaitCi", "green"));
+  sabotaged("goes on past green CI", target, green, notTaking("merged.readCi", "green"));
 
   sabotaged(
     "goes on past a merge commit with no CI",
     target,
     "when no CI runs on the merge commit within the grace",
-    notTaking("merged.awaitCi", "none"),
+    notTaking("merged.readCi", "none"),
   );
 
   sabotaged(
     "skips a run whose CI stays pending, rather than leaving it to a person",
     target,
     "when CI on the merge commit stays pending past ciTimeout",
-    overriding("merged.awaitCi", "NeedsHuman", "skip"),
+    overriding("merged.readCi", "NeedsHuman", "skip"),
   );
 
-  sabotaged("ignores red CI", target, red, notTaking("merged.awaitCi", "red"));
+  sabotaged("ignores red CI", target, red, notTaking("merged.readCi", "red"));
 
   sabotaged(
     "files a follow-up when CI was already red before the merge",
@@ -705,7 +748,7 @@ describe("the comparison sees a human-initiated flow that", () => {
     source.replaceAll("{ claims: true }", "{ claims: false }"),
   );
 
-  sabotaged("doesn't wait for CI", target, red, dropping("ci"));
+  sabotaged("doesn't wait for CI", target, red, takingAnyCiAsClear("ci.await"));
 
   sabotaged("forgets its pull request when it fails", target, red, (source) =>
     source.replaceAll("failureContext.pr = Option.some(opened.number);", ""),
@@ -736,14 +779,14 @@ describe("the comparison sees a human-initiated flow that", () => {
     "stops, rather than telling a person, when nothing was committed",
     target,
     "when nothing was committed before open-pr",
-    overriding("hybrid.push", "NeedsHuman", "told"),
+    overriding("branch.push", "NothingCommitted", "told"),
   );
 
   sabotaged(
     "stops, rather than telling a person, when the push is rejected",
     target,
     "when the remote rejects the push",
-    overriding("hybrid.push", "PushRejected", "told"),
+    overriding("branch.push", "PushRejected", "told"),
   );
 });
 

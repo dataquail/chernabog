@@ -181,7 +181,7 @@ export const PARKS: ReadonlyArray<ParkSite> = [
     flows: ["implement"],
   },
   {
-    site: "implement: an adopted draft its author marks ready (pr.awaitReady; the implement organism's park)",
+    site: "implement: an adopted draft its author marks ready (Implement.awaitReady; the implement organism's park)",
     item: "issue",
     phase: PHASES.issue.awaitingReady,
     flows: ["implement"],
@@ -223,7 +223,7 @@ export const PARKS: ReadonlyArray<ParkSite> = [
     flows: ["review", "re-review"],
   },
   {
-    site: "epic: the epic between rounds (epic.park)",
+    site: "epic: the epic between rounds (Epic.park; the epic organism's park)",
     item: "epic",
     phase: PHASES.epic.waiting,
     flows: ["epic"],

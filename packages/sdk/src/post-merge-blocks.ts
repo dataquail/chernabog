@@ -26,7 +26,6 @@ import {
   type PhaseRecord,
   Repo,
   reportAs,
-  sleep,
   StepFailed,
   type WorkItem,
 } from "@chernabog/core";
@@ -52,7 +51,6 @@ import {
   current,
   expiredPhase,
   issueItem,
-  park,
   PHASES,
   pullRequestItem,
   record,
@@ -71,7 +69,6 @@ export const CommitSha = Brand.nominal<CommitSha>();
 
 // Only merges this recent are watched, so enrolling a repo doesn't watch its history.
 const WATCH_WITHIN = Duration.days(1);
-const CI_POLL = Duration.minutes(1);
 
 // How long a merge commit may go with no CI run before the repo is taken to
 // run none for it, unless the flow's noCiGrace setting says otherwise.
@@ -269,70 +266,11 @@ const limitsNow = Effect.gen(function* () {
 // The no-CI grace and the CI timeout, read once, so a replay decides the same.
 const watchLimits = activity("watch-limits", limitsNow, WatchLimits);
 
-// When the watch began, as ISO text, and how long it had gone when this run
-// first read CI: no time for a watch this run began, and since the record's
-// `since` for one it takes up from a park. Read once, so a replay decides the
-// same.
-const WatchClock = Schema.Struct({ since: Schema.String, waited: Schema.Duration });
-
-const watchClock = (pr: number, sha: string) =>
-  activity(
-    "watch-since",
-    Effect.gen(function* () {
-      const now = yield* DateTime.now;
-      const found = yield* current(pullRequestItem(pr));
-
-      return Option.match(
-        Option.flatMap(found, (parked) => parkedSince(parked, sha)),
-        {
-          onNone: () => ({ since: DateTime.formatIso(now), waited: Duration.zero }),
-          onSome: (began) => ({
-            since: DateTime.formatIso(began),
-            waited: Duration.millis(
-              Math.max(0, DateTime.toEpochMillis(now) - DateTime.toEpochMillis(began)),
-            ),
-          }),
-        },
-      );
-    }),
-    WatchClock,
-  );
-
-// The watch is over: a pull request whose watch parked is recorded watched
-// again, which the source takes for finished, by this run, not the one that
-// parked. One whose watch never parked holds watched already.
-const endWatch = (pr: number, sha: string) =>
-  activity(
-    "watch-ended",
-    Effect.gen(function* () {
-      const found = yield* current(pullRequestItem(pr));
-
-      if (Option.isSome(Option.flatMap(found, (parked) => parkedSince(parked, sha)))) {
-        yield* record(pullRequestItem(pr), WATCHED, { sha });
-      }
-    }),
-  );
-
 // The signal a parked watch waits on. Nothing sends it: the run ends at the
 // park, and the one that takes the watch up is a new run.
 export const MERGE_CI_SETTLED = "merge-ci-settled";
 
-// Where a watch parks, and what its record carries: on the merged pull
-// request, the merge commit and when the watch began, and, for a document,
-// where it resumes.
-type WatchParking = { readonly item: string; readonly data: { readonly [key: string]: Json } };
-
-// Records that the watch waits on push CI and parks, which ends the run. A
-// run that takes up a parked watch and parks again keeps the record it found,
-// `since` and all.
-const parkWatch = (parking: WatchParking) =>
-  park(
-    { step: "awaiting-merge-ci", item: parking.item, phase: AWAITING, data: parking.data },
-    [MERGE_CI_SETTLED],
-    "merge-ci",
-  );
-
-// What a watch of the merge commit came to, as merged.awaitCi gives it.
+// What a watch of the merge commit came to, as merged.readCi reads it.
 type Watched = {
   readonly state: "none" | "green" | "red";
   readonly summary: string;
@@ -347,61 +285,6 @@ type Merge = {
 };
 
 const shortOf = (sha: CommitSha) => sha.slice(0, 7);
-
-// Watches the merge commit's push CI until it stops pending. No run within
-// the noCiGrace setting is no CI for this push; still pending after the
-// ciTimeout setting is a person's to look at; both count from when the watch
-// began, across the runs that take it up. A first reading still pending
-// parks, given somewhere to (`parking`, from when the watch began), as the
-// recipe's does; with nowhere, as a document's merged.awaitCi, which waits
-// inside the run (ADR 25, decision 11), it reads CI once a minute, durably.
-const awaitMergeCi = <E, R>(
-  merge: Merge,
-  limits: WatchLimits,
-  parking: (since: string) => Effect.Effect<Option.Option<WatchParking>, E, R>,
-) =>
-  Effect.gen(function* () {
-    const grace = Duration.toMillis(limits.grace);
-    const timeout = Duration.toMillis(limits.timeout);
-    const every = Duration.toMillis(CI_POLL);
-    const clock = yield* watchClock(merge.pr, merge.sha);
-    const where = yield* parking(clock.since);
-    const ended = endWatch(merge.pr, merge.sha);
-
-    for (let poll = 1; ; poll++) {
-      if (poll > 1) {
-        yield* sleep(`ci-${poll}-wait`, CI_POLL);
-      }
-
-      const reading = yield* readMergeCi(merge.sha, poll);
-
-      if (reading.state !== "pending") {
-        yield* ended;
-
-        return reading;
-      }
-
-      const waited = Duration.toMillis(clock.waited) + (poll - 1) * every;
-
-      if (reading.waitingOn.length === 0 && waited >= grace) {
-        yield* ended;
-
-        return { state: "none" as const };
-      }
-
-      if (waited >= timeout) {
-        yield* ended;
-
-        return yield* new NeedsHuman({
-          reason: `CI on ${merge.base} at ${merge.sha} stayed pending for ${Duration.format(limits.timeout)} after #${merge.pr} merged`,
-        });
-      }
-
-      if (poll === 1 && Option.isSome(where)) {
-        yield* parkWatch(where.value);
-      }
-    }
-  });
 
 // What the watch came to, with what a document's end says of it.
 const watched = (
@@ -626,16 +509,6 @@ const fileFollowUp = (merged: Merged, body: string, fixed: Option.Option<IssueNu
     }),
     Schema.Finite,
   ).pipe(Effect.map(IssueNumber));
-
-// Watches the merge commit's push CI (awaitMergeCi) inside the run: a
-// document's watch never parks.
-const watchMerge = (merge: Merge) =>
-  Effect.gen(function* () {
-    const limits = yield* watchLimits;
-    const ci = yield* awaitMergeCi(merge, limits, () => Effect.succeedNone);
-
-    return watched(merge, limits, ci);
-  });
 
 // Step names, which more than one block may use: an implement flow's CI is
 // ci-<round>-<poll>, and this watch's ci-<poll>.
@@ -908,42 +781,6 @@ export const postMergeBlocks = {
     contributes: {},
   }),
 
-  "merged.awaitCi": defineAtom({
-    name: "merged.awaitCi",
-    about:
-      "Waits for push CI on the merge commit, with the noCiGrace and ciTimeout settings read once first (watch-limits) and when the watch began (watch-since). It reads CI once a minute, durably, inside the run (ci-1, then ci-2-wait and ci-2, and on), and never parks. Comes to green, to red, or to none when no CI run started within noCiGrace (10 minutes by default). Still pending after ciTimeout, the run ends needing a person. Both count from when the watch began. Only push runs count, so a pull request's runs on the same commit don't.",
-    inputKinds: {
-      pr: "PullRequestNumber: the merged pull request, trigger.pr",
-      sha: "CommitSha: its merge commit, trigger.sha",
-      base: "BaseBranch: the branch it merged into, trigger.base",
-    },
-    outputKinds: {
-      state: "none, green or red",
-      summary: "for `end`'s summary, on none and green",
-      red: "the red CI, on red",
-    },
-    outcomeKinds: {
-      none: "an object: summary, for end's summary",
-      green: "an object: summary, for end's summary",
-      red: "the red CI: failedChecks and failedRuns, for merged.failureDetails and merged.fileFollowUp",
-    },
-    waits: true,
-    stepNames: ["watch-limits", "watch-since", "watch-ended", "awaiting-merge-ci", CI_STEPS],
-    inputs: { pr: "required", sha: "required", base: "required" },
-    run: (input: Merge) => watchMerge(input),
-    raises: ["NeedsHuman", "Skip", "StepFailed"],
-    outcomes: {
-      none: (ci: Watched) =>
-        Option.liftPredicate({ summary: ci.summary }, () => ci.state === "none"),
-      green: (ci: Watched) =>
-        Option.liftPredicate({ summary: ci.summary }, () => ci.state === "green"),
-      red: (ci: Watched) => ci.red,
-    },
-    mustRoute: ["none", "green", "red"],
-    exhaustive: true,
-    contributes: { settings: { ...Settings.Ci.fields, ...Own.fields } },
-  }),
-
   // The organism's watch (ADR 25, decision 11): when it began, one reading
   // at a time, a park on its phase until push CI settles, and a person's
   // once ciTimeout has passed.
@@ -1105,7 +942,7 @@ export const postMergeBlocks = {
     name: "merged.failureDetails",
     about:
       "Each failed run's link and the tail of its failed jobs' logs (failure-details), for merged.fileFollowUp.",
-    inputKinds: { ci: "the red CI, from merged.awaitCi's red" },
+    inputKinds: { ci: "the red CI, from merged.readCi's red" },
     outputKinds: { details: "each failed run: name, url and the tail of its log" },
     outcomeKinds: {},
     inputs: { ci: "required" },
@@ -1127,7 +964,7 @@ export const postMergeBlocks = {
       title: "its title, trigger.title",
       sha: "CommitSha: its merge commit, trigger.sha",
       base: "BaseBranch: the branch it merged into, trigger.base",
-      ci: "the red CI, from merged.awaitCi's red",
+      ci: "the red CI, from merged.readCi's red",
       details: "from merged.failureDetails",
       fixed: "Option<IssueNumber>: from merged.closesFollowUp",
     },

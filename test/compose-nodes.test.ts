@@ -212,18 +212,19 @@ const EPIC_STEPS = [
   "update-from-base#refresh-202-base1234 @ carried r3",
   "refresh-diff-202-base1234 @ carried r3",
   "tasks-ci-3 @ settled r3",
-  // Nothing to start: the run records the epic's wait and parks, at the node
-  // of the branch it took, which ends the run there.
-  "epic-waiting-3 @ parked r3",
-  "await-layer-changed:epic-3 @ parked r3",
+  // Nothing to start: the run records the epic's wait, at the node of the
+  // branch it took, and parks, which ends the run there. The park's own steps
+  // are the organism's, at no block's node.
+  "epic-waiting-3 @ kept r3",
+  "park-waiting-3 @ -",
+  "await-waiting:park-waiting-3 @ -",
 ];
 
-// The run that takes the epic up once every task merged: every task closed,
-// in its first round, so the epic's record says so.
+// The run that takes the epic up once every task merged: it resumes at its
+// rounds, claiming the epic again, and every task closed in its first round,
+// so the epic's record says so.
 const FINISHED_STEPS = [
-  "claim-epic @ claimed",
-  "ships @ ships",
-  "at-once @ howMany",
+  "claim-again @ -",
   "epic-tasks-1 @ progress r1",
   "epic-status-1 @ status r1",
   "epic-finished-1 @ closed r1",
@@ -245,14 +246,10 @@ const EPIC_NODES = [
   ...laneNodes(11, 2),
   "recorded r2: ok",
   ...roundNodes(3),
-  // The run ended in the node it parked at.
-  "parked r3: -",
+  "kept r3: ok",
 ];
 
 const FINISHED_NODES = [
-  "claimed: ok",
-  "ships: ok",
-  "howMany: ok",
   "limit r1: ok",
   "progress r1: ok",
   "status r1: ok",
@@ -278,12 +275,12 @@ describe("a document's run records where in its plan each step ran", () => {
 
         expect(more).toEqual([]);
 
-        // The run that parked took the third round's branch, and reached no end.
+        // The run that parked took the third round's branch, and ended at its park.
         expect(parked.path).toEqual({
           steps: EPIC_STEPS,
           nodes: EPIC_NODES,
           branches: ["ready r3: none"],
-          ends: [],
+          ends: ["steps[3].repeat.steps[9].on.none.steps[1] r3"],
         });
 
         expect(finished.path).toEqual({

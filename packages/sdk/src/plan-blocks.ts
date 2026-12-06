@@ -10,29 +10,12 @@
 // a document runs it after its repeat's exit (ADR 25, decision 12), so its
 // step names are the recipe's.
 
-import {
-  Claims,
-  GitHub,
-  NeedsHuman,
-  reportAs,
-  Run,
-  Skip,
-  sleep,
-  type WorkItem,
-} from "@chernabog/core";
-import * as Duration from "effect/Duration";
+import { Claims, GitHub, reportAs, Run, Skip, type WorkItem } from "@chernabog/core";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import {
-  type Days,
-  defineAtom,
-  defineSource,
-  type FailureContext,
-  IssueNumber,
-  ToPerson,
-} from "./block.ts";
+import { defineAtom, defineSource, type FailureContext, IssueNumber, ToPerson } from "./block.ts";
 import * as Events from "./events.ts";
 import * as Implement from "./implement.ts";
 import { PHASES } from "./phases.ts";
@@ -42,7 +25,7 @@ import * as Routing from "./routing.ts";
 import * as Settings from "./settings.ts";
 import * as StatusLabels from "./status-labels.ts";
 
-// That a person approved the plan, which only plan.awaitAnswer gives, so no
+// That a person approved the plan, which only plan.readAnswer gives, so no
 // document makes a plan's issues before a person has said yes.
 export class PlanApproved extends Schema.TaggedClass<
   PlanApproved,
@@ -121,105 +104,6 @@ export const planSources = {
   ),
 };
 
-// How often a wait inside the run reads the answer again: every few
-// minutes, or an eighth of a shorter `within`.
-const ANSWER_POLL = Duration.minutes(5);
-
-// What a wait inside the run comes to: a person's answer; `timeout`, once
-// `within` has passed since the plan was posted; `gone`, once the spec is
-// closed or a person has it; or `unanswered`, once the run has waited as
-// long as it may.
-type Waited = "approved" | "changes-requested" | "timeout" | "gone" | "unanswered";
-
-// A document's wait on a person's answer to the plan of `round`, inside the
-// run: a block never parks (ADR 25, decision 11), so it reads the answer
-// again, durably, for at most Settings.InRunWaitMost, or `within` where that is
-// shorter, and stops early once the spec is closed or a person has it.
-// The plan organism parks on the answer instead (plan.readAnswer, then a
-// park on proposed until plan.answerSettled).
-// A wait's time up is `within` run out, or, when the run may not wait that
-// long, the run having waited as long as it may.
-const whenCapped = (found: Plan.Answer, capped: boolean): Waited => {
-  if (found === "timeout" && capped) {
-    return "unanswered";
-  }
-
-  return found;
-};
-
-const documentAnswer = (spec: number, round: number, within: Days) =>
-  Effect.gen(function* () {
-    const most = yield* Settings.InRunWaitMost;
-    // Short of `within` when the run may not wait that long.
-    const capped = Duration.isLessThan(most, Duration.fromInputUnsafe(within));
-    const limit = Duration.min(Duration.fromInputUnsafe(within), most);
-    const every = Duration.min(ANSWER_POLL, Duration.divideUnsafe(limit, 8));
-    const polls = Math.ceil(Duration.toMillis(limit) / Duration.toMillis(every)) + 1;
-
-    for (let poll = 1; poll <= polls; poll++) {
-      if (poll > 1) {
-        yield* sleep(`plan-${round}-answer-wait-${poll}`, every);
-      }
-
-      // Timed out once `limit` has passed since the plan was proposed.
-      const answer = yield* Plan.answerPolled(spec, round, limit, poll);
-
-      if (Option.isSome(answer)) {
-        return whenCapped(answer.value, capped);
-      }
-
-      if (!(yield* Plan.stillWaiting(spec, `plan-${round}-still-waiting-${poll}`))) {
-        return "gone" satisfies Waited;
-      }
-    }
-
-    return whenCapped("timeout", capped);
-  });
-
-// What a person answered, and the plan they answered: the one plan.propose
-// posted, or, for a run that took the wait up, the one the spec's record
-// keeps as a blob (Plan.posted), as plan.create makes it.
-type Answered = { readonly answer: Plan.Answer; readonly plan: Option.Option<Plan.Plan> };
-
-const answered = (answer: Plan.Answer, plan: Option.Option<Plan.Plan>): Answered => ({
-  answer,
-  plan: Option.filter(plan, () => answer === "approved"),
-});
-
-// The answer. Nobody answering within `within` is a person's to pick up,
-// and so is a run that waited in place as long as it may, which says so: no
-// run offers the spec again until a person queues it. A spec closed or
-// handed to a person meanwhile leaves the run nothing to do.
-const answerOrPerson = <E, R>(answer: Effect.Effect<Waited, E, R>, spec: number, within: Days) =>
-  Effect.flatMap(
-    Effect.zip(answer, Settings.InRunWaitMost),
-    ([found, most]): Effect.Effect<Plan.Answer, NeedsHuman | Skip> => {
-      if (found === "timeout") {
-        return Effect.fail(new NeedsHuman({ reason: `nobody answered the plan within ${within}` }));
-      }
-
-      if (found === "unanswered") {
-        return Effect.fail(
-          new NeedsHuman({
-            reason: `nobody answered the plan while this run waited (${Duration.format(most)}); answer it, then queue #${spec} again`,
-          }),
-        );
-      }
-
-      if (found === "gone") {
-        return Effect.fail(
-          new Skip({ reason: `#${spec} was closed or handed to a person while its plan waited` }),
-        );
-      }
-
-      if (found === "approved") {
-        return Effect.succeed<Plan.Answer>("approved");
-      }
-
-      return Effect.succeed<Plan.Answer>("changes-requested");
-    },
-  );
-
 // What every plan block suits: each reads or writes the spec's plan, whose
 // checkout only a spec's scope removes when a person must take over.
 const ON_SPEC = ["spec"];
@@ -274,7 +158,7 @@ export const planBlocks = {
       round: "the round it was posted in",
     },
     outcomeKinds: {},
-    before: ["plan.awaitAnswer"],
+    before: ["plan.readAnswer"],
     inputs: { issue: "required", round: "required", draft: "required" },
     run: (input: {
       readonly issue: IssueNumber;
@@ -289,61 +173,6 @@ export const planBlocks = {
     mustRoute: [],
     records: [{ item: "issue", phase: PHASES.issue.proposed }],
     contributes: {},
-  }),
-
-  "plan.awaitAnswer": defineAtom({
-    name: "plan.awaitAnswer",
-    suits: ON_SPEC,
-    fixed: ["within"],
-    about:
-      "Waits inside the run until a person answers the posted plan: approved when the spec carries auto:plan-approved, or changes when a member of the repo comments on it. It reads the answer again, durably, every 5 minutes or an eighth of a shorter `within`, and never parks. It waits in the run for an hour at most, well inside a spoke's phase bound: nobody answering by then, or within `within` of when the plan was posted, raises NeedsHuman, for a person. A spec closed or handed to a person meanwhile raises Skip.",
-    inputKinds: {
-      round: "the round",
-      plan: "the plan as posted, from plan.propose",
-      within: 'how long, as "14 days"',
-    },
-    outputKinds: {
-      answer: "approved or changes-requested",
-      plan: "the plan approved, for plan.create",
-    },
-    outcomeKinds: {
-      approved:
-        "an object: with as: approval, approval.approved (PlanApproved), for plan.create, and approval.plan, the plan approved, for plan.create and plan.becomeEpic",
-      changes: "nothing: plan.changesAsked reads what to change",
-    },
-    inputs: { round: "required", plan: "required", within: "required" },
-    run: (input: { readonly round: number; readonly plan: Plan.Plan; readonly within: Days }) =>
-      Effect.gen(function* () {
-        const run = yield* Run;
-        const spec = yield* Implement.issueOf(run.item);
-
-        return answered(
-          yield* answerOrPerson(
-            documentAnswer(spec, input.round, input.within),
-            spec,
-            input.within,
-          ),
-          Option.some(input.plan),
-        );
-      }),
-    raises: ["NeedsHuman", "Skip", "StepFailed"],
-    outcomes: {
-      approved: (done: Answered) =>
-        Option.map(
-          Option.filter(done.plan, () => done.answer === "approved"),
-          (plan) => ({ approved: new PlanApproved({}), plan }),
-        ),
-      changes: (done: Answered) => Option.liftPredicate({}, () => done.answer !== "approved"),
-    },
-    mustRoute: ["approved", "changes"],
-    exhaustive: true,
-    waits: true,
-    contributes: {
-      // Wakes nothing, and starts nothing: a document's wait on the answer
-      // is inside the run. Kept, deprecated (#694), so a document's
-      // plan.awaitAnswer still validates.
-      wakes: Plan.answers.pipe(reportAs("trigger")),
-    },
   }),
 
   "plan.readAnswer": defineAtom({
@@ -477,8 +306,8 @@ export const planBlocks = {
       "Makes each task of the approved plan an issue and a sub-issue of the spec, links each to the tasks that block it, and only then queues them by kind: auto:eligible for auto, a with-person record, which projects auto:needs-human, for human, nothing for hybrid,, so no flow picks one up before its blockers are linked. A task's issue made before a crash is found by its marker, not made twice.",
     inputKinds: {
       issue: "IssueNumber: the spec",
-      plan: "the plan approved, from plan.awaitAnswer's approved",
-      approved: "PlanApproved: from plan.awaitAnswer",
+      plan: "the plan approved, from plan.readAnswer's approved",
+      approved: "PlanApproved: from plan.readAnswer",
     },
     outputKinds: { created: "each task's key and issue: for plan.becomeEpic" },
     outcomeKinds: {},
@@ -502,7 +331,7 @@ export const planBlocks = {
       "Labels the spec auto:epic, which the epic flow picks up, and takes auto:plan-approved off it; its became-epic record takes the rest of its status labels off. It deletes its branch, and says which issue each task became.",
     inputKinds: {
       issue: "IssueNumber: the spec",
-      plan: "the plan approved, from plan.awaitAnswer's approved",
+      plan: "the plan approved, from plan.readAnswer's approved",
       created: "the issues, from plan.create",
     },
     outputKinds: "a summary, for `end`'s summary",

@@ -265,9 +265,9 @@ export type Contribution = {
   // its run (ADR 23, decision 2), so nothing wakes a parked run: what counts
   // is a source that offers the item from its parked phase record, so a new
   // run takes it up, as implement.awaitReady's Implement.readied does. A
-  // wake-only source here (its items `wakeOnly`), as pr.land's and
-  // plan.awaitAnswer's are, starts nothing; they're kept, deprecated (#694),
-  // so a document that uses those blocks still validates.
+  // wake-only source here (its items `wakeOnly`), as pr.land's is, starts
+  // nothing; it's kept, deprecated (#694), so a document that uses the
+  // block still validates.
   readonly wakes?: TriggeredFlow["trigger"];
   // The phases its wakes read, as a source declares what it reads.
   readonly wakeReads?: ReadonlyArray<Reading>;

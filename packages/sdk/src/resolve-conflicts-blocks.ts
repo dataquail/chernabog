@@ -10,8 +10,6 @@ import {
   Agent,
   GitHub,
   type Json,
-  NeedsHuman,
-  NothingCommitted,
   Repo,
   reportAs,
   Run,
@@ -30,7 +28,7 @@ import {
   defineSource,
   type FailureContext,
   PullRequestNumber,
-  Pushed,
+  type Pushed,
   StepScope,
   ToPerson,
   type WorktreePath,
@@ -227,24 +225,6 @@ export type Resolved = {
   readonly committed: Committed;
 };
 
-// The words the recipe hands a pull request to a person in when the agent
-// committed no merge.
-const committedNoMerge = <A, E, R>(effect: Effect.Effect<A, E | NothingCommitted, R>) =>
-  effect.pipe(
-    Effect.catchIf(
-      (error): error is NothingCommitted => error instanceof NothingCommitted,
-      (nothing) =>
-        Effect.fail(
-          new NeedsHuman({ reason: `the agent committed no merge on ${nothing.branch}` }),
-        ),
-    ),
-  );
-
-// Waits for CI on the merge pushed to the pull request inside the run: a
-// document's wait never parks.
-const waitForMerge = (pullRequest: number, worktree: string, target: Implement.CiBranch) =>
-  committedNoMerge(Conflict.waitForCi(pullRequest, worktree, target, () => Effect.succeedNone));
-
 export const resolveConflictsBlocks = {
   "conflict.resolve": defineAtom({
     name: "conflict.resolve",
@@ -259,16 +239,15 @@ export const resolveConflictsBlocks = {
     outputKinds: {
       resolution: "what the agent said: status and summary",
       summary: "which files conflicted and how each was resolved, for conflict.report",
-      session:
-        "the session that resolved the conflict, for conflict.localGate and conflict.waitForCi",
-      committed: "Committed: proof for conflict.push",
+      session: "the session that resolved the conflict, for change.check and ci.fix",
+      committed: "Committed: proof for branch.push",
     },
     outcomeKinds: {
       "needs-human":
         "an object: reason, why only a person can settle the conflict, for pr.handToPerson",
     },
     stepNames: ["merged-below", "update-from-base", "resolve"],
-    before: ["conflict.localGate", "conflict.push"],
+    before: ["gate.local", "branch.push"],
     inputs: { pr: "required", branch: "required", base: "required", worktree: "required" },
     run: (input: {
       readonly pr: PullRequestNumber;
@@ -305,64 +284,6 @@ export const resolveConflictsBlocks = {
     contributes: { settings: { ...Settings.Rules.fields, ...Settings.LocalGate.fields } },
   }),
 
-  "conflict.localGate": defineAtom({
-    name: "conflict.localGate",
-    about:
-      "Runs the repo's local gate on the merge, resuming the session that resolved the conflict to fix a failure, up to localGateRounds. Its steps are local-gate-1#resolve and on.",
-    inputKinds: {
-      pr: "PullRequestNumber",
-      worktree: "WorktreePath: from author.worktree",
-      session: "the session that resolved the conflict, from conflict.resolve",
-    },
-    outputKinds: "nothing",
-    outcomeKinds: {},
-    before: ["conflict.push"],
-    inputs: { pr: "required", worktree: "required", session: "required" },
-    run: (input: {
-      readonly pr: PullRequestNumber;
-      readonly worktree: WorktreePath;
-      readonly session: Implement.AuthorSession;
-    }) =>
-      Implement.localGate(input.worktree, {
-        id: "resolve",
-        session: input.session,
-        pullRequest: input.pr,
-      }),
-    raises: ["NeedsHuman", "Skip", "StepFailed"],
-    outcomes: {},
-    mustRoute: [],
-    contributes: { settings: Settings.LocalGate.fields },
-  }),
-
-  "conflict.push": defineAtom({
-    name: "conflict.push",
-    about:
-      "Pushes the merge to the pull request's branch as push-resolved: a plain push, since a merge only adds commits. It is checked against the pull request's base, the layer below's branch on a layer of a stack, so only the branch's own commits count; one that touches humanOnlyPaths goes to a person.",
-    inputKinds: {
-      worktree: "WorktreePath: from author.worktree",
-      branch: "BranchName: the pull request's, trigger.branch",
-      base: "BaseBranch: the pull request's, trigger.base",
-      committed: "Committed: from conflict.resolve",
-    },
-    outputKinds: { pushed: "Pushed: proof for conflict.report and conflict.askApproverAgain" },
-    outcomeKinds: {},
-    before: ["conflict.report", "conflict.waitForCi", "conflict.askApproverAgain"],
-    inputs: { worktree: "required", branch: "required", base: "required", committed: "required" },
-    run: (input: {
-      readonly worktree: WorktreePath;
-      readonly branch: BranchName;
-      readonly base: BaseBranch;
-      readonly committed: Committed;
-    }) =>
-      committedNoMerge(
-        Implement.push("push-resolved", input.worktree, input.branch, { base: input.base }),
-      ).pipe(Effect.as({ pushed: new Pushed({}) })),
-    raises: ["NeedsHuman", "PushRejected", "Skip", "StepFailed"],
-    outcomes: {},
-    mustRoute: [],
-    contributes: { settings: { ...Settings.Base.fields, ...Settings.Rules.fields } },
-  }),
-
   "conflict.report": defineAtom({
     name: "conflict.report",
     about:
@@ -371,11 +292,10 @@ export const resolveConflictsBlocks = {
       pr: "PullRequestNumber",
       base: "BaseBranch: the pull request's, trigger.base",
       summary: "how the conflicts were resolved, from conflict.resolve",
-      pushed: "Pushed: from conflict.push",
+      pushed: "Pushed: from branch.push",
     },
     outputKinds: "nothing",
     outcomeKinds: {},
-    before: ["conflict.waitForCi"],
     inputs: { pr: "required", base: "required", summary: "required", pushed: "required" },
     run: (input: {
       readonly pr: PullRequestNumber;
@@ -391,48 +311,6 @@ export const resolveConflictsBlocks = {
     outcomes: {},
     mustRoute: [],
     contributes: {},
-  }),
-
-  "conflict.waitForCi": defineAtom({
-    name: "conflict.waitForCi",
-    about:
-      "Waits for CI on the pushed merge, resuming the session that resolved the conflict to fix red, up to ciRounds. Its steps carry #resolve. It reads the pull request's record first (review-phase#resolve). It waits inside the run and never parks; CI that stays pending past ciTimeout raises CiTimedOut. However the wait ends, the record it read is recorded again (review-restored#resolve), so the review phase is back. A pull request with no record goes to a person. Its output, that the merge was pushed, is what the steps after it read.",
-    inputKinds: {
-      pr: "PullRequestNumber",
-      worktree: "WorktreePath: from author.worktree",
-      branch: "BranchName: the pull request's, trigger.branch",
-      base: "BaseBranch: the pull request's, trigger.base",
-      session: "the session that resolved the conflict, from conflict.resolve",
-      pushed: "Pushed: from conflict.push",
-    },
-    outputKinds: { pushed: "Pushed: proof for conflict.askApproverAgain" },
-    outcomeKinds: {},
-    before: ["conflict.askApproverAgain"],
-    inputs: {
-      pr: "required",
-      worktree: "required",
-      branch: "required",
-      base: "required",
-      session: "required",
-      pushed: "required",
-    },
-    run: (input: {
-      readonly pr: PullRequestNumber;
-      readonly worktree: WorktreePath;
-      readonly branch: BranchName;
-      readonly base: BaseBranch;
-      readonly session: Implement.AuthorSession;
-      readonly pushed: Pushed;
-    }) =>
-      waitForMerge(input.pr, input.worktree, {
-        ...input.session,
-        branch: input.branch,
-        base: input.base,
-      }).pipe(Effect.as({ pushed: input.pushed })),
-    raises: ["CiTimedOut", "NeedsHuman", "PushRejected", "Skip", "StepFailed"],
-    outcomes: {},
-    mustRoute: [],
-    contributes: { settings: Settings.Ci.fields },
   }),
 
   // The steps an organism's change.check and CI fixes take for the merge
@@ -503,7 +381,7 @@ export const resolveConflictsBlocks = {
     inputKinds: {
       pr: "PullRequestNumber",
       base: "BaseBranch: the pull request's, trigger.base",
-      pushed: "Pushed: from conflict.push",
+      pushed: "Pushed: from branch.push",
     },
     outputKinds: "a summary, for `end`'s summary",
     outcomeKinds: {},

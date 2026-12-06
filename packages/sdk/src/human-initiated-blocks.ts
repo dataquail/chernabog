@@ -12,7 +12,6 @@
 // claim go and keeps the issue in progress for their next start. After it, a
 // failure goes to a person.
 
-import { NeedsHuman, NothingCommitted } from "@chernabog/core";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -25,29 +24,16 @@ import {
   onBase,
   type PullRequestNumber,
   pullRequestRef,
-  Pushed,
+  type Pushed,
   type WorktreePath,
 } from "./block.ts";
 import * as Hybrid from "./hybrid.ts";
-import * as Implement from "./implement.ts";
 import { PHASES } from "./phases.ts";
 import * as Review from "./review.ts";
 import * as Settings from "./settings.ts";
 
 // The step names these share with the issue's blocks in blocks.ts, which a
 // path can't take twice: claim, local-gate, push, open-pull-request, ci, hand-off.
-
-// A branch with nothing on it past its base is told so in the words the recipe uses.
-const committedNothing = <A, E, R>(effect: Effect.Effect<A, E | NothingCommitted, R>) =>
-  effect.pipe(
-    Effect.catchIf(
-      (error): error is NothingCommitted => error instanceof NothingCommitted,
-      (nothing) =>
-        Effect.fail(
-          new NeedsHuman({ reason: `nothing was committed on ${nothing.branch} before open-pr` }),
-        ),
-    ),
-  );
 
 export const humanInitiatedBlocks = {
   "hybrid.claim": defineAtom({
@@ -88,11 +74,11 @@ export const humanInitiatedBlocks = {
     },
     outputKinds: {
       finished: "what open-pr recorded: the pull request's title and body, and a summary",
-      committed: "Committed: proof for hybrid.push",
+      committed: "Committed: proof for branch.push",
     },
     outcomeKinds: {},
-    before: ["hybrid.localGate", "hybrid.push"],
     stepNames: ["work-with-person"],
+    before: ["gate.local", "branch.push"],
     inputs: { issue: "required", worktree: "required", base: "required" },
     run: (input: {
       readonly issue: IssueNumber;
@@ -132,61 +118,6 @@ export const humanInitiatedBlocks = {
     contributes: {},
   }),
 
-  "hybrid.localGate": defineAtom({
-    name: "hybrid.localGate",
-    about:
-      "Runs the repo's local gate in the worktree, sending a failure back to the person's session to fix, up to localGateRounds.",
-    inputKinds: { issue: "IssueNumber", worktree: "WorktreePath" },
-    outputKinds: "nothing",
-    outcomeKinds: {},
-    before: ["hybrid.push", "hybrid.openPullRequest"],
-    stepNames: ["local-gate"],
-    inputs: { issue: "required", worktree: "required" },
-    run: (input: { readonly issue: IssueNumber; readonly worktree: WorktreePath }) =>
-      Effect.gen(function* () {
-        const session = yield* Hybrid.personSession(input.issue);
-
-        return yield* Implement.localGate(input.worktree, { session });
-      }),
-    raises: ["NeedsHuman", "Skip", "StepFailed"],
-    outcomes: {},
-    mustRoute: [],
-    contributes: { settings: Settings.LocalGate.fields },
-  }),
-
-  "hybrid.push": defineAtom({
-    name: "hybrid.push",
-    about:
-      "Pushes the branch the person worked on. The person watched the change written, so it pushes one that touches humanOnlyPaths too; a person still merges it. A branch with nothing committed past its base goes to a person, as does a push the remote rejects, such as a change to .github/workflows/ with a token that lacks the workflow scope.",
-    inputKinds: {
-      worktree: "WorktreePath",
-      branch: "BranchName",
-      base: "Option<BaseBranch>",
-      committed: "Committed: from hybrid.workWithPerson",
-    },
-    outputKinds: { pushed: "Pushed: proof for hybrid.openPullRequest" },
-    outcomeKinds: {},
-    before: ["hybrid.openPullRequest"],
-    stepNames: ["push"],
-    inputs: { worktree: "required", branch: "required", base: "required", committed: "required" },
-    run: (input: {
-      readonly worktree: WorktreePath;
-      readonly branch: BranchName;
-      readonly base: Option.Option<BaseBranch>;
-      readonly committed: Committed;
-    }) =>
-      committedNothing(
-        Implement.push("push", input.worktree, input.branch, {
-          ...onBase(input.base),
-          withPerson: true,
-        }),
-      ).pipe(Effect.as({ pushed: new Pushed({}) })),
-    raises: ["NeedsHuman", "PushRejected", "Skip", "StepFailed"],
-    outcomes: {},
-    mustRoute: [],
-    contributes: {},
-  }),
-
   "hybrid.openPullRequest": defineAtom({
     name: "hybrid.openPullRequest",
     about:
@@ -195,7 +126,7 @@ export const humanInitiatedBlocks = {
       issue: "IssueNumber",
       finished: "what open-pr recorded, from hybrid.workWithPerson",
       base: "Option<BaseBranch>",
-      pushed: "Pushed: from hybrid.push",
+      pushed: "Pushed: from branch.push",
     },
     outputKinds: { number: "PullRequestNumber", url: "its URL" },
     outcomeKinds: {},
@@ -215,52 +146,6 @@ export const humanInitiatedBlocks = {
     outcomes: {},
     mustRoute: [],
     contributes: {},
-  }),
-
-  "hybrid.waitForCi": defineAtom({
-    name: "hybrid.waitForCi",
-    about:
-      "Waits for CI on the pull request, sending red back to the person's session to fix and pushing the fix as hybrid.push does, up to ciRounds. CI still red after that, or still pending after ciTimeout, goes to a person.",
-    inputKinds: {
-      issue: "IssueNumber",
-      pr: "PullRequestNumber",
-      worktree: "WorktreePath",
-      branch: "BranchName",
-      base: "Option<BaseBranch>",
-    },
-    outputKinds: "nothing",
-    outcomeKinds: {},
-    before: ["hybrid.handOff"],
-    stepNames: ["ci"],
-    inputs: {
-      issue: "required",
-      pr: "required",
-      worktree: "required",
-      branch: "required",
-      base: "required",
-    },
-    run: (input: {
-      readonly issue: IssueNumber;
-      readonly pr: PullRequestNumber;
-      readonly worktree: WorktreePath;
-      readonly branch: BranchName;
-      readonly base: Option.Option<BaseBranch>;
-    }) =>
-      Effect.gen(function* () {
-        const session = yield* Hybrid.personSession(input.issue);
-
-        return yield* committedNothing(
-          Implement.waitForCi(input.pr, input.worktree, {
-            ...session,
-            branch: input.branch,
-            ...onBase(input.base),
-          }),
-        );
-      }),
-    raises: ["CiTimedOut", "NeedsHuman", "PushRejected", "Skip", "StepFailed"],
-    outcomes: {},
-    mustRoute: [],
-    contributes: { settings: Settings.Ci.fields },
   }),
 
   "hybrid.handOff": defineAtom({

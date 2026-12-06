@@ -182,8 +182,8 @@ describe("a plan waiting on a person's answer", () => {
     }),
   );
 
-  // The same, parked by a flow document's plan.awaitAnswer, which records how
-  // long a person has.
+  // The same, parked by the plan organism, whose park records how long a
+  // person has.
   const documentApproved = () => {
     const fake = approved();
     fake.recordPhase(SPEC_ITEM, "proposed", { data: { round: 1, within: "3 days" } });

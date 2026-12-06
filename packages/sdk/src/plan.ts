@@ -529,8 +529,8 @@ const answerTo = (waiting: Waiting) =>
  * run is left parked for its signals to wake, and its items are `wakeOnly`, so
  * they start none. Use a source that offers the spec from its parked phase
  * record, so a new run takes it up: `Plan.answered(within)` in a recipe's
- * trigger, or `Plan.documentAnswers`, which a document's `plan.awaitAnswer`
- * already offers (#694).
+ * trigger, or `Plan.documentAnswers`, which a document's park on
+ * `proposed` already offers (#694).
  */
 export const answers = Effect.gen(function* () {
   const items: Array<WorkItem> = [];
@@ -608,7 +608,7 @@ export const answered = (within: Duration.Input) =>
   });
 
 // What a flow document's proposed record carries beside its round: how long
-// a person has to answer, which its plan.awaitAnswer was given.
+// a person has to answer, which its park on proposed was given.
 const DocumentWait = Schema.Struct({
   round: Schema.Finite,
   within: Schema.TemplateLiteral([Schema.Finite, " days"]),
@@ -626,8 +626,8 @@ const specWaiting = (number: number) =>
   });
 
 // Specs a flow document's run parked on a person's answer to their plan (a
-// proposed record that says how long a person has, which its
-// plan.awaitAnswer was given), as work a run may start (ADR 0021, decision
+// proposed record that says how long a person has, which its park was
+// given), as work a run may start (ADR 0021, decision
 // 4): once a person answers, or nobody does within that time since the plan
 // was posted, routed by assignees, as the recipe's are (answered); held, with
 // why, while neither. Each says the round it parked in (answerRound). A spec

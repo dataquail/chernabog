@@ -877,9 +877,9 @@ ended-at-park`; the validity loop (`endParked`) does the same for a parked
   copy (`replaceAll`), and the flow compiler reports a type error in it once.
 - **Two advances by one writer from the same phase to the same phase are one
   write**: the port takes the second as a retry of the first and keeps the
-  first's data. Add data to a record in the write that makes it, as a
-  document's `plan.awaitAnswer` writes the spec's `proposed` record itself
-  rather than amending `plan.propose`'s.
+  first's data. Add data to a record in the write that makes it, as
+  `plan.propose` writes the spec's `proposed` record with the round and the
+  plan beside it, rather than amending it in a later step.
 - **The record is the only progress** (`docs/adr/0021-one-ledger-the-forge-is-input.md`).
   A source finds where an item is from its record. Labels, review counts,
   assignees and comment markers are intent, fact or projection, never

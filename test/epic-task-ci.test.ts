@@ -97,10 +97,14 @@ const pendingCi = (fake: Fake) =>
     ),
   );
 
-// Whether the run is parked on the epic's round `round`.
+// Whether the run is parked on the epic's round `round`, as the recipe's
+// wait is, or ended at its park, as the organism's run is.
 const parkedAt = (round: number) => (run: EngineRun) =>
-  Effect.map(listRunWaitsHandler({ runId: run.id, signal: Epic.LAYER_CHANGED }), ({ waits }) =>
-    waits.some((wait) => wait.deferred === `${Epic.LAYER_CHANGED}:epic-${round}`),
+  Effect.map(
+    listRunWaitsHandler({ runId: run.id, signal: Epic.LAYER_CHANGED }),
+    ({ waits }) =>
+      run.status !== "running" ||
+      waits.some((wait) => wait.deferred === `${Epic.LAYER_CHANGED}:epic-${round}`),
   );
 
 const fresh = item(`issue-${EPIC}`, { issue: EPIC });
