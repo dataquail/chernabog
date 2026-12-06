@@ -12,6 +12,8 @@ export const RecipeEntry = Schema.Struct({
   version: Schema.String,
   description: Schema.String,
   docs: Schema.Option(Schema.String),
+  // A flow document, which a repo copies and compiles, and never imports.
+  document: Schema.Boolean,
   state: Schema.Literals(["copied", "imported", "available"]),
 });
 

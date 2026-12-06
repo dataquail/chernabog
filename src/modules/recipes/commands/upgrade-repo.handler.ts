@@ -15,6 +15,9 @@ type Left = (typeof RepoUpgraded.Type.left)[number];
 
 const MODULE = /\.(?:ts|js|mts|mjs)$/;
 
+// A flow document, which compiles to the flow file of its name.
+const DOCUMENT = /\.ya?ml$/;
+
 export const upgradeRepoHandler = Effect.fn("upgradeRepoHandler")(
   function* (cmd: UpgradeRepoPayload) {
     const { root } = cmd;
@@ -44,9 +47,20 @@ export const upgradeRepoHandler = Effect.fn("upgradeRepoHandler")(
       () => ({}),
     );
 
+    // A flow a document compiles to is the document's: compiling it again
+    // moves it, so it is neither a copy to update nor a hand-written flow.
+    const documents = (yield* dir.list(root, ".chernabog/documents"))
+      .filter((file) => DOCUMENT.test(file))
+      .map((file) => `documents/${file}`);
+
+    const compiled = new Set(
+      documents.map((file) => file.replace(DOCUMENT, ".ts").replace(/^documents\//, "flows/")),
+    );
+
     const flows = (yield* dir.list(root, ".chernabog/flows"))
       .filter((file) => MODULE.test(file))
-      .map((file) => `flows/${file}`);
+      .map((file) => `flows/${file}`)
+      .filter((file) => !compiled.has(file));
 
     // A package missing from node_modules only hides which flows are copies.
     // Moved pins move the lockfile too, or no snapshot could install it.
@@ -62,9 +76,10 @@ export const upgradeRepoHandler = Effect.fn("upgradeRepoHandler")(
 
     const copied = new Set([
       ...Object.keys(records),
-      ...RecipeRootOps.copiedIn(installed, (file) => flows.includes(file)).flatMap(
-        RecipeRootOps.filesOf,
-      ),
+      ...RecipeRootOps.copiedIn(
+        installed,
+        (file) => flows.includes(file) || documents.includes(file),
+      ).flatMap(RecipeRootOps.filesOf),
     ]);
 
     const left: Array<Left> = [];
