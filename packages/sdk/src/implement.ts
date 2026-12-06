@@ -43,6 +43,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
@@ -926,6 +927,19 @@ export type AuthorSession = {
 };
 
 export const thisRunsSession: AuthorSession = { sessionId: Option.none(), adapter: Option.none() };
+
+// A session a block was given, if it is one: none for none given, and for
+// what a park restores of a session it didn't carry, an empty record (a run
+// parked by an earlier version of a document, which carried less).
+export const givenSession = (session?: AuthorSession): Option.Option<AuthorSession> =>
+  Option.liftPredicate(
+    session,
+    (value): value is AuthorSession =>
+      Predicate.hasProperty(value, "sessionId") &&
+      Option.isOption(value.sessionId) &&
+      Predicate.hasProperty(value, "adapter") &&
+      Option.isOption(value.adapter),
+  );
 
 // The description of a pull request Chernabog opened, between the Closes
 // lines and the footer openPullRequest wrote around it. None for one a person

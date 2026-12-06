@@ -58,6 +58,11 @@ export type StepScope = string & Brand.Brand<"StepScope">;
 
 export const StepScope = Brand.nominal<StepScope>();
 
+// A scope a block was given, if it is one: none for none given, and for what a
+// park restores of a scope it didn't carry, an empty record.
+export const givenScope = (scope?: StepScope): Option.Option<StepScope> =>
+  Option.map(Option.liftPredicate(scope, Predicate.isString), StepScope);
+
 // That the agent committed its work, that a branch was pushed, and that a
 // review approved.
 export class Committed extends Schema.TaggedClass<Committed, { readonly brand: "Committed" }>()(
@@ -90,6 +95,17 @@ export const onBase = (base: Option.Option<BaseBranch>) =>
 export type LaneId = string & Brand.Brand<"LaneId">;
 
 export const LaneId = Brand.nominal<LaneId>();
+
+// What a block's step names carry after `#`: its scope, its lane's id, or
+// both, so lanes that share a scope (review-2) name their steps apart
+// (local-gate-1#review-2-task-1); none with neither.
+export const stepIdOf = (scope?: StepScope, lane?: LaneId) =>
+  Option.liftPredicate(
+    [...Option.toArray(givenScope(scope)), ...Option.toArray(Option.fromUndefinedOr(lane))].join(
+      "-",
+    ),
+    (id) => id.length > 0,
+  );
 
 export const inLane = (lane?: LaneId) =>
   Option.match(Option.fromUndefinedOr(lane), { onNone: () => ({}), onSome: (id) => ({ id }) });

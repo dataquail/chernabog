@@ -47,6 +47,7 @@ import {
   defineSource,
   type FailureContext,
   gather,
+  givenScope,
   inLane,
   IssueNumber,
   type LaneId,
@@ -60,6 +61,7 @@ import {
   runStage,
   settle,
   type Source,
+  stepIdOf,
   type StepScope,
   toldPerson,
   ToPerson,
@@ -101,16 +103,12 @@ import { suited } from "./suits.ts";
 const summaryOf = (pullRequest: PullRequestNumber, round: number) =>
   `#${pullRequest}: review ${round} requested changes`;
 
-// What a step scope gives a block's steps: their names carry it, or the
-// lane's, as before scopes.
+// What a step scope gives a block's steps.
 const scoped = (scope?: StepScope, lane?: LaneId) =>
-  Option.match(
-    Option.orElse(Option.fromUndefinedOr(scope), () => Option.fromUndefinedOr(lane)),
-    {
-      onNone: () => ({}),
-      onSome: (id) => ({ id }),
-    },
-  );
+  Option.match(stepIdOf(scope, lane), {
+    onNone: () => ({}),
+    onSome: (id) => ({ id }),
+  });
 
 // The pull request whose description a fix keeps, when there is one.
 const forPullRequest = (pr?: PullRequestNumber) =>
@@ -121,7 +119,7 @@ const forPullRequest = (pr?: PullRequestNumber) =>
 
 // A push's step: `push`, or in a scope, `push-review-2`.
 const pushStep = (scope?: StepScope) =>
-  Option.match(Option.fromUndefinedOr(scope), {
+  Option.match(givenScope(scope), {
     onNone: () => "push",
     onSome: (named) => `push-${named}`,
   });
@@ -129,7 +127,7 @@ const pushStep = (scope?: StepScope) =>
 // Whether a person was in the session that made the change; nothing said
 // for a push given no session, as before sessions.
 const madeWithPerson = (session?: Implement.AuthorSession) =>
-  Option.match(Option.fromUndefinedOr(session), {
+  Option.match(Implement.givenSession(session), {
     onNone: () => ({}),
     onSome: (given) => ({ withPerson: given.withPerson === true }),
   });
@@ -575,7 +573,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
       readonly pr?: PullRequestNumber;
     }) =>
       Effect.gen(function* () {
-        const session = yield* Option.match(Option.fromUndefinedOr(input.session), {
+        const session = yield* Option.match(Implement.givenSession(input.session), {
           onNone: () => laneSession(input.lane),
           onSome: (given) => Effect.succeed(given),
         });
@@ -1274,6 +1272,7 @@ export {
   Committed,
   defineAtom,
   gather,
+  givenScope,
   laneScopes,
   PersonTold,
   Pushed,

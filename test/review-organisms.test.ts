@@ -801,7 +801,7 @@ describe("the address-review organism's wait for its fix's CI", () => {
   );
 
   effect(
-    "carries only the rounds, and is taken up only by a run that holds the pull request's claim",
+    "carries the rounds, the scope and the author's session, and is taken up only by a run that holds the pull request's claim",
     () =>
       Effect.gen(function* () {
         const flow = (yield* organism("address-review")).default;
@@ -824,7 +824,18 @@ describe("the address-review organism's wait for its fix's CI", () => {
         expect(data).toMatchObject({
           flow: "address-review",
           key: ADDRESS_REVIEW_WORK_ITEM.key,
-          carried: { round: 1, "asked.round": 1 },
+          carried: {
+            round: 1,
+            "asked.round": 1,
+            scope: "review-1",
+            author: {
+              $record: {
+                sessionId: { $option: "some", value: "implement-session" },
+                adapter: { $option: "some", value: "claude" },
+                withPerson: false,
+              },
+            },
+          },
         });
         // Well under the 4 KB a record's data may hold.
         const encoded = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(data);
@@ -852,6 +863,40 @@ describe("the address-review organism's wait for its fix's CI", () => {
         expect(lost.status).toBe("skipped");
         expect(fake.phases()[`pr-${PULL}`]).toBe("awaiting-fix-ci");
         expect(fake.git.pushes).toBe(2);
+      }),
+    60_000,
+  );
+
+  effect(
+    "taken up from a park an earlier document recorded, carrying only the rounds, fixes CI in its own session",
+    () =>
+      Effect.gen(function* () {
+        const flow = (yield* organism("address-review")).default;
+        const handle = flowHandle(repo, "address-review", flow);
+        const fake = pending();
+
+        yield* runToEnd(handle, fake, ADDRESS_REVIEW_WORK_ITEM);
+
+        // As #863's document recorded it: no scope, no session.
+        const record = Option.getOrThrow(Option.fromUndefinedOr(fake.records().get(`pr-${PULL}`)));
+        fake.recordPhase(`pr-${PULL}`, "awaiting-fix-ci", {
+          at: record.at,
+          by: record.by,
+          data: {
+            ...Option.getOrElse(record.data, () => ({})),
+            carried: { round: 1, "asked.round": 1 },
+          },
+        });
+        fake.merge.ci = { state: "red", failedChecks: ["test"] };
+
+        const pushed = fake.git.pushes;
+        const [again] = yield* parkedItems(fake, flow);
+        const resumed = yield* runToEnd(handle, fake, again);
+
+        // It fixed, pushed, and went on to read CI again, rather than fail
+        // on a session it wasn't carried.
+        expect(resumed.status).not.toBe("failed");
+        expect(fake.git.pushes).toBeGreaterThan(pushed);
       }),
     60_000,
   );

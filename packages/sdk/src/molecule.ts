@@ -256,19 +256,28 @@ const ordered = (
   );
 };
 
-// Every use step in the steps, its branches' included.
-const useSteps = (steps: ReadonlyArray<Step>): ReadonlyArray<UseStep> =>
-  steps.flatMap((step) => {
-    if (isUse(step)) {
-      return [step, ...Object.values(step.on ?? {}).flatMap((branch) => useSteps(branch.steps))];
+// Every step in the steps, at any depth: its branches', rounds' and lanes'
+// included.
+const allSteps = (steps: ReadonlyArray<Step>): ReadonlyArray<Step> =>
+  steps.flatMap((step): ReadonlyArray<Step> => {
+    if (isUse(step) || isStage(step)) {
+      return [step, ...Object.values(step.on ?? {}).flatMap((branch) => allSteps(branch.steps))];
     }
 
-    if (isStage(step)) {
-      return Object.values(step.on ?? {}).flatMap((branch) => useSteps(branch.steps));
+    if (isRepeat(step)) {
+      return [step, ...allSteps(step.repeat.steps)];
     }
 
-    return [];
+    if (isForEach(step)) {
+      return [step, ...allSteps(step.steps)];
+    }
+
+    return [step];
   });
+
+// Every use step in the steps, at any depth.
+const useSteps = (steps: ReadonlyArray<Step>): ReadonlyArray<UseStep> =>
+  allSteps(steps).filter(isUse);
 
 const blocksOf = (library: Library, steps: ReadonlyArray<Step>) =>
   usesOf(steps).flatMap((name) =>
@@ -538,25 +547,89 @@ const optionalMark = (optional: boolean) => {
 };
 
 // An optional input may be wired only into inputs that needn't be given
-// either, since a caller may leave it out.
+// either, and never returned, since a caller may leave it out; and an input is
+// declared once, optional or not.
 const optionalWiring = (document: MoleculeDocument, library: Library): ReadonlyArray<Problem> => {
   const optional = optionalInputs(document);
 
-  return useSteps(document.steps).flatMap((step) =>
+  const isOptional = (reference: Schema.Json) =>
+    Predicate.isString(reference) && optional.some((name) => reference === `input.${name}`);
+
+  const at = (reference: Schema.Json) => `input.${String(reference).replace(/^input\./, "")}`;
+
+  const wired = useSteps(document.steps).flatMap((step) =>
     Object.entries(step.in ?? {}).flatMap(([key, reference]) =>
       Arr.filter(
         [
           {
-            path: `input.${String(reference).replace(/^input\./, "")}`,
+            path: at(reference),
             message: `is optional, so ${step.use}'s ${key}, which it must be given, can't take it: make the input required, or wire it where it needn't be given`,
           },
         ],
         () =>
-          Predicate.isString(reference) &&
-          optional.some((name) => reference === `input.${name}`) &&
+          isOptional(reference) &&
           Option.exists(blockNamed(library, step.use), (block) => block.inputs[key] === "required"),
       ),
     ),
+  );
+
+  const returned = allSteps(document.steps)
+    .filter(isReturn)
+    .flatMap((step) =>
+      Object.entries(step.with ?? {}).flatMap(([field, reference]) =>
+        Arr.filter(
+          [
+            {
+              path: at(reference),
+              message: `is optional, so return ${step.return} can't give it as ${field}: a caller may leave it out, and the molecule's caller reads the field`,
+            },
+          ],
+          () => isOptional(reference),
+        ),
+      ),
+    );
+
+  const twice = optional
+    .filter((name) => Object.hasOwn(document.input, name))
+    .map((name) => ({
+      path: `input.${name}?`,
+      message: `${name} is declared twice, optional and not: keep one`,
+    }));
+
+  return [...twice, ...wired, ...returned];
+};
+
+// The type of each input as a contract records it: the inputs of the blocks
+// it reaches, through the molecules it is wired into, so a body that moves
+// its blocks into a molecule of its own (change.publish into change.check)
+// records the same type.
+const resolvedTypes = (
+  document: MoleculeDocument,
+  library: Library,
+): { readonly [input: string]: string } => {
+  const recorded = (use: string, key: string) =>
+    Option.flatMap(
+      Option.filter(Record.get(library, use), (entry): entry is CompiledMolecule =>
+        Predicate.hasProperty(entry, "record"),
+      ),
+      (molecule) => Option.fromUndefinedOr(molecule.record.inputs[key]?.type),
+    );
+
+  return Record.fromEntries(
+    inputsOf(document).map(({ name }) => {
+      const parts = useSteps(document.steps).flatMap((step) =>
+        Object.entries(step.in ?? {})
+          .filter(([, reference]) => reference === `input.${name}`)
+          .flatMap(([key]) =>
+            Option.match(recorded(step.use, key), {
+              onNone: () => [`In<${printJson(step.use)}>[${printJson(key)}]`],
+              onSome: (type) => type.split(" & "),
+            }),
+          ),
+      );
+
+      return [name, [...new Set(parts)].toSorted().join(" & ")];
+    }),
   );
 };
 
@@ -736,7 +809,7 @@ const compileOne = (
 
   return Result.map(inputTypes(document), (types) => {
     const contract = inferContract(library, key, document, outcomes);
-    const record = recordOf(contract, types.fields);
+    const record = recordOf(contract, resolvedTypes(document, library));
     const plan = planOfSteps(document.steps, library);
 
     // The body hash of each molecule it uses, which its own covers.

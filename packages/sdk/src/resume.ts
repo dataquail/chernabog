@@ -134,7 +134,18 @@ export type Carryable = Field | { readonly [field: string]: Field };
 // makes its own again. A worktree's path (block.ts's WorktreePath), by its brand.
 type LocalToRun = Brand.Brand<"WorktreePath">;
 
-export type Carried<V> = V extends LocalToRun ? never : V extends Carryable ? V : never;
+// Whether a value is local to the run, or a record with a field that is.
+type HoldsLocal<V> = V extends LocalToRun
+  ? true
+  : V extends Option.Option<unknown> | ReadonlyArray<unknown>
+    ? false
+    : V extends object
+      ? true extends { [K in keyof V]: V[K] extends LocalToRun ? true : false }[keyof V]
+        ? true
+        : false
+      : false;
+
+export type Carried<V> = HoldsLocal<V> extends true ? never : V extends Carryable ? V : never;
 
 // A carried field as JSON: an option tagged, so it reads back as one.
 const encodeField = (value: Field): Json => {

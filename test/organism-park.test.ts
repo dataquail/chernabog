@@ -8,6 +8,7 @@
 import { Compose, DEFAULT_LABELS, type Flow, type Json, Phases, Resume } from "@chernabog/sdk";
 import { describe, expect, test } from "bun:test";
 import * as Arr from "effect/Array";
+import * as Brand from "effect/Brand";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -380,6 +381,16 @@ describe("what a park may carry", () => {
       withPerson: false,
     });
     expect(Resume.restore(taken, "round")).toBe(2);
+  });
+
+  test("but no record with a field local to the run, such as a worktree", () => {
+    // A worktree's path, branded as the SDK brands one.
+    const worktree = Brand.nominal<string & Brand.Brand<"WorktreePath">>()("/tmp/worktree");
+
+    // @ts-expect-error -- the type under test: a worktree is the run's own, in a record as alone.
+    expect(Resume.carry({ attempt: { worktree, round: 1 } })).toBeDefined();
+    // @ts-expect-error -- the type under test, as alone.
+    expect(Resume.carry({ worktree })).toBeDefined();
   });
 
   effect(
