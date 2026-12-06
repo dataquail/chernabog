@@ -157,9 +157,9 @@ const ADDRESSED = /^Addressed review \d+:/;
 
 const outOfReview = (step: string) => step.replace(/#review-\d+$/, "");
 
-// Steps only the organism takes: it says what changed once the fix is pushed,
-// and a CI fix finds the author's session again in its round.
-const OWN_STEP = /^(say-addressed-\d+|find-author-ci-\d+#review-\d+)$/;
+// The step only the organism takes: it says what changed once the fix is
+// pushed.
+const OWN_STEP = /^say-addressed-\d+$/;
 
 const addressApart = (run: Observed, recipe: Observed): Observed => ({
   ...run,

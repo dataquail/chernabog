@@ -362,6 +362,26 @@ const carryingWorktree = edited(
 willCompile(carryingWorktree);
 
 describe("what a park may carry", () => {
+  test("a record of ids and scalars, such as an agent session, read back field by field", () => {
+    const carried = Resume.carry({
+      author: {
+        sessionId: Option.some("session-1"),
+        adapter: Option.some("claude"),
+        withPerson: false,
+      },
+      round: 2,
+    });
+
+    const taken = Option.some({ phase: "awaiting-fix-ci", carried, expired: false });
+
+    expect(Resume.restore(taken, "author")).toEqual({
+      sessionId: Option.some("session-1"),
+      adapter: Option.some("claude"),
+      withPerson: false,
+    });
+    expect(Resume.restore(taken, "round")).toBe(2);
+  });
+
   effect(
     "nothing local to the run, such as its worktree",
     () =>

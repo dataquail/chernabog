@@ -823,6 +823,7 @@ describe("FlowCompilerClientLive's phases across the flows", () => {
         expect(compiled.problems).toEqual([]);
         expect(compiled.typeChecked).toBe(true);
         expect(compiled.modules.map((each) => each.module)).toEqual([
+          "@chernabog+recipes+change.check@0.ts",
           "@chernabog+recipes+change.publish@0.ts",
           "@chernabog+recipes+implement.attempt@0.ts",
         ]);
@@ -910,6 +911,7 @@ describe("FlowCompilerClientLive's phases across the flows", () => {
         const root = yield* organismCheckout(
           { typescript: true, recipes: false },
           {
+            "change.check.yaml": yield* shipped("change.check.yaml"),
             "change.publish.yaml": yield* shipped("change.publish.yaml"),
             "implement.attempt.yaml": (yield* shipped("implement.attempt.yaml")).replace(
               "committed: agent.committed",
@@ -1015,6 +1017,7 @@ describe("FlowCompilerClientLive's phases across the flows", () => {
 
         expect(first.problems).toEqual([]);
         expect(Object.keys(first.contracts)).toEqual([
+          "@chernabog/recipes/change.check@0",
           "@chernabog/recipes/change.publish@0",
           "@chernabog/recipes/implement.attempt@0",
         ]);
@@ -1026,7 +1029,7 @@ describe("FlowCompilerClientLive's phases across the flows", () => {
           `${root}/.chernabog/flows/molecules/contracts.json`,
         );
 
-        expect(written.split("\n").length).toBe(5);
+        expect(written.split("\n").length).toBe(6);
         expect(yield* compiler.recordedContracts(root)).toEqual(first.contracts);
 
         const recorded = yield* compiler.recordedContracts(root);

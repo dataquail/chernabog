@@ -52,6 +52,12 @@ export type WorktreePath = string & Brand.Brand<"WorktreePath">;
 
 export const WorktreePath = Brand.nominal<WorktreePath>();
 
+// What a block's step names carry, so two uses of it name their steps apart:
+// `review-2` in `local-gate-1#review-2` and `push-review-2`.
+export type StepScope = string & Brand.Brand<"StepScope">;
+
+export const StepScope = Brand.nominal<StepScope>();
+
 // That the agent committed its work, that a branch was pushed, and that a
 // review approved.
 export class Committed extends Schema.TaggedClass<Committed, { readonly brand: "Committed" }>()(

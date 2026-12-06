@@ -281,14 +281,15 @@ const noLanesYet = found({ flow: "lanes" }, history({ nodes: [visit("tasks", 2, 
 const ORGANISM = Schema.decodeUnknownSync(FlowPlan)(DOCUMENT_PLANS.organism);
 
 // The implement organism's run, past its claim and into its attempt, a
-// molecule: through the agent and into publishing, a molecule of its own.
+// molecule: through the agent and into publishing, a molecule of its own,
+// and into its check, another.
 const attempting = (gate: Option.Option<[number, Outcome]>, status: "running" | "failed") =>
   found(
     { flow: "implement", status },
     history({
       steps: [
         step("claim", 1, done(2), Option.some(ref("claim"))),
-        step("gate-1", 9, gate, Option.some(ref("attempt/published/gate"))),
+        step("gate-1", 9, gate, Option.some(ref("attempt/published/check/gate"))),
       ],
       nodes: [
         visit("claim", 1, done(2)),
@@ -300,7 +301,8 @@ const attempting = (gate: Option.Option<[number, Outcome]>, status: "running" | 
         visit("attempt/worktree", 3, done(4)),
         visit("attempt/agent", 4, done(8)),
         visit("attempt/published", 9, gate),
-        visit("attempt/published/gate", 9, gate),
+        visit("attempt/published/check", 9, gate),
+        visit("attempt/published/check/gate", 9, gate),
       ],
     }),
     ORGANISM,
@@ -482,16 +484,16 @@ describe("a run with a plan is drawn on it", () => {
     const page = render(attempting(open, "running"), 12);
 
     expect(boxOf(page, "attempt/worktree")).toContain("state-ok");
-    expect(boxOf(page, "attempt/published/gate")).toContain("state-running");
-    expect(boxOf(page, "attempt/published/push")).toContain("state-not-reached");
+    expect(boxOf(page, "attempt/published/check/gate")).toContain("state-running");
+    expect(boxOf(page, "attempt/published/check/push")).toContain("state-not-reached");
     expect(page).toContain('aria-label="close @chernabog/recipes/implement.attempt@0 at attempt"');
-    expect(page).toContain(linkOf(nodeAt("attempt/published/gate")));
+    expect(page).toContain(linkOf(nodeAt("attempt/published/check/gate")));
   });
 
   test("a molecule the run failed in is open at the step that failed", () => {
     const page = render(attempting(done(11, "failed"), "failed"), 12);
 
-    expect(boxOf(page, "attempt/published/gate")).toContain("state-failed");
+    expect(boxOf(page, "attempt/published/check/gate")).toContain("state-failed");
     expect(page).toMatch(/<section class="plan-frame molecule state-failed" data-node="attempt"/);
   });
 
@@ -590,7 +592,7 @@ describe("a node's page", () => {
     const page = render(
       attempting(open, "running"),
       12,
-      Option.some(nodeAt("attempt/published/gate")),
+      Option.some(nodeAt("attempt/published/check/gate")),
     );
 
     expect(page).toContain("gate.local");
