@@ -136,8 +136,9 @@ steps:
                 reason: stillRunning
       # While CI on the base is red, the run says so, parks and ends. A run
       # that takes the pull request up lands it again; one held past the
-      # team's mergeHoldTimeout, or a day when it sets none, hands it to a
-      # person, who decides whether it lands.
+      # team's mergeHoldTimeout, or its ciTimeout when it sets none, as
+      # pr.land's hold reads them, hands it to a person, who decides whether
+      # it lands.
       held:
         as: holding
         steps:

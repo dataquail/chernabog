@@ -3404,12 +3404,6 @@ const checkResume = (
   }
 };
 
-// What a park carries and reads, against where a run takes it up (ADR 25,
-// decision 11): its resume node is a step of the organism in the park's own
-// sequence, one around it, or its repeat's round, never in a lane, a repeat
-// within a repeat, or a flow a person starts; what is read from there on of
-// what came before it is carried; `until` reads only what is carried, and
-// `expired` only that and the trigger; and each park has a phase of its own.
 // The settings the blocks a document uses contribute, its parks' untils
 // included: what a park's within may read (#860).
 const settingsOf = (checking: Checking, document: FlowDocument): SettingsFields => {
@@ -3474,6 +3468,12 @@ const checkWithinSetting = (
   }
 };
 
+// What a park carries and reads, against where a run takes it up (ADR 25,
+// decision 11): its resume node is a step of the organism in the park's own
+// sequence, one around it, or its repeat's round, never in a lane, a repeat
+// within a repeat, or a flow a person starts; what is read from there on of
+// what came before it is carried; `until` reads only what is carried, and
+// `expired` only that and the trigger; and each park has a phase of its own.
 const checkParks = (checking: Checking, document: FlowDocument) => {
   const located = locate(document.steps, "steps", "top", ["trigger"], []);
 
