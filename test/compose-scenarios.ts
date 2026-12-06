@@ -122,7 +122,8 @@ const isParks = (wake: Wake | Parks): wake is Parks => "changes" in wake;
 export type FlowInput = Settings.FlowSettings["Service"]["input"];
 
 // The settings of a repo's config.yaml, for every flow.
-const inRepo = (shared: FlowInput) => ({
+// The repo, its personas sharing `shared` as their flow settings.
+export const inRepo = (shared: FlowInput) => ({
   ...repo,
   personas: Arr.map(repo.personas, (persona) => ({ ...persona, shared })),
 });
