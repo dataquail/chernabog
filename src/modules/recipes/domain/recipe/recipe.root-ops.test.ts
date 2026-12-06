@@ -79,6 +79,13 @@ describe("RecipeRootOps", () => {
     expect(RecipeRootOps.isDocument(organism)).toBe(true);
     expect(RecipeRootOps.isDocument(acme.recipes[0])).toBe(false);
     expect(RecipeRootOps.filesOf(organism)).toEqual(["documents/tuned.yaml"]);
+    // It runs from the flow its document compiles to, named for the document's
+    // file, not the recipe; a flow file from its own.
+    const renamed = RecipeRoot.make({ ...recipe("@acme/r", "tuned"), flow: "documents/other.yml" });
+
+    expect(
+      [organism, renamed, acme.recipes[0]].map((each) => RecipeRootOps.runsFrom(each)),
+    ).toEqual(["flows/tuned.ts", "flows/other.ts", acme.recipes[0].flow]);
     expect(
       RecipeRootOps.copiedIn([pkg("@acme/r", [organism])], (file) =>
         ["documents/tuned.yaml"].includes(file),

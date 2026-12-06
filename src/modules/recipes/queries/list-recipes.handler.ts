@@ -60,6 +60,7 @@ export const listRecipesHandler = Effect.fn("listRecipesHandler")(function* (
       version: recipe.version,
       description: recipe.description,
       docs: RecipeRootOps.docsOf(recipe),
+      document: RecipeRootOps.isDocument(recipe),
       state: stateOf(copied.includes(recipe), imported.has(`${recipe.package}/${recipe.name}`)),
     })),
   });

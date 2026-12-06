@@ -32,6 +32,15 @@ export const diffRecipesHandler = Effect.fn("diffRecipesHandler")(function* (
 
   const flows = (yield* dir.list(root, ".chernabog/flows")).map((entry) => `flows/${entry}`);
 
+  // A flow document is the repo's flow, which compiles to flows/<name>.ts.
+  const documents = (yield* dir.list(root, ".chernabog/documents"))
+    .filter((entry) => /\.ya?ml$/.test(entry))
+    .map((entry) => `documents/${entry}`);
+
+  const compiled = new Set(
+    documents.map((document) => document.replace(/^documents\/(.+)\.ya?ml$/, "flows/$1.ts")),
+  );
+
   const named = yield* Option.match(
     Option.liftPredicate(names, (some) => some.length > 0),
     {
@@ -40,7 +49,13 @@ export const diffRecipesHandler = Effect.fn("diffRecipesHandler")(function* (
     },
   );
 
-  const copies = RecipeRootOps.copiesIn(installed, records, (file) => flows.includes(file), named);
+  const copies = RecipeRootOps.copiesIn(
+    installed,
+    records,
+    (file) => flows.includes(file) || documents.includes(file),
+    named,
+  );
+
   const files: Array<Entry> = [];
 
   for (const { file, packageFile, recipe } of copies) {
@@ -95,9 +110,10 @@ export const diffRecipesHandler = Effect.fn("diffRecipesHandler")(function* (
   }
 
   if (names.length === 0) {
-    for (const flow of flows.filter(
-      (entry) => /\.(?:ts|js|mts|mjs)$/.test(entry) && !copies.some((copy) => copy.file === entry),
-    )) {
+    for (const flow of [
+      ...documents,
+      ...flows.filter((entry) => /\.(?:ts|js|mts|mjs)$/.test(entry) && !compiled.has(entry)),
+    ].filter((entry) => !copies.some((copy) => copy.file === entry))) {
       files.push({
         file: `.chernabog/${flow}`,
         recipe: Option.none(),
