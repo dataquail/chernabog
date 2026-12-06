@@ -3213,13 +3213,51 @@ const carriedBy = (carry: ReadonlyArray<string>, reference: string) =>
 // each with the names from before the resume node it may not read uncarried:
 // the resume node's own sequence from it, the rest of each sequence around
 // it, and for a round, the later rounds and the repeat's routes.
+// The `next` steps of a repeat's round, outside any repeat within it: every
+// way round to the next round.
+const nextsIn = (steps: ReadonlyArray<Step>): ReadonlyArray<NextStep> =>
+  steps.flatMap((step): ReadonlyArray<NextStep> => {
+    if (isNext(step)) {
+      return [step];
+    }
+
+    if (isRepeat(step)) {
+      return [];
+    }
+
+    return nextsIn(inside(step));
+  });
+
+// The loop state every way round to the next round sets anew, as
+// `state.<name>`: the next round reads its own, never the one a park was
+// taken up with.
+const renewedIn = (steps: ReadonlyArray<Step>): ReadonlySet<string> => {
+  const nexts = nextsIn(steps);
+
+  return new Set(
+    Option.match(Arr.head(nexts), {
+      onNone: () => [],
+      onSome: (first) =>
+        Object.keys(first.next)
+          .filter((name) => nexts.every((each) => name in each.next))
+          .map((name) => `state.${name}`),
+    }),
+  );
+};
+
 const readsFrom = (resume: Located) => {
   const before = boundOnTheWay(resume.levels);
   const reads: Array<{ readonly reference: string; readonly before: ReadonlySet<string> }> = [];
 
-  const note = (steps: ReadonlyArray<Step>, names: ReadonlySet<string>) => {
+  const note = (
+    steps: ReadonlyArray<Step>,
+    names: ReadonlySet<string>,
+    renewed: ReadonlySet<string> = new Set(),
+  ) => {
     for (const reference of referencesIn(steps)) {
-      reads.push({ reference, before: names });
+      if (!renewed.has(reference)) {
+        reads.push({ reference, before: names });
+      }
     }
   };
 
@@ -3233,8 +3271,10 @@ const readsFrom = (resume: Located) => {
 
     note(level.steps.slice(from), before.all);
 
+    // The next round, from its start, but for the loop state the way round
+    // sets anew.
     if (level.kind === "round") {
-      note(level.steps, before.outside);
+      note(level.steps, before.outside, renewedIn(level.steps));
     }
   }
 

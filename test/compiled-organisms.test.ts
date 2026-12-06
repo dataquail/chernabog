@@ -17,6 +17,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import YAML from "yaml";
 
+import RecipesPackage from "../packages/recipes/package.json" with { type: "json" };
 import { effect } from "./effect-test.ts";
 
 // The package the molecules in packages/recipes/molecules/ are from, at the
@@ -25,7 +26,8 @@ const RECIPES = {
   kind: "package",
   package: "@chernabog/recipes",
   major: 0,
-  version: "0.8.0",
+  // The version it is released at, which a compiled flow records.
+  version: RecipesPackage.version,
 } as const;
 
 const jsonOf = (source: string) => Schema.decodeUnknownSync(Schema.Json)(YAML.parse(source));

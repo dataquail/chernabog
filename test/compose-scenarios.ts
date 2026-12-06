@@ -369,7 +369,7 @@ export const queued = (label: string = DEFAULT_LABELS.eligible, ciJob = false) =
   return fake;
 };
 
-const closing = (overrides: Record<string, string | boolean> = {}) => ({
+export const closing = (overrides: Record<string, string | boolean> = {}) => ({
   number: PULL,
   url: `https://github.com/dataquail/demo/pull/${PULL}`,
   state: "OPEN",
@@ -915,6 +915,29 @@ export const LAND_SCENARIOS = scenarios((scenario) => {
     { holdMergesOnBrokenBase: true, mergeHoldTimeout: "8 seconds" },
     (recipe) => {
       expect(recipe.merges).toHaveLength(1);
+    },
+  );
+
+  // Checks still running at the App's approval: the merge waits for them
+  // and lands, as the review organisms' does. The organism parks until they
+  // settle.
+  scenario(
+    "when the checks are still pending at approval and then pass",
+    () => {
+      const fake = approvedBy(REVIEWER_APP);
+      fake.merge.ciReads.push({ state: "pending", waitingOn: ["test"] });
+
+      return fake;
+    },
+    "done",
+    // The recipe waits for the checks in its run; the organism parks on
+    // merge-pending, and the run that takes it up finds them passed.
+    { signal: "merge-pending", change: () => {} },
+    // Polls a second apart.
+    { ciTimeout: "4 seconds" },
+    (recipe) => {
+      expect(recipe.merges).toHaveLength(1);
+      expect(recipe.pullLabels).not.toContain(DEFAULT_LABELS.needsHuman);
     },
   );
 

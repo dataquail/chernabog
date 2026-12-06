@@ -9,6 +9,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import {
@@ -23,12 +24,14 @@ import {
 import postMerge from "./copied-recipes/post-merge.ts";
 import { effect } from "./effect-test.ts";
 import { organism } from "./organisms.ts";
-import { flowTriggered, PULL, repo, runToEnd, summaryOf } from "./sdk-fakes.ts";
+import { type Fake, flowTriggered, PULL, repo, runToEnd, summaryOf } from "./sdk-fakes.ts";
 
 // The steps that park, which each form names apart, the intended
 // difference: the recipe's wait on its signal (awaiting-merge-ci,
-// await-merge-ci-settled), and the organism's park on its phase.
-const PARKING_STEP = /^(awaiting-merge-ci|park-.+|await-.+)$/;
+// await-merge-ci-settled), and the organism's park on its phase, and the
+// settings and clock each of its readings journals (watch-read), since a run
+// that takes the park up reads them there.
+const PARKING_STEP = /^(awaiting-merge-ci|park-.+|await-.+|watch-read)$/;
 
 const parkingApart = (run: Observed): Observed => ({
   ...run,
@@ -59,7 +62,7 @@ describe("the post-merge organism runs as the recipe does", () => {
 describe("the post-merge organism's park on push CI", () => {
   // A watch parked on push CI, as the source offers it once `since` is long
   // enough ago.
-  const parkedFor = (hours: number) =>
+  const parkedFor = (hours: number, meanwhile: (fake: Fake) => void = () => {}) =>
     Effect.gen(function* () {
       const flow = (yield* organism("post-merge")).default;
       const handle = flowHandle(repo, "post-merge", flow);
@@ -81,6 +84,8 @@ describe("the post-merge organism's park on push CI", () => {
       fake.recordPhase(`pr-${PULL}`, "awaiting-merge-ci", {
         data: { ...Option.getOrThrow(record.data), since },
       });
+
+      meanwhile(fake);
 
       const offered = yield* flowTriggered(fake, flow, { ciTimeout: "2 hours" }).pipe(Effect.orDie);
 
@@ -147,6 +152,91 @@ describe("the post-merge organism's park on push CI", () => {
         expect(summaryOf(finished)).toContain("stayed pending for 2h");
         expect(fake.phases()[`pr-${PULL}`]).toBe("watched");
         expect(fake.labelsOf(PULL)).not.toContain(DEFAULT_LABELS.eligible);
+      }),
+    60_000,
+  );
+
+  // The source reads the merge the record names, wherever it is among the
+  // closed pull requests, so a park outlives the recent merges' list.
+  effect(
+    "is offered still once the merge is too old for the recent merges",
+    () =>
+      Effect.gen(function* () {
+        const { offered } = yield* parkedFor(0, (fake) => {
+          fake.merged.at = DateTime.formatIso(DateTime.subtract(DateTime.nowUnsafe(), { days: 3 }));
+        });
+
+        expect(offered.map((found) => [found.key, found.held])).toEqual([
+          [POST_MERGE_WORK_ITEM.key, "waits on push CI on merge56: test"],
+        ]);
+      }),
+    60_000,
+  );
+
+  // Past within, the source reads push CI first, as the recipe's watch did
+  // before it timed out: CI that went red while the ticks were late files
+  // its follow-up, rather than saying it stayed pending.
+  effect(
+    "past the team's ciTimeout, files the follow-up for CI that went red meanwhile",
+    () =>
+      Effect.gen(function* () {
+        const { fake, handle, offered } = yield* parkedFor(3, (meanwhile) => {
+          meanwhile.commitCi.set(MERGE_SHA, {
+            state: "red",
+            failedChecks: ["test"],
+            failedRuns: [],
+          });
+        });
+
+        const [taken] = offered.filter((found) => Option.isSome(Resume.takenUp(found)));
+
+        expect(Option.map(Resume.takenUp(taken), (park) => park.expired)).toEqual(
+          Option.some(false),
+        );
+
+        const finished = yield* runToEnd(handle, fake, taken);
+
+        expect(finished.status).toBe("done");
+        expect(summaryOf(finished)).toBe(`#${PULL}: CI on merge56 is red; filed #100 to fix it`);
+      }),
+    60_000,
+  );
+
+  // A watch whose carried start won't parse has gone for ever, by the source
+  // and by the run alike, so it ends rather than parking on every tick.
+  effect(
+    "ends a watch whose start won't parse, rather than parking again",
+    () =>
+      Effect.gen(function* () {
+        const { fake, handle } = yield* parkedFor(0);
+        const record = Option.getOrThrow(Option.fromUndefinedOr(fake.records().get(`pr-${PULL}`)));
+        const data = Option.getOrThrow(record.data);
+
+        const carried = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Json))(
+          data.carried,
+        );
+
+        fake.recordPhase(`pr-${PULL}`, "awaiting-merge-ci", {
+          data: {
+            ...data,
+            carried: { ...Option.getOrElse(carried, () => ({})), since: "not a time" },
+          },
+        });
+
+        const flow = (yield* organism("post-merge")).default;
+
+        const offered = yield* flowTriggered(fake, flow, { ciTimeout: "2 hours" }).pipe(
+          Effect.orDie,
+        );
+
+        const [taken] = offered.filter((found) => Option.isSome(Resume.takenUp(found)));
+
+        expect(taken.held).toBeUndefined();
+
+        const finished = yield* runToEnd(handle, fake, taken);
+
+        expect(finished.status).toBe("needs-human");
+        expect(summaryOf(finished)).toContain("stayed pending");
       }),
     60_000,
   );

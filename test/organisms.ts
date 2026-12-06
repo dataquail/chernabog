@@ -1,6 +1,6 @@
 // The organisms @chernabog/recipes ships (ADR 25), compiled to
 // test/compiled-organisms/ as a repo's .chernabog/flows/ holds them once
-// `recipes compile` ran (scripts/compiled-organisms.ts), and loaded as
+// `recipes compile` ran (`bun run gen:organisms` writes them), and loaded as
 // ordinary flow files. A test module imports one directly; these load one
 // by name.
 

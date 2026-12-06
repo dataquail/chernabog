@@ -14,7 +14,6 @@ import { RecipeRoot } from "./recipe.root.ts";
 
 export {
   formatRecipeRef,
-  isDocumentRecipe,
   OFFICIAL_PACKAGE,
   parseRecipeRef,
   recipeEntryOf,

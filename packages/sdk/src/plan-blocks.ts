@@ -179,7 +179,7 @@ export const planBlocks = {
     name: "plan.readAnswer",
     suits: ON_SPEC,
     about:
-      "Reads a person's answer to the posted plan once, and never waits (plan-answer-<round>): approved when the spec carries auto:plan-approved, with the plan the spec's record keeps (posted-plan-<round>); changes when a member of the repo commented on it since; pending while neither, for a park on proposed with plan.answerSettled as its until. A spec closed or handed to a person meanwhile raises Skip.",
+      "Reads a person's answer to the posted plan once, and never waits (plan-answer-read-<round>): approved when the spec carries auto:plan-approved, with the plan the spec's record keeps (posted-plan-<round>); changes when a member of the repo commented on it since; pending while neither, for a park on proposed with plan.answerSettled as its until. A spec closed or handed to a person meanwhile raises Skip.",
     inputKinds: { issue: "IssueNumber: the spec", round: "the round" },
     outputKinds: {
       answer: "approved, changes-requested or pending",

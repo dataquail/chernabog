@@ -49,6 +49,30 @@ describe("upgradeRepoHandler", () => {
     }).pipe(Effect.provide([organisms.layer, PassThroughUnitOfWork])),
   );
 
+  // A TypeScript recipe's flow the repo copied, from a recipe that is an
+  // organism now, which ships it no more: the repo's own, so its imports are
+  // checked against the new core as a hand-written flow's are.
+  // Pinned already, as the fake bundle's pin reads it, so its manifest stays
+  // one the fake installs from.
+  const outgrown = recipeRepo({
+    ".chernabog/package.json": jsonText({
+      pinned: true,
+      devDependencies: { "@chernabog/sdk": "0.5.0", "@acme/organisms": "1.0.0" },
+      chernabog: {
+        copied: { "flows/tuned.ts": { from: "@acme/organisms/tuned", version: "0.9.0" } },
+      },
+    }),
+    ".chernabog/flows/tuned.ts": 'import { gone } from "@chernabog/core";\n',
+  });
+
+  effect("lists a copy its recipe no longer ships as the repo's own", () =>
+    Effect.gen(function* () {
+      const { left } = yield* upgradeRepoHandler({ root: "/repo" });
+
+      expect(left).toEqual([{ file: ".chernabog/flows/tuned.ts", missingImports: ["gone"] }]);
+    }).pipe(Effect.provide([outgrown.layer, PassThroughUnitOfWork])),
+  );
+
   const current = recipeRepo({
     ".chernabog/package.json": '{ "pinned" }\n',
   });

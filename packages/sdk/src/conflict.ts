@@ -43,15 +43,43 @@ const Parked = Schema.Struct({ restore: Restore, since: Schema.optionalKey(Schem
 
 const decodeParked = Schema.decodeUnknownOption(Parked);
 
+const DataText = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
+
+// What an organism's park on its merge's CI keeps of the record it parked
+// over: conflict.reviewPhase's `over`, carried as a record whose data is
+// JSON text, empty for none (Resume.carry).
+const CarriedOver = Schema.Struct({
+  carried: Schema.Struct({
+    over: Schema.Struct({
+      $record: Schema.Struct({ phase: Schema.String, data: Schema.String }),
+    }),
+  }),
+});
+
+const decodeCarriedOver = (data: { readonly [key: string]: Json }): Option.Option<Restore> =>
+  Option.map(Schema.decodeUnknownOption(CarriedOver)(data), ({ carried }) => ({
+    phase: carried.over.$record.phase,
+    ...Option.match(Schema.decodeOption(DataText)(carried.over.$record.data), {
+      onNone: () => ({}),
+      onSome: (kept) => ({ data: kept }),
+    }),
+  }));
+
 // The steps of a wait: its CI steps carry `#resolve`, as they did before.
 const ID = "resolve";
 
 // The record a wait would park over, from the pull request's record now:
 // the record itself, or, for one a run already parked over, the record that
-// run kept. None for a parked one that kept none.
+// run kept, as the recipe's wait keeps it (restore) or the organism's park
+// carries it (over). None for a parked one that kept none.
 const parkedOver = (record: PhaseRecord): Option.Option<Restore> => {
   if (Option.isSome(Phases.roundOf(Phases.PHASES.pullRequest.awaitingConflictCi, record.phase))) {
-    return Option.map(Option.flatMap(record.data, decodeParked), (parked) => parked.restore);
+    return Option.flatMap(record.data, (data) =>
+      Option.orElse(
+        Option.map(decodeParked(data), (parked) => parked.restore),
+        () => decodeCarriedOver(data),
+      ),
+    );
   }
 
   return Option.some(
@@ -109,8 +137,6 @@ const restoreReview = (pullRequest: number, restore: Restore) =>
 // since a park carries only ids and scalars.
 export type Over = { readonly phase: string; readonly data: string };
 
-const DataText = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
-
 // The pull request's record before the wait, read once
 // (review-phase#resolve), for an organism to carry across its park.
 export const reviewPhaseOver = (pullRequest: number) =>
@@ -118,7 +144,9 @@ export const reviewPhaseOver = (pullRequest: number) =>
     phase: restore.phase,
     data: Option.match(Option.fromUndefinedOr(restore.data), {
       onNone: () => "",
-      onSome: (data) => Schema.encodeSync(DataText)(data),
+      // Its review and adoption the park's record carries, and the record
+      // put back gets from it, so the park keeps them once.
+      onSome: (data) => Schema.encodeSync(DataText)(Phases.withoutCarried(data)),
     }),
   }));
 

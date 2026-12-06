@@ -93,7 +93,7 @@ steps:
                 - park: awaiting-conflict-ci
                   until: { use: ci.settled, in: { pr: trigger.pr } }
                   within: { setting: ciTimeout, default: 2 hours }
-                  carry: [round, resolved.session, scope, over]
+                  carry: [round, resolved.session, scope, over, checked.pushed]
                   resume: checks
                   expired:
                     - id: late
@@ -135,6 +135,6 @@ steps:
             in: { pr: trigger.pr, over: over }
           - id: again
             use: conflict.askApproverAgain
-            in: { pr: trigger.pr, base: trigger.base }
+            in: { pr: trigger.pr, base: trigger.base, pushed: checked.pushed }
           - end: done
             summary: again

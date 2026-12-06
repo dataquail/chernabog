@@ -217,10 +217,10 @@ export const PARKS: ReadonlyArray<ParkSite> = [
     flows: ["review", "re-review", "land"],
   },
   {
-    site: "review, re-review: a merge whose checks are still running (pr.merge's pending, the review organisms' park)",
+    site: "review, re-review, land: a merge whose checks are still running (pr.merge's pending, the review and land organisms' park)",
     item: "pull-request",
     phase: PHASES.pullRequest.mergePending,
-    flows: ["review", "re-review"],
+    flows: ["review", "re-review", "land"],
   },
   {
     site: "epic: the epic between rounds (Epic.park; the epic organism's park)",
@@ -358,6 +358,14 @@ const CARRIED: ReadonlyArray<{ readonly key: string; readonly carries: (value: J
     { key: REVIEW, carries: () => true },
     { key: StatusLabels.ADOPTED_KEY, carries: (value) => value === true },
   ];
+
+// `data` without what a record carries into every record after it anyway,
+// for a copy of a record to record again, which then gets it from the
+// record it follows: kept once, not twice.
+export const withoutCarried = (data: Data): Data =>
+  Object.fromEntries(
+    Object.entries(data).filter(([key]) => !CARRIED.some((each) => each.key === key)),
+  );
 
 const carryingReview = (from: Option.Option<PhaseRecord>, data: Option.Option<Data>) => {
   const kept = Option.getOrElse(

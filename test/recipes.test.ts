@@ -28,6 +28,7 @@ import { RELEASED_SDK } from "../src/platform/flow-deps.ts";
 import { FileStoresUnitOfWork } from "../src/platform/unit-of-work.ts";
 import { scripted } from "./asker.ts";
 import implement from "./compiled-organisms/implement.ts";
+import { REVIEW_DOCUMENT } from "./compose-harness.ts";
 import { effect } from "./effect-test.ts";
 import { organismFlow } from "./organisms.ts";
 import { type Fake, flowTriggered, ISSUE, makeFake, settings } from "./sdk-fakes.ts";
@@ -292,6 +293,107 @@ describe("choosing recipes", () => {
 
       expect(yield* baking(answers.layer, repo, Option.none())).toEqual([]);
       expect(answers.asked).toEqual([]);
+    }),
+  );
+});
+
+const TUNED = REVIEW_DOCUMENT.replace("flow: review", "flow: tuned");
+
+const BROKEN = "flow: broken\nsteps:\n  - use: nothing.here\n";
+
+// A checkout that also has a company's package of flow documents installed:
+// tuned, which compiles, and broken, which doesn't.
+const withOrganisms = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const root = yield* checkout;
+  const acme = `${root}/.chernabog/node_modules/@acme/recipes`;
+
+  yield* fs.makeDirectory(`${acme}/documents`, { recursive: true });
+  yield* fs.writeFileString(
+    `${acme}/package.json`,
+    printJson({
+      name: "@acme/recipes",
+      version: "1.0.0",
+      peerDependencies: { "@chernabog/sdk": RELEASED_SDK },
+      chernabog: {
+        recipes: {
+          tuned: { description: "Reviews, tuned", document: "documents/tuned.yaml" },
+          broken: { description: "Won't compile", document: "documents/broken.yaml" },
+        },
+      },
+    }),
+  );
+  yield* fs.writeFileString(`${acme}/documents/tuned.yaml`, TUNED);
+  yield* fs.writeFileString(`${acme}/documents/broken.yaml`, BROKEN);
+  yield* fs.writeFileString(
+    `${root}/.chernabog/package.json`,
+    printJson({
+      dependencies: { "@chernabog/sdk": RELEASED_SDK },
+      devDependencies: { "@chernabog/recipes": MANIFEST.version, "@acme/recipes": "1.0.0" },
+    }),
+  );
+
+  return root;
+});
+
+const exists = (path: string) => FileSystem.FileSystem.use((fs) => fs.exists(path));
+
+describe("copying a flow document", () => {
+  effect("compiles the document it copied, and none of the repo's others", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const repo = yield* withOrganisms;
+      // A document of the repo's own that won't compile, which isn't this add's.
+      yield* fs.makeDirectory(`${repo}/.chernabog/documents`, { recursive: true });
+      yield* fs.writeFileString(
+        `${repo}/.chernabog/documents/mine.yaml`,
+        BROKEN.replace("broken", "mine"),
+      );
+
+      const lines = yield* bake(repo, "@acme/recipes/tuned");
+
+      expect(lines).toContain(".chernabog/flows/tuned.ts: written");
+      expect(lines.some((line) => /mine\.yaml|flows\/mine\.ts/.test(line))).toBe(false);
+      expect(yield* exists(`${repo}/.chernabog/flows/mine.ts`)).toBe(false);
+    }),
+  );
+
+  effect("fails when the document it copied won't compile", () =>
+    Effect.gen(function* () {
+      const repo = yield* withOrganisms;
+
+      const refused = yield* Effect.flip(bake(repo, "@acme/recipes/broken"));
+
+      expect(refused.message).toContain("1 of the flow documents named need attention");
+      expect(yield* exists(`${repo}/.chernabog/flows/broken.ts`)).toBe(false);
+    }),
+  );
+
+  effect("compiles a document it keeps whose flow file is missing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const repo = yield* withOrganisms;
+      yield* fs.makeDirectory(`${repo}/.chernabog/documents`, { recursive: true });
+      yield* fs.writeFileString(`${repo}/.chernabog/documents/tuned.yaml`, TUNED);
+
+      yield* bake(repo, "@acme/recipes/tuned");
+
+      expect(yield* exists(`${repo}/.chernabog/flows/tuned.ts`)).toBe(true);
+    }),
+  );
+
+  effect("keeps a flow file the repo has, copying no document to compile over it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const repo = yield* withOrganisms;
+      yield* fs.makeDirectory(`${repo}/.chernabog/flows`, { recursive: true });
+      yield* fs.writeFileString(`${repo}/.chernabog/flows/tuned.ts`, "ours\n");
+
+      const lines = yield* bake(repo, "@acme/recipes/tuned");
+
+      expect(lines).toEqual(["kept .chernabog/flows/tuned.ts, which is already there"]);
+      expect(yield* fs.readFileString(`${repo}/.chernabog/flows/tuned.ts`)).toBe("ours\n");
+      expect(yield* exists(`${repo}/.chernabog/documents/tuned.yaml`)).toBe(false);
     }),
   );
 });

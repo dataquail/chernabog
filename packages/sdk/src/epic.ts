@@ -39,6 +39,7 @@ import { issueItem, issueOf, routed } from "./implement.ts";
 import * as Phases from "./phases.ts";
 import { type Kind, VERIFY } from "./plan.ts";
 import { LABELS as PLAN_LABELS } from "./plan-labels.ts";
+import * as Resume from "./resume.ts";
 import * as Settings from "./settings.ts";
 import * as Stack from "./stack.ts";
 import * as StatusLabels from "./status-labels.ts";
@@ -925,9 +926,11 @@ export const queuedAfter = (after: Duration.Input) =>
         continue;
       }
 
-      // The epic organism's park offers an epic it parked on (parkedEpic);
-      // one it handed to a person, past its within, is the person's until
-      // they hand it back.
+      // The epic organism's park offers an epic it parked on (parkedEpic),
+      // or holds one parked at a node this version doesn't have; one it
+      // handed to a person, past its within, is the person's until they hand
+      // it back. The old recipe's Epic.park record, which names no node, is
+      // offered here alone.
       if (
         Option.exists(
           Phases.recordOf(all, Claims.epic(epic.number)),
@@ -985,22 +988,56 @@ export const queuedAfter = (after: Duration.Input) =>
 // queuedAfter, looking at a parked epic again after LOOK_AGAIN_AFTER.
 export const queued = queuedAfter(LOOK_AGAIN_AFTER);
 
+// How long the epic organism waits with nothing changing before a person
+// looks, when the team sets no waitWithin: the epic document's default.
+export const WAIT_WITHIN = "30 days";
+
 // For the epic organism: records that the run waits for a layer to change,
 // with what the round kept, as the step `epic-waiting-<round>`, as park
-// records it; the organism's park on waiting then joins the record. Written
-// afresh each round, even over one this run wrote.
+// records it; the organism's park on waiting then joins the record, `since`
+// and all. Written afresh each round, even over one this run wrote. Its
+// `since` is when the epic began waiting with nothing changing: kept from
+// the wait this run took up while the epic's fingerprint is the same, so a
+// look again after LOOK_AGAIN_AFTER that finds nothing doesn't start the
+// wait over, and now once anything changed.
 export const recordWaiting = (epic: number, round: number, waiting: Waiting) =>
   activity(
     `epic-waiting-${round}`,
-    Phases.record(Claims.epic(epic), Phases.PHASES.epic.waiting, waitingData(waiting), {
-      always: true,
+    Effect.gen(function* () {
+      const item = Claims.epic(epic);
+      const now = DateTime.formatIso(yield* DateTime.now);
+
+      const since = Option.getOrElse(
+        Option.flatMap(
+          Option.filter(
+            Phases.recordOf(yield* Phases.records, item),
+            (there) =>
+              there.phase === Phases.PHASES.epic.waiting &&
+              Option.exists(
+                Option.flatMap(there.data, decodeWaiting),
+                (before) => before.fingerprint === waiting.fingerprint,
+              ),
+          ),
+          (there) => Option.map(Phases.sinceOf(there.data), DateTime.formatIso),
+        ),
+        () => now,
+      );
+
+      yield* Phases.record(
+        item,
+        Phases.PHASES.epic.waiting,
+        { ...waitingData(waiting), since },
+        { always: true },
+      );
     }),
   );
 
 // Whether the epic organism's park on `epic` may be taken up, as queuedAfter
 // decides for the recipe's: once a layer changed since, a task's or a
 // refresh's CI it left on pending CI settled, or LOOK_AGAIN_AFTER passed
-// since it parked; held, with why, while none has.
+// since it last parked; held, with why, while none has. Past waitWithin
+// since the epic began waiting, only a change settles it: a look again then
+// is the park's expiry, which hands the epic to a person.
 export const waitSettled = (epic: number) =>
   Effect.gen(function* () {
     const all = yield* Phases.records;
@@ -1010,6 +1047,7 @@ export const waitSettled = (epic: number) =>
       Option.map(Option.flatMap(record.data, decodeWaiting), (waiting) => ({
         waiting,
         since: Option.getOrElse(Phases.sinceOf(record.data), () => record.at),
+        parkedAt: record.at,
       })),
     );
 
@@ -1017,16 +1055,19 @@ export const waitSettled = (epic: number) =>
       return { settled: true, why: "" };
     }
 
-    const { since, waiting } = parked.value;
+    const { parkedAt, since, waiting } = parked.value;
     const changed = waiting.fingerprint !== (yield* fingerprint(epic));
     const tasksCi = yield* waitingOnCiOf(leftAmong(all, yield* openTasks(epic)));
+    const within = yield* Settings.epicWaitWithin(WAIT_WITHIN);
 
-    const due = DateTime.isLessThanOrEqualTo(
-      DateTime.addDuration(since, Duration.fromInputUnsafe(LOOK_AGAIN_AFTER)),
+    const lookAgain = DateTime.isLessThanOrEqualTo(
+      DateTime.addDuration(parkedAt, Duration.fromInputUnsafe(LOOK_AGAIN_AFTER)),
       now,
     );
 
-    if (changed || due || tasksCi.settled) {
+    const waitedOut = DateTime.isLessThanOrEqualTo(DateTime.addDuration(since, within), now);
+
+    if (changed || tasksCi.settled || (lookAgain && !waitedOut)) {
       return { settled: true, why: "" };
     }
 
@@ -1041,9 +1082,12 @@ export const waitSettled = (epic: number) =>
 
 // For the epic organism's park: the epic its record `name` is kept for, as a
 // work item that carries what the parked round kept, as queued's does,
-// routed by its assignees, under the key of the run's work item that
-// parked. None for an epic closed, or a record that keeps nothing.
-export const parkedEpic = (name: string, key: Option.Option<string>) =>
+// under the key of the run's work item that parked, for the persona that
+// parked (Resume.routeParked), or as its assignees route it past within.
+// None for an epic closed or no longer labelled auto:epic, a record that
+// keeps nothing, or the old recipe's Epic.park record, which names no node:
+// queuedAfter offers that one, once, as the recipe's run would have been.
+export const parkedEpic = (name: string, parked: Resume.Parked) =>
   Effect.gen(function* () {
     const github = yield* GitHub;
     const all = yield* Phases.records;
@@ -1051,6 +1095,12 @@ export const parkedEpic = (name: string, key: Option.Option<string>) =>
     const number = Option.map(Option.fromNullOr(/^epic-(\d+)$/.exec(name)), (match) =>
       Number(match[1]),
     );
+
+    const recipes = Option.exists(Phases.recordOf(all, name), (record) => !organismParked(record));
+
+    if (parked.fromBefore === true && recipes) {
+      return Option.none<WorkItem>();
+    }
 
     for (const found of Option.toArray(number)) {
       const waiting = Option.flatMap(
@@ -1064,16 +1114,27 @@ export const parkedEpic = (name: string, key: Option.Option<string>) =>
       );
 
       for (const [open, kept] of Option.toArray(
-        Option.all([Option.filter(epic, (issue) => issue.state !== "closed"), waiting]),
+        Option.all([
+          Option.filter(
+            epic,
+            (issue) => issue.state !== "closed" && issue.labels.includes(PLAN_LABELS.epic),
+          ),
+          waiting,
+        ]),
       )) {
         const item: WorkItem = {
           ...issueItem(open),
           data: { issue: open.number, resumeEpic: encodeWaiting(kept) },
+          key: Option.getOrElse(parked.key, () => issueItem(open).key),
         };
 
-        const offered = yield* routed(open, item);
-
-        return Option.some<WorkItem>({ ...offered, key: Option.getOrElse(key, () => offered.key) });
+        return Option.some(
+          yield* Resume.routeParked(
+            item,
+            parked,
+            Effect.map(routed(open, item), (offered) => ({ ...offered, key: item.key })),
+          ),
+        );
       }
     }
 
