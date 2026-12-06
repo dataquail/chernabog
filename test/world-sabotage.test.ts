@@ -45,6 +45,7 @@ import { listRunWaitsHandler } from "../src/modules/runs/queries/list-run-waits.
 import { documentOf, EPIC_DOCUMENT, IMPLEMENT_DOCUMENT, loadFlow } from "./compose-harness.ts";
 import { effect } from "./effect-test.ts";
 import { PARKING_DOCUMENT } from "./organism-park-harness.ts";
+import { organism } from "./organisms.ts";
 import {
   type EngineRun,
   type Fake,
@@ -93,6 +94,9 @@ const waitsOn =
       ),
     );
 
+// A run that ended at its park, as an organism's run does once it parks.
+const endedAtPark = (run: EngineRun) => Effect.succeed(run.status === "ended-at-park");
+
 // One park of one recipe, and of a document that parks there too: the world
 // a run starts in, the item it runs on, when it has parked, and what changes
 // in the world so that a later run takes the item up again. A document whose
@@ -106,6 +110,8 @@ type Park = {
     readonly source: string;
     readonly parked?: Park["parked"];
   }>;
+  // The organism in packages/recipes/documents/ that parks there too (ADR 25).
+  readonly organism?: string;
   readonly world: () => Fake;
   readonly work: WorkItem;
   readonly parked: (
@@ -323,6 +329,7 @@ const PARKS: ReadonlyArray<Park> = [
     flow: "resolve-conflicts",
     recipe: resolveConflicts,
     document: Option.none(),
+    organism: "resolve-conflicts",
     world: () => {
       const fake = makeFake("approve");
       fake.setLabels(PULL, []);
@@ -694,6 +701,17 @@ for (const park of PARKS) {
             "document",
             loadFlow(documentOf(document.source)),
             { ...park, parked: document.parked ?? park.parked },
+          ] as const,
+      ),
+    ),
+    ...Option.toArray(
+      Option.map(
+        Option.fromUndefinedOr(park.organism),
+        (name) =>
+          [
+            "organism",
+            Effect.map(organism(name), (loaded) => loaded.default),
+            { ...park, parked: endedAtPark },
           ] as const,
       ),
     ),

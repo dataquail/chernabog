@@ -3,27 +3,14 @@
 // flow files and run each of their recipe's scenarios as the recipe does,
 // but for the differences each scenario names.
 
-import {
-  Claims,
-  type Compose,
-  DEFAULT_LABELS,
-  type Flow,
-  Molecules,
-  PullRequest,
-  Resume,
-  Review,
-} from "@chernabog/sdk";
+import { Claims, DEFAULT_LABELS, type Flow, PullRequest, Resume, Review } from "@chernabog/sdk";
 import { describe, expect } from "bun:test";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import YAML from "yaml";
 
 import addressReview from "../packages/recipes/flows/address-review.ts";
 import reReview from "../packages/recipes/flows/re-review.ts";
@@ -45,66 +32,8 @@ import {
   type Scenario,
 } from "./compose-scenarios.ts";
 import { effect } from "./effect-test.ts";
+import { organism } from "./organisms.ts";
 import { type Fake, flowTriggered, PULL, repo, runToEnd, summaryOf } from "./sdk-fakes.ts";
-
-// The package the molecules in packages/recipes/molecules/ are from, at the
-// major the organisms name them by.
-const RECIPES = {
-  kind: "package",
-  package: "@chernabog/recipes",
-  major: 0,
-  version: "0.8.0",
-} as const;
-
-const jsonOf = (source: string) => Schema.decodeUnknownSync(Schema.Json)(YAML.parse(source));
-
-// The organism `name` from packages/recipes/documents/, compiled over every
-// molecule the package holds, written as a repo's .chernabog/ would hold it,
-// and loaded.
-const organism = (name: string) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = yield* path.fromFileUrl(new URL("../packages/recipes", import.meta.url));
-    const files = yield* fs.readDirectory(path.join(root, "molecules"));
-
-    const molecules = yield* Effect.forEach(
-      files.filter((file) => file.endsWith(".yaml")).toSorted(),
-      (file) =>
-        Effect.map(fs.readFileString(path.join(root, "molecules", file)), (source) => ({
-          origin: `molecules/${file}`,
-          contents: jsonOf(source),
-          scope: RECIPES,
-        })),
-    );
-
-    const document = yield* fs.readFileString(path.join(root, "documents", `${name}.yaml`));
-
-    const { flow, modules } = Result.getOrThrow(
-      Molecules.compileFlow({ document: jsonOf(document), molecules }),
-    );
-
-    const cache = yield* path.fromFileUrl(new URL("../node_modules/.cache", import.meta.url));
-
-    yield* fs.makeDirectory(cache, { recursive: true });
-
-    const directory = yield* fs.makeTempDirectoryScoped({ directory: cache, prefix: "organism-" });
-    const placed = path.join(directory, "flows", "molecules");
-
-    yield* fs.makeDirectory(placed, { recursive: true });
-
-    for (const module of modules) {
-      yield* fs.writeFileString(path.join(placed, module.module), module.source);
-    }
-
-    const file = path.join(directory, "flows", `${name}.ts`);
-
-    yield* fs.writeFileString(file, flow);
-
-    return yield* Effect.promise(
-      (): Promise<{ readonly default: Flow; readonly plan: Compose.FlowPlan }> => import(file),
-    );
-  });
 
 // The steps that park, which each form names apart: the recipe's hold, and
 // the organism's park on its phase, and its move back to approved where the

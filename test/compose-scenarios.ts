@@ -1397,7 +1397,7 @@ export const RESOLVE_CONFLICTS_LAYER_WORK_ITEM = item(`pr-${PULL}-${HEAD.slice(0
 });
 
 // The persona's own pull request, which GitHub says conflicts with its base.
-const conflicting = () => {
+export const conflicting = () => {
   const fake = repoFake("approve");
   fake.setLabels(PULL, []);
   fake.merge.state = "dirty";
@@ -1718,6 +1718,40 @@ export const RESOLVE_CONFLICTS_LAYER_SCENARIOS = scenarios((scenario) => {
         `#${PULL}: merged auto/issue-2, resolved its conflicts and asked data-quail to review again`,
       );
       expect(recipe.checkedAgainst).toEqual(["auto/issue-2", "auto/issue-2"]);
+    },
+  );
+});
+
+// resolve-conflicts' park on CI for its merge, which the recipe and the
+// organism (ADR 25, decision 11) both take: CI still runs when the run first
+// reads it, so the run parks over the pull request's review phase and ends;
+// once CI is green, the run that takes the pull request up reads it again,
+// puts the review phase back and asks the approver again.
+export const RESOLVE_CONFLICTS_PARKING_SCENARIOS = scenarios((scenario) => {
+  scenario(
+    "when CI on the merge is pending, then green, read again by the run that takes it up",
+    () => {
+      const fake = conflicting();
+      fake.submitted.push({ author: "data-quail", state: "APPROVED", commitSha: HEAD });
+      fake.merge.ci = { state: "pending", waitingOn: ["test"] };
+
+      return fake;
+    },
+    "done",
+    {
+      signal: [Implement.CI_SETTLED, "awaiting-conflict-ci"],
+      change: (fake) => {
+        fake.merge.ci = { state: "green" };
+      },
+    },
+    {},
+    (recipe) => {
+      expect(recipe.summary).toBe(
+        `#${PULL}: merged main, resolved its conflicts and asked data-quail to review again`,
+      );
+      expect(recipe.pushes).toBe(1);
+      expect(recipe.steps).toContain("review-restored#resolve");
+      expect(recipe.phases[`pr-${PULL}`]).toBe("review-asked-again");
     },
   );
 });

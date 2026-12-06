@@ -943,7 +943,7 @@ describe("Compose.check", () => {
     expect(Compose.check(headRef)).toEqual([
       {
         path: "steps[0].in.branch",
-        message: "the trigger of a flow on conflict gives pr, branch, base",
+        message: "the trigger of a flow on conflict gives pr, branch, base, checkedAgainst",
       },
     ]);
   });

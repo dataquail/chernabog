@@ -104,6 +104,36 @@ const restoreReview = (pullRequest: number, restore: Restore) =>
     }),
   );
 
+// The record a wait would park over, as an organism's park carries it (ADR
+// 25, decision 11): its phase, and its data as JSON text, empty for none,
+// since a park carries only ids and scalars.
+export type Over = { readonly phase: string; readonly data: string };
+
+const DataText = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
+
+// The pull request's record before the wait, read once
+// (review-phase#resolve), for an organism to carry across its park.
+export const reviewPhaseOver = (pullRequest: number) =>
+  Effect.map(reviewPhase(pullRequest), (restore): Over => ({
+    phase: restore.phase,
+    data: Option.match(Option.fromUndefinedOr(restore.data), {
+      onNone: () => "",
+      onSome: (data) => Schema.encodeSync(DataText)(data),
+    }),
+  }));
+
+// Records again the phase an organism's wait parked over, once CI settled
+// (review-restored#resolve): only while the pull request still holds the
+// park's phase, so nothing for a wait that never parked.
+export const restoreReviewOver = (pullRequest: number, over: Over) =>
+  restoreReview(pullRequest, {
+    phase: over.phase,
+    ...Option.match(Schema.decodeOption(DataText)(over.data), {
+      onNone: () => ({}),
+      onSome: (data) => ({ data }),
+    }),
+  });
+
 // Waits for CI on the merge resolve-conflicts pushed, fixing red in the
 // session that resolved the conflict, as Implement.waitForCi does. A first
 // reading still pending records awaiting-conflict-ci on the pull request, with

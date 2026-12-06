@@ -1,0 +1,140 @@
+# The resolve-conflicts organism (ADR 25): what a team tunes. It unsticks a
+# pull request this persona wrote that conflicts with its base, where GitHub
+# runs no CI and nothing merges. An agent merges the base into the branch,
+# never by a rebase, resolves the conflicts and commits the merge, in a
+# session of the run's own; on a layer of a stack whose layer below
+# squash-merged into the base, it first records that layer's commits as
+# already here. The local gate checks the merge and a plain push sends it,
+# through change.check, the molecule implement and address-review check
+# theirs with, in the resolving session. While CI on the merge runs the run
+# parks, and ends; a new run takes the pull request up at the reading once
+# CI settles, and puts back the review phase the park was written over. Red
+# CI the resolving session fixes for a few rounds before a person is asked,
+# and once CI is through, a reviewer who had approved is asked again, since
+# they approved the code before the merge. A run owns the pull request
+# throughout, by its subject, and a run that takes it up owns it again. A
+# repo copies it into .chernabog/documents/.
+flow: resolve-conflicts
+subject: conflict
+gate: usage
+concurrency: 1
+trigger:
+  - use: pr.conflicting
+# What each error the steps raise means for this flow (ADR 25, decision 2):
+# anything that stops it goes to a person, unless the pull request closed,
+# which leaves nothing to do.
+failure:
+  NeedsHuman: person
+  NothingCommitted: person
+  PullRequestClosed: skip
+  PushRejected: person
+  Skip: skip
+  StepFailed: person
+steps:
+  - id: worktree
+    use: author.worktree
+    in: { branch: trigger.branch }
+  - id: resolved
+    use: conflict.resolve
+    in: { pr: trigger.pr, branch: trigger.branch, base: trigger.base, worktree: worktree }
+    on:
+      needs-human:
+        as: stuck
+        steps:
+          - id: handed
+            use: pr.handToPerson
+            failure: { StepFailed: fail }
+            in: { pr: trigger.pr, reason: stuck.reason }
+          - end: needs-human
+            reason: handed
+  # The steps that check, push and fix the merge carry #resolve.
+  - id: scope
+    use: conflict.scope
+  # The gate and the push implement checks its change with, in the session
+  # that resolved the conflict: a gate fix resumes it. The push is checked
+  # against the pull request's base, the layer below's branch on a layer of
+  # a stack.
+  - id: checked
+    use: "@chernabog/recipes/change.check@0"
+    in:
+      worktree: worktree
+      branch: trigger.branch
+      base: trigger.checkedAgainst
+      committed: resolved.committed
+      session: resolved.session
+      scope: scope
+      pr: trigger.pr
+  - id: said
+    use: conflict.report
+    in: { pr: trigger.pr, base: trigger.base, summary: resolved.summary, pushed: checked.pushed }
+  # The review phase the wait parks over, which other flows read, for the run
+  # that takes the pull request up to put back.
+  - id: over
+    use: conflict.reviewPhase
+    in: { pr: trigger.pr }
+  # Each round reads CI once. Pending parks the run until CI settles, and the
+  # run that takes the pull request up reads it again; red has the resolving
+  # session fix it, in a worktree made again for the fix, until red has had
+  # every round the settings allow, which goes to a person; clear leaves the
+  # loop. The loop is implement's and address-review's (decision 5).
+  - id: ci
+    repeat:
+      state: {}
+      steps:
+        - id: checks
+          use: ci.read
+          in: { pr: trigger.pr, round: round }
+          on:
+            clear:
+              steps:
+                - exit: clear
+            pending:
+              steps:
+                - park: awaiting-conflict-ci
+                  until: { use: ci.settled, in: { pr: trigger.pr } }
+                  within: { setting: ciTimeout, default: 2 hours }
+                  carry: [round, resolved.session, scope, over]
+                  resume: checks
+                  expired:
+                    - id: late
+                      use: pr.handToPerson
+                      in: { pr: trigger.pr }
+                      with: { reason: "CI on the merge didn't settle within the team's ciTimeout." }
+                    - end: needs-human
+                      reason: late
+            red:
+              as: failing
+              steps:
+                - id: limit
+                  use: ci.withinRounds
+                  in: { round: round, failedChecks: failing }
+                  failure: { CiRoundsSpent: person }
+                - id: tree
+                  use: worktree.prepare
+                  in: { branch: trigger.branch, base: trigger.checkedAgainst, round: round }
+                - id: fixed
+                  use: ci.fix
+                  in:
+                    pr: trigger.pr
+                    round: round
+                    failedChecks: failing
+                    worktree: tree
+                    branch: trigger.branch
+                    base: trigger.checkedAgainst
+                    session: resolved.session
+                    scope: scope
+                - next: {}
+    # CI is through: the review phase is back, and a reviewer who approved
+    # the code before the merge looks again; their re-review merges an
+    # auto:ship pull request it approves.
+    on:
+      clear:
+        steps:
+          - id: restored
+            use: conflict.restoreReview
+            in: { pr: trigger.pr, over: over }
+          - id: again
+            use: conflict.askApproverAgain
+            in: { pr: trigger.pr, base: trigger.base }
+          - end: done
+            summary: again

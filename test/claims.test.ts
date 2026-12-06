@@ -27,13 +27,13 @@ import * as Schema from "effect/Schema";
 import addressReview from "../packages/recipes/flows/address-review.ts";
 import humanInitiated from "../packages/recipes/flows/human-initiated.ts";
 import implement from "../packages/recipes/flows/implement.ts";
-import resolveConflicts from "../packages/recipes/flows/resolve-conflicts.ts";
 import reviewFlow from "../packages/recipes/flows/review.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { listRunWaitsHandler } from "../src/modules/runs/queries/list-run-waits.handler.ts";
 import { readRunHistoryHandler } from "../src/modules/runs/queries/read-run-history.handler.ts";
 import { readRunMadeHandler } from "../src/modules/runs/queries/read-run-made.handler.ts";
 import { effect } from "./effect-test.ts";
+import { organismFlow } from "./organisms.ts";
 import {
   type Fake,
   flowTriggered,
@@ -48,6 +48,9 @@ import {
   runUntil,
   summaryOf,
 } from "./sdk-fakes.ts";
+
+// The resolve-conflicts organism (ADR 25), which the recipe ships as.
+const resolveConflicts = organismFlow("resolve-conflicts");
 
 const implementing = flowHandle(repo, "implement", implement);
 const starting = flowHandle(repo, "human-initiated", humanInitiated);
@@ -571,7 +574,10 @@ describe("owning a pull request", () => {
 // so each owns it while it runs and leaves one the other owns alone.
 describe("the flows that push to a pull request", () => {
   const addressing = flowHandle(repo, "address-review", addressReview);
-  const resolving = flowHandle(repo, "resolve-conflicts", resolveConflicts);
+
+  const resolving = Effect.map(resolveConflicts, (flow) =>
+    flowHandle(repo, "resolve-conflicts", flow),
+  );
 
   const RESOLVING: Claims.Holder = {
     ...OTHER,
@@ -638,7 +644,7 @@ describe("the flows that push to a pull request", () => {
   effect("resolve-conflicts owns the pull request while it merges, and lets it go at the end", () =>
     Effect.gen(function* () {
       const fake = conflicting();
-      expect((yield* runToEnd(resolving, fake, conflictWork)).status).toBe("done");
+      expect((yield* runToEnd(yield* resolving, fake, conflictWork)).status).toBe("done");
       expect(ownersOf(fake)).toEqual([{ flow: "resolve-conflicts", persona: "chernabog-bot" }]);
       expect(fake.refs.has(PULL_REF)).toBe(false);
     }),
@@ -657,7 +663,7 @@ describe("the flows that push to a pull request", () => {
     Effect.gen(function* () {
       const fake = conflicting();
       fake.author.resolve = "needs-human";
-      expect((yield* runToEnd(resolving, fake, conflictWork)).status).toBe("needs-human");
+      expect((yield* runToEnd(yield* resolving, fake, conflictWork)).status).toBe("needs-human");
       expect(fake.refs.has(PULL_REF)).toBe(false);
     }),
   );
@@ -666,9 +672,9 @@ describe("the flows that push to a pull request", () => {
     Effect.gen(function* () {
       const fake = conflicting();
       heldBy(fake, PULL_REF, ADDRESSING);
-      expect(yield* flowTriggered(fake, resolveConflicts)).toEqual([]);
+      expect(yield* flowTriggered(fake, yield* resolveConflicts)).toEqual([]);
 
-      const skipped = yield* runToEnd(resolving, fake, conflictWork);
+      const skipped = yield* runToEnd(yield* resolving, fake, conflictWork);
       expect(skipped.status).toBe("skipped");
       expect(summaryOf(skipped)).toContain(`#${PULL} is owned by another run`);
       expect(fake.requests).toEqual([]);
@@ -676,9 +682,9 @@ describe("the flows that push to a pull request", () => {
       expect(holderOf(fake, PULL_REF)).toEqual(Option.some(ADDRESSING));
 
       fake.knowRun(false);
-      expect((yield* flowTriggered(fake, resolveConflicts)).map((found) => found.key)).toEqual([
-        conflictWork.key,
-      ]);
+      expect(
+        (yield* flowTriggered(fake, yield* resolveConflicts)).map((found) => found.key),
+      ).toEqual([conflictWork.key]);
     }),
   );
 

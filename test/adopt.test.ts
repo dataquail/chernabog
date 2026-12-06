@@ -20,10 +20,10 @@ import * as Option from "effect/Option";
 
 import addressReview from "../packages/recipes/flows/address-review.ts";
 import implement from "../packages/recipes/flows/implement.ts";
-import resolveConflicts from "../packages/recipes/flows/resolve-conflicts.ts";
 import { mayStart } from "../src/modules/runs/domain/run/work-item.value-object.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { effect } from "./effect-test.ts";
+import { organismFlow } from "./organisms.ts";
 import {
   type Fake,
   flowTriggered,
@@ -41,6 +41,9 @@ import {
   takeUp,
   triggered,
 } from "./sdk-fakes.ts";
+
+// The resolve-conflicts organism (ADR 25), which the recipe ships as.
+const resolveConflicts = organismFlow("resolve-conflicts");
 
 const implementing = flowHandle(repo, "implement", implement);
 const work = item(`issue-${ISSUE}`, { issue: ISSUE });
@@ -95,7 +98,7 @@ const adoptions = (fake: Fake) =>
 const pushersFind = (fake: Fake) =>
   Effect.gen(function* () {
     const answering = yield* flowTriggered(fake, addressReview);
-    const resolving = yield* flowTriggered(fake, resolveConflicts);
+    const resolving = yield* flowTriggered(fake, yield* resolveConflicts);
 
     return [...answering, ...resolving].map((found) => found.key);
   });
