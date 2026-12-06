@@ -1188,6 +1188,10 @@ const changesOnHead = (pull: PullRequest, decisive: ReadonlyArray<SubmittedRevie
 // on from: a person's review, which no run was there to record.
 const CHANGES_FROM = [P.reviewAsked, P.reviewAskedAgain, P.approved, P.draft, P.readyForPerson];
 
+// The parks a review organism's landing makes (merge-held, merge-pending),
+// which a request for changes since is held over rather than addressed.
+const MERGE_WAITS = [P.mergeHeld, P.mergePending];
+
 const shortSha = (sha: string) => sha.slice(0, 7);
 
 // Why a pull request whose record says changes asked isn't one to address,
@@ -1238,7 +1242,7 @@ const changesByRecord = (pull: PullRequest, found: PhaseRecord) =>
       !asks &&
       !fixPending &&
       !handedBack &&
-      !Phases.holds(found, [...CHANGES_FROM, P.mergeHeld])
+      !Phases.holds(found, [...CHANGES_FROM, ...MERGE_WAITS])
     ) {
       return Option.none<WorkItem>();
     }
@@ -1261,6 +1265,13 @@ const changesByRecord = (pull: PullRequest, found: PhaseRecord) =>
       return Option.some<WorkItem>({
         ...reviewItem(pull, Phases.keyFor(item, found)),
         held: `#${pull.number}: its merge is held for a green base, but ${latest.value.author} has asked for changes since`,
+      });
+    }
+
+    if (found.phase === P.mergePending) {
+      return Option.some<WorkItem>({
+        ...reviewItem(pull, Phases.keyFor(item, found)),
+        held: `#${pull.number}: its merge waits for its checks, but ${latest.value.author} has asked for changes since`,
       });
     }
 

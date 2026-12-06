@@ -2,10 +2,11 @@
 # the pull request whose review is asked of the persona; changes asked go
 # back to its author, whose address-review takes them up. An approval lands
 # it through pr.landing: an auto:ship pull request merges when that's safe,
-# and any other is a person's to merge. While CI on its base is red, the
-# merge holds: the run parks, and ends; a new run takes the pull request up
-# at the landing once the base is green, and pr.landing decides again,
-# whether it still ships included. A repo copies it into
+# and any other is a person's to merge. While CI on its base is red, or its
+# own checks are still running, the merge waits: the run parks, and ends; a
+# new run takes the pull request up at the landing once the base is green or
+# the checks settle, and pr.landing decides again, whether it still ships
+# included. A repo copies it into
 # .chernabog/documents/, and its molecules come from this package; it
 # becomes the review recipe in #825.
 flow: review
@@ -62,6 +63,28 @@ steps:
         steps:
           - end: done
             summary: conflicting.summary
+      # While its own checks run, the run parks and ends, waiting for none
+      # (#859). A run that takes the pull request up once they settle lands
+      # it again from the start, whether it still ships included; one whose
+      # checks ran for two hours hands it to a person.
+      pending:
+        as: running
+        steps:
+          - park: merge-pending
+            until: { use: ci.settled, in: { pr: trigger.pr } }
+            within: 2 hours
+            carry: []
+            resume: land
+            expired:
+              - id: stillRunning
+                use: pr.handToPerson
+                in: { pr: trigger.pr }
+                with:
+                  {
+                    reason: "Its checks were still running two hours after it was approved, so the merge didn't go on.",
+                  }
+              - end: needs-human
+                reason: stillRunning
       # While CI on the base is red, the run says so, parks and ends. A run
       # that takes the pull request up lands it again; one whose base stayed
       # red for a day hands it to a person.

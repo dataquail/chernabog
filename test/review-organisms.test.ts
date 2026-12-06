@@ -9,6 +9,7 @@ import {
   DEFAULT_LABELS,
   type Flow,
   Molecules,
+  Phases,
   PullRequest,
   Resume,
 } from "@chernabog/sdk";
@@ -105,15 +106,30 @@ const organism = (name: string) =>
   });
 
 // The steps that park, which each form names apart: the recipe's hold, and
-// the organism's park on its phase.
+// its wait for a merge's checks after the first reading of them, and the
+// organism's park on its phase.
 const PARKING_STEP =
-  /^(held-since-pr-\d+|merge-hold-limit-pr-\d+|merge-held-pr-\d+-.+|merge-pr-\d+-\d+|park-.+|await-.+)$/;
+  /^(held-since-pr-\d+|merge-hold-limit-pr-\d+|merge-held-pr-\d+-.+|merge-pr-\d+-\d+|merge-ci-pr-\d+-1-(?:[2-9]|\d{2,})|merge-ci-wait-pr-\d+-.+|park-.+|await-.+)$/;
+
+// The record a park leaves where the recipe, waiting in its run, leaves the
+// one before: the organism's wait for a merge's checks records merge-pending
+// over approved (#859), and a merged pull request's record ends there.
+const parkedRecord = (phase: string) => {
+  if (phase === Phases.PHASES.pullRequest.mergePending) {
+    return Phases.PHASES.pullRequest.approved;
+  }
+
+  return phase;
+};
 
 // What a run does apart from how it parks: the recipe's hold waits in its
 // own steps, and the organism parks on its phase.
 const parkingApart = (run: Observed): Observed => ({
   ...run,
   steps: run.steps.filter((step) => !PARKING_STEP.test(step)),
+  phases: Object.fromEntries(
+    Object.entries(run.phases).map(([item, phase]) => [item, parkedRecord(phase)]),
+  ),
   waitedInRun: false,
 });
 
@@ -236,13 +252,55 @@ describe("the review organism merges only what ships", () => {
       }),
     60_000,
   );
+
+  // The same of a merge that waited for its own checks (#859): the run that
+  // takes it up from merge-pending asks pr.landing again whether it ships.
+  effect(
+    "when auto:ship comes off while the merge waits for its checks",
+    () =>
+      Effect.gen(function* () {
+        const flow = (yield* organism("review")).default;
+
+        const fromOrganism = yield* observe(
+          flow,
+          "review",
+          () => {
+            const fake = reviewAsked("approve", [DEFAULT_LABELS.ship]);
+            fake.merge.ciReads.push({ state: "pending", waitingOn: ["test"] });
+
+            return fake;
+          },
+          REVIEW_WORK_ITEM,
+          {
+            signal: "merge-pending",
+            change: (fake) => {
+              fake.setLabels(PULL, []);
+            },
+          },
+        );
+
+        // It parked once, and the run that took the merge up merged nothing.
+        expect(fromOrganism.steps).toContain("park-merge-pending");
+        expect(fromOrganism.merges).toEqual([]);
+        expect(fromOrganism.status).toBe("done");
+        expect(fromOrganism.summary).toBe(`#${PULL} approved; a person merges`);
+      }),
+    60_000,
+  );
 });
 
-// The record a review's run that parked on a held merge leaves on the pull
-// request: the flow and the node that parked, the work item's key, and since
-// when, `since`.
-const heldSince = (fake: Fake, flow: string, key: string, node: string, since: number) => {
-  fake.recordPhase(`pr-${PULL}`, "merge-held", {
+// The record a review's run that parked on a held merge (or, with `phase`, a
+// merge waiting for its checks) leaves on the pull request: the flow and the
+// node that parked, the work item's key, and since when, `since`.
+const heldSince = (
+  fake: Fake,
+  flow: string,
+  key: string,
+  node: string,
+  since: number,
+  phase = "merge-held",
+) => {
+  fake.recordPhase(`pr-${PULL}`, phase, {
     at: DateTime.makeUnsafe(since),
     data: {
       since: DateTime.formatIso(DateTime.makeUnsafe(since)),
@@ -262,6 +320,8 @@ const parkedItems = (fake: Fake, flow: Flow, settings = {}) =>
   );
 
 const REVIEW_PARK = "steps[2].on.held.steps[1]";
+
+const PENDING_PARK = "steps[2].on.pending.steps[0]";
 
 describe("the review organism's held merge", () => {
   effect(
@@ -493,6 +553,62 @@ describe("the address-review organism's wait for its fix's CI", () => {
         expect(lost.status).toBe("skipped");
         expect(fake.phases()[`pr-${PULL}`]).toBe("awaiting-fix-ci");
         expect(fake.git.pushes).toBe(2);
+      }),
+    60_000,
+  );
+});
+
+describe("the review organism's merge waiting for its checks", () => {
+  effect(
+    "is held while its checks run, saying why",
+    () =>
+      Effect.gen(function* () {
+        const flow = (yield* organism("review")).default;
+        const fake = reviewAsked("approve", [DEFAULT_LABELS.ship]);
+        fake.people.requested = [];
+        fake.merge.ci = { state: "pending", waitingOn: ["test"] };
+        heldSince(
+          fake,
+          "review",
+          `pr-${PULL}`,
+          PENDING_PARK,
+          yield* Clock.currentTimeMillis,
+          "merge-pending",
+        );
+
+        const [held] = yield* parkedItems(fake, flow);
+
+        expect(held.key).toBe(`pr-${PULL}`);
+        expect(held.held).toBe(`waits on CI for #${PULL}`);
+      }),
+    60_000,
+  );
+
+  // A park waits for nothing in the run: past its two hours, the run that
+  // takes it up hands the pull request to a person, merging nothing.
+  effect(
+    "past two hours, goes to a person and merges nothing",
+    () =>
+      Effect.gen(function* () {
+        const flow = (yield* organism("review")).default;
+        const fake = reviewAsked("approve", [DEFAULT_LABELS.ship]);
+        fake.people.requested = [];
+        fake.merge.ci = { state: "pending", waitingOn: ["test"] };
+        heldSince(fake, "review", `pr-${PULL}`, PENDING_PARK, 0, "merge-pending");
+
+        const late = yield* Effect.fromOption(Arr.head(yield* parkedItems(fake, flow))).pipe(
+          Effect.orDie,
+        );
+
+        expect(Option.map(Resume.takenUp(late), (park) => park.expired)).toEqual(Option.some(true));
+
+        const finished = yield* runToEnd(flowHandle(repo, "review", flow), fake, late);
+
+        expect(finished.status).toBe("needs-human");
+        expect(summaryOf(finished)).toContain("Its checks were still running two hours after");
+        expect(fake.merge.requests).toEqual([]);
+        expect(fake.labelsOf(PULL)).toContain(DEFAULT_LABELS.needsHuman);
+        expect(fake.phases()[`pr-${PULL}`]).toBe("with-person");
       }),
     60_000,
   );

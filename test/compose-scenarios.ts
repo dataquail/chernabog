@@ -722,6 +722,7 @@ export const REVIEW_SCENARIOS = scenarios((scenario) => {
 
   // Checks still running at approval are the normal state just after a push:
   // the merge waits for them and merges, rather than handing it to a person.
+  // The organism waits for none in its run: it parks until they settle.
   scenario(
     "when the checks are still pending at approval and then pass",
     () => {
@@ -731,7 +732,9 @@ export const REVIEW_SCENARIOS = scenarios((scenario) => {
       return fake;
     },
     "done",
-    void 0,
+    // The recipe waits for the checks in its run; the organism parks on
+    // merge-pending (#859), and the run that takes it up finds them passed.
+    { signal: "merge-pending", change: () => {} },
     // Polls a second apart.
     { ciTimeout: "4 seconds" },
     (recipe) => {
@@ -930,7 +933,9 @@ export const RE_REVIEW_SCENARIOS = scenarios((scenario) => {
       return fake;
     },
     "done",
-    void 0,
+    // The recipe waits for the checks in its run; the organism parks on
+    // merge-pending (#859), and the run that takes it up finds them passed.
+    { signal: "merge-pending", change: () => {} },
     // Polls a second apart.
     { ciTimeout: "4 seconds" },
     (recipe) => {
