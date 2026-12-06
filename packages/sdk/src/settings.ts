@@ -21,6 +21,7 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -436,6 +437,17 @@ export const mergeHold = Effect.map(read(MergeHold), (own) => ({
   enabled: own.holdMergesOnBrokenBase ?? false,
   timeout: Option.flatMap(Option.fromUndefinedOr(own.mergeHoldTimeout), parseDuration),
 }));
+
+// The duration the team sets as `name`, one of the flow's duration settings
+// (a park's within, #860), and its words; none when it sets none, or sets
+// something that isn't one.
+export const durationNamed = (setting: string) =>
+  Effect.map(read(Schema.Struct({ [setting]: Schema.optionalKey(Schema.Unknown) })), (own) =>
+    Option.flatMap(
+      Option.filter(Option.fromUndefinedOr(own[setting]), Predicate.isString),
+      (text) => Option.map(parseDuration(text), (duration) => ({ duration, text })),
+    ),
+  );
 
 // How long a flow document's block waits inside its run at most (ADR 25,
 // decision 11): plan.awaitAnswer for an answer, pr.land holding a merge.

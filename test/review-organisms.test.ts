@@ -333,11 +333,52 @@ describe("the review organism's held merge", () => {
         const finished = yield* runToEnd(flowHandle(repo, "review", flow), fake, late);
 
         expect(finished.status).toBe("needs-human");
-        expect(summaryOf(finished)).toContain("The merge held for a day");
+        expect(summaryOf(finished)).toContain("The merge held for 1 day");
         expect(fake.merge.requests).toEqual([]);
         expect(fake.labelsOf(PULL)).toContain(DEFAULT_LABELS.needsHuman);
         expect(fake.phases()[`pr-${PULL}`]).toBe("with-person");
         expect(yield* parkedItems(fake, flow)).toEqual([]);
+      }),
+    60_000,
+  );
+});
+
+describe("the review organism's held merge waits as long as the team's mergeHoldTimeout", () => {
+  // A held merge parked three hours ago, as the source offers it under `settings`.
+  const offeredAfterThreeHours = (settings: { readonly mergeHoldTimeout?: string }) =>
+    Effect.gen(function* () {
+      const flow = (yield* organism("review")).default;
+      const fake = reviewAsked("approve", [DEFAULT_LABELS.ship]);
+      fake.people.requested = [];
+      fake.merge.baseCi = Option.some({ state: "red", failedChecks: ["test"] });
+      const now = yield* Clock.currentTimeMillis;
+      heldSince(fake, "review", `pr-${PULL}`, REVIEW_PARK, now - 3 * 60 * 60 * 1000);
+
+      const [item] = yield* parkedItems(fake, flow, { holdMergesOnBrokenBase: true, ...settings });
+
+      return Option.getOrThrow(Resume.takenUp(item));
+    });
+
+  effect(
+    "past a team's 2 hours, it is expired, and says so",
+    () =>
+      Effect.gen(function* () {
+        const park = yield* offeredAfterThreeHours({ mergeHoldTimeout: "2 hours" });
+
+        expect(park.expired).toBe(true);
+        expect(park.within).toBe("2 hours");
+      }),
+    60_000,
+  );
+
+  effect(
+    "with none set, a day by default, so three hours in it still holds",
+    () =>
+      Effect.gen(function* () {
+        const park = yield* offeredAfterThreeHours({});
+
+        expect(park.expired).toBe(false);
+        expect(park.within).toBe("1 day");
       }),
     60_000,
   );
@@ -496,9 +537,9 @@ describe("the re-review organism's held merge", () => {
   );
 });
 
-describe("the re-review organism's held merge, past a day", () => {
+describe("the re-review organism's held merge, past the team's mergeHoldTimeout", () => {
   effect(
-    "goes to a person and merges nothing",
+    "goes to a person, saying how long it held, and merges nothing",
     () =>
       Effect.gen(function* () {
         const flow = (yield* organism("re-review")).default;
@@ -526,7 +567,8 @@ describe("the re-review organism's held merge, past a day", () => {
         const finished = yield* runToEnd(handle, fake, late);
 
         expect(finished.status).toBe("needs-human");
-        expect(summaryOf(finished)).toContain("The merge held for a day");
+        // The scenario's team sets mergeHoldTimeout to 8 seconds.
+        expect(summaryOf(finished)).toContain("The merge held for 8 seconds");
         expect(fake.merge.requests).toEqual([]);
         expect(fake.labelsOf(PULL)).toContain(DEFAULT_LABELS.needsHuman);
         expect(fake.phases()[`pr-${PULL}`]).toBe("with-person");

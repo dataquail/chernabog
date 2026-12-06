@@ -151,6 +151,7 @@ describe("an organism that parks", () => {
             phase: "checks-pending",
             carried: { "opened.number": PULL, round: 1 },
             expired: false,
+            within: "1 day",
           }),
         );
       }),
@@ -451,6 +452,27 @@ describe("what a park says", () => {
     expect(problemsOf(edited("within: 1 day", "within: soon"))).toContain(
       "steps[6].repeat.steps[0].on.pending.steps[0].within: must be how long, such as 1 day or 6 hours",
     );
+  });
+
+  test("a within that reads a setting no block of the flow has, or one that isn't a duration", () => {
+    const at = "steps[6].repeat.steps[0].on.pending.steps[0]";
+
+    expect(
+      problemsOf(edited("within: 1 day", "within: { setting: ciTimeout, default: 1 day }")),
+    ).toEqual([]);
+    expect(
+      problemsOf(edited("within: 1 day", "within: { setting: shipTimeout, default: 1 day }")),
+    ).toContain(
+      `${at}.within.setting: no block this flow uses has a setting shipTimeout: name one of theirs, such as mergeHoldTimeout`,
+    );
+    expect(
+      problemsOf(edited("within: 1 day", "within: { setting: ciRounds, default: 1 day }")),
+    ).toContain(
+      `${at}.within.setting: ciRounds isn't a duration setting: name one that says how long, such as mergeHoldTimeout`,
+    );
+    expect(
+      problemsOf(edited("within: 1 day", "within: { setting: ciTimeout, default: soon }")),
+    ).toContain(`${at}.within.default: must be how long, such as 1 day or 6 hours`);
   });
 
   test("a park on a subject whose items can't be offered again", () => {

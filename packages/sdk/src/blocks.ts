@@ -20,6 +20,7 @@ import {
   NeedsHuman,
   Repo,
   reportAs,
+  Run,
   type StillValid,
   type WorkflowServices,
   type WorkItem,
@@ -956,6 +957,36 @@ export const catalogue = elsewhere.and("blocks.ts", {
     outcomes: {},
     mustRoute: [],
     contributes: {},
+  }),
+
+  // A held merge's park's expired steps say why it goes to a person by the
+  // limit its source read (#860): the team's mergeHoldTimeout, or the
+  // document's default. It reads the run's item and writes nothing.
+  "pr.heldTooLong": defineAtom({
+    name: "pr.heldTooLong",
+    about:
+      "Says why a held merge goes to a person once its park's within has passed, by how long it held: the team's setting the park reads, or its default. For a held merge's expired steps, before pr.handToPerson; outside them it says only that the merge held too long.",
+    inputKinds: { pr: "PullRequestNumber" },
+    outputKinds: "the reason, for pr.handToPerson",
+    outcomeKinds: {},
+    stepNames: [],
+    inputs: { pr: "required" },
+    run: (_input: { readonly pr: PullRequestNumber }) =>
+      Effect.map(Run.use(Effect.succeed), (run) =>
+        Option.match(
+          Option.flatMap(Resume.takenUp(run.item), (park) => Option.fromUndefinedOr(park.within)),
+          {
+            onNone: () =>
+              "The merge held too long while CI on its base was red, and didn't go on: a person decides whether it lands.",
+            onSome: (within) =>
+              `The merge held for ${within} while CI on its base was red, and didn't go on: a person decides whether it lands.`,
+          },
+        ),
+      ),
+    raises: [],
+    outcomes: {},
+    mustRoute: [],
+    contributes: { settings: Settings.MergeHold.fields },
   }),
 
   // A park's until: the parked item's source asks it, outside any run.

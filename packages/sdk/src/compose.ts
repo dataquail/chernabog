@@ -27,7 +27,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import type * as SchemaIssue from "effect/SchemaIssue";
 
-import type { Claims, Contract } from "./block.ts";
+import type { Claims, Contract, SettingsFields } from "./block.ts";
 import {
   blockSubjects,
   catalogue,
@@ -138,11 +138,17 @@ export type ParkStep = {
     readonly in?: { readonly [input: string]: Schema.Json };
     readonly with?: { readonly [input: string]: Schema.Json };
   };
-  readonly within: string;
+  // How long, as a duration, or a team's setting with the duration it
+  // stands for when the team sets none (#860).
+  readonly within: Within;
   readonly carry: ReadonlyArray<string>;
   readonly resume: string;
   readonly expired: ReadonlyArray<Step>;
 };
+
+// A park's within: a duration, such as `1 day`, or a duration setting of the
+// flow's, such as `{ setting: mergeHoldTimeout, default: 1 day }`.
+export type Within = string | { readonly setting: string; readonly default: string };
 
 // Runs its steps once for each item, as lines of work beside each other, `as`
 // naming the item. Each ends for itself, in `scope`, and its output is how
@@ -217,7 +223,10 @@ const Step: Schema.Codec<Step> = Schema.Union([
       in: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
       with: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
     }),
-    within: Schema.String,
+    within: Schema.Union([
+      Schema.String,
+      Schema.Struct({ setting: Schema.String, default: Schema.String }),
+    ]),
     carry: Schema.Array(Schema.String),
     resume: Schema.String,
     expired: Steps,
@@ -1928,6 +1937,33 @@ const checkWayOut = (
 // "1 day": how long a park waits, as a document writes it.
 const DURATION_TEXT = /^\d+(?:\.\d+)? (?:second|minute|hour|day|week)s?$/;
 
+// The duration a park waits when the team sets none.
+const withinDefault = (within: Within) => {
+  if (Predicate.isString(within)) {
+    return within;
+  }
+
+  return within.default;
+};
+
+// Where a park's duration is written: its within, or the within's default.
+const withinAt = (within: Within, at: string) => {
+  if (Predicate.isString(within)) {
+    return `${at}.within`;
+  }
+
+  return `${at}.within.default`;
+};
+
+// A park's within in words, as its plan and its problems say it.
+export const withinText = (within: Within) => {
+  if (Predicate.isString(within)) {
+    return within;
+  }
+
+  return `${within.setting}, or ${within.default}`;
+};
+
 // What a park's until gives: whether its item has settled, and why it waits
 // while it hasn't (Resume.Settled).
 const SETTLED_FIELDS = ["settled", "why"];
@@ -1994,8 +2030,8 @@ const checkPark = (
     );
   }
 
-  if (!DURATION_TEXT.test(step.within)) {
-    say(checking, `${at}.within`, "must be how long, such as 1 day or 6 hours");
+  if (!DURATION_TEXT.test(withinDefault(step.within))) {
+    say(checking, withinAt(step.within, at), "must be how long, such as 1 day or 6 hours");
   }
 
   for (const [index, carried] of step.carry.entries()) {
@@ -2017,7 +2053,11 @@ const checkPark = (
   }
 
   if (step.expired.length === 0) {
-    say(checking, `${at}.expired`, `must say what a run past ${step.within} does, and end`);
+    say(
+      checking,
+      `${at}.expired`,
+      `must say what a run past ${withinText(step.within)} does, and end`,
+    );
 
     return;
   }
@@ -3370,12 +3410,82 @@ const checkResume = (
 // within a repeat, or a flow a person starts; what is read from there on of
 // what came before it is carried; `until` reads only what is carried, and
 // `expired` only that and the trigger; and each park has a phase of its own.
+// The settings the blocks a document uses contribute, its parks' untils
+// included: what a park's within may read (#860).
+const settingsOf = (checking: Checking, document: FlowDocument): SettingsFields => {
+  const fields: { [key: string]: SettingsFields[string] } = {};
+
+  // Its parks' untils are among what it uses. A molecule adds what its
+  // blocks add, as the flow assembles from those.
+  const blocks = usedIn(document.steps).flatMap((name) =>
+    Option.match(moleculeNamed(checking.library, name), {
+      onNone: () => [name],
+      onSome: (molecule) => molecule.atoms,
+    }),
+  );
+
+  for (const name of blocks) {
+    for (const block of Option.toArray(blockNamed(checking.library, name))) {
+      Object.assign(fields, block.contributes.settings ?? {});
+    }
+  }
+
+  return fields;
+};
+
+// Whether a setting's schema takes a duration and only one: it decodes
+// `1 day` and refuses words that aren't one.
+const takesDuration = (name: string, field: SettingsFields[string]) => {
+  const decode = Schema.decodeUnknownOption(Schema.Struct({ [name]: field }));
+
+  return Option.isSome(decode({ [name]: "1 day" })) && Option.isNone(decode({ [name]: "a while" }));
+};
+
+// A park's within that reads a setting reads one of the flow's, which holds
+// a duration (#860).
+const checkWithinSetting = (
+  checking: Checking,
+  settings: SettingsFields,
+  within: Within,
+  at: string,
+) => {
+  if (Predicate.isString(within)) {
+    return;
+  }
+
+  const field = Record.get(settings, within.setting);
+
+  if (Option.isNone(field)) {
+    say(
+      checking,
+      `${at}.within.setting`,
+      `no block this flow uses has a setting ${within.setting}: name one of theirs, such as mergeHoldTimeout`,
+    );
+
+    return;
+  }
+
+  if (!takesDuration(within.setting, field.value)) {
+    say(
+      checking,
+      `${at}.within.setting`,
+      `${within.setting} isn't a duration setting: name one that says how long, such as mergeHoldTimeout`,
+    );
+  }
+};
+
 const checkParks = (checking: Checking, document: FlowDocument) => {
   const located = locate(document.steps, "steps", "top", ["trigger"], []);
 
   const parks = located.filter((each): each is Located & { readonly step: ParkStep } =>
     isPark(each.step),
   );
+
+  const settings = settingsOf(checking, document);
+
+  for (const { path, step } of parks) {
+    checkWithinSetting(checking, settings, step.within, path);
+  }
 
   const byPhase = new Map<string, ParkStep>();
 
@@ -3596,7 +3706,7 @@ A block whose listing says parks ends the run while it waits, and a later run ta
 
 { id: rounds, repeat: { state: { <name>: <a loop state> }, steps: [...] } } loops: its steps have round and state.<name>, and { next: { <name>: <reference> } } starts the next round with that state changed. Some way must end or leave the loop, and every way round must wait or change something, and pass a block whose listing says limits rounds, with its round wired to round (rounds.within, with: { most: 5 }). { exit: <name>, with: { <field>: <reference> } } leaves the repeat, and the repeat's on: { <name>: { as: <name>, steps: [...] } } routes it, after the loop, with no round; an exit it doesn't route goes on past it.
 
-{ park: <phase>, until: { use: <an atom such as ci.settled>, in: { <input>: <carried reference> } }, within: 1 day, carry: [<reference>, ...], resume: <step id>, expired: [...] } ends the run, in an organism, recording <phase> on its item, with the flow and the park and what it carries (ids and scalars, never a worktree). The flow's trigger offers the item again once until says it settled, and a run takes the claim again and starts at resume, a step at or before the one leading to the park in its sequence, one around it, or its repeat's round (carry round then), with no forEach before it, and only what was carried of the steps before it: compile names any read from there on of something not carried. Past within from the first park on the phase, the run records <phase>-expired and runs expired instead, which must end. One park per phase, a phase of its own that no block parks on; never in a repeat within a repeat; only a flow on an issue, a pull request or the changes a review asks for parks yet.
+{ park: <phase>, until: { use: <an atom such as ci.settled>, in: { <input>: <carried reference> } }, within: 1 day, carry: [<reference>, ...], resume: <step id>, expired: [...] } ends the run, in an organism, recording <phase> on its item, with the flow and the park and what it carries (ids and scalars, never a worktree). The flow's trigger offers the item again once until says it settled, and a run takes the claim again and starts at resume, a step at or before the one leading to the park in its sequence, one around it, or its repeat's round (carry round then), with no forEach before it, and only what was carried of the steps before it: compile names any read from there on of something not carried. within is a duration, or { setting: <a duration setting of a block the flow uses>, default: <a duration> }, which waits as long as the team sets it, else the default. Past within from the first park on the phase, the run records <phase>-expired and runs expired instead, which must end. One park per phase, a phase of its own that no block parks on; never in a repeat within a repeat; only a flow on an issue, a pull request or the changes a review asks for parks yet.
 
 { id: x, forEach: <list>, as: item, scope: <a lane scope>, atOnce: <number output>, steps: [...] } runs its steps once per item, beside each other; blocks there wire lane.
 
@@ -4707,6 +4817,15 @@ const emitUntil = (step: ParkStep, subject: string) => {
   return `(_item, taken) => ${run}`;
 };
 
+// The setting a park's within reads, for its source; none for a duration.
+const emitWithinSetting = (within: Within) => {
+  if (Predicate.isString(within)) {
+    return "";
+  }
+
+  return ` withinSetting: ${printJson(within.setting)},`;
+};
+
 // Where the document's parks leave items, for the source that offers them again.
 const emitParks = (
   document: FlowDocument,
@@ -4718,7 +4837,7 @@ const emitParks = (
       "  parks: [",
       ...some.map(
         ({ path, step }) =>
-          `    { flow: ${printJson(document.flow)}, node: ${printJson(path)}, phase: ${printJson(step.park)}, within: ${printJson(step.within)}, until: ${emitUntil(step, document.subject)} },`,
+          `    { flow: ${printJson(document.flow)}, node: ${printJson(path)}, phase: ${printJson(step.park)}, within: ${printJson(withinDefault(step.within))},${emitWithinSetting(step.within)} until: ${emitUntil(step, document.subject)} },`,
       ),
       "  ],",
     ],
@@ -4976,7 +5095,7 @@ const planStep = (
       kind: "park",
       park: step.park,
       until: step.until.use,
-      within: step.within,
+      within: withinText(step.within),
       carry: step.carry,
       resume: step.resume,
       claimsAgain: claims,
