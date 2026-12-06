@@ -488,7 +488,7 @@ export const parkedOn = (
         // An earlier version's park is held, saying why, so it shows in
         // status rather than being dropped.
         if (fromBefore(found)) {
-          for (const work of Option.toArray(yield* offer(name))) {
+          for (const work of Option.toArray(yield* offer(name, Option.none()))) {
             items.push({ ...work, held: fromBeforeWhy(found.phase) });
           }
         }
