@@ -38,10 +38,26 @@ steps:
       adopted:
         as: adopted
         steps:
+          # A draft is its author's until they mark it ready: while it is,
+          # the run parks on awaiting-ready, and ends; a new run takes the
+          # issue up at the reading once it is ready.
           - id: ready
-            use: pr.awaitReady
-            in: { issue: trigger.issue, adopted: adopted }
-            with: { within: 14 days }
+            use: pr.readDraft
+            in: { adopted: adopted }
+            on:
+              draft:
+                steps:
+                  - park: awaiting-ready
+                    until: { use: pr.markedReady, in: { pr: adopted.number } }
+                    within: 14 days
+                    carry: [adopted, claim.branch, claim.base]
+                    resume: ready
+                    expired:
+                      - id: stillDraft
+                        use: pr.stillDraft
+                        in: { issue: trigger.issue, pr: adopted.number }
+                      - end: needs-human
+                        reason: stillDraft
           # The adopted pull request's CI, as the opened one's below: read
           # each round, parked on while it pends, fixed on red in a worktree
           # made for the fix.

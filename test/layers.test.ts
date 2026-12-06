@@ -255,7 +255,8 @@ const toldTheBody = <A extends { readonly comments: ReadonlyArray<string> }>(
 });
 
 // The steps that park and take the claim again, named apart in each form.
-const PARKING_STEP = /^(awaiting-(adopted-)?ci-\d+|await-[^:]+:.+|park-.+|claim-again)$/;
+const PARKING_STEP =
+  /^(awaiting-(adopted-)?ci-\d+|await-[^:]+:.+|park-.+|claim-again|ready-wait-\d+|draft-read-\d+)$/;
 
 // A claim's comment, which carries its marker.
 const CLAIM_COMMENT = "<!-- chernabog-claim ";

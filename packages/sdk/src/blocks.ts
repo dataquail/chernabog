@@ -379,6 +379,89 @@ export const catalogue = elsewhere.and("blocks.ts", {
     mustRoute: [],
   }),
 
+  "pr.readDraft": defineAtom({
+    name: "pr.readDraft",
+    about:
+      "Reads once whether the adopted pull request is still a draft (draft-read-<n>), and never waits: ready when its author has marked it ready, or it never was a draft; draft while it is, for a park on awaiting-ready with pr.markedReady as its until. A draft is its author's until they mark it ready.",
+    inputKinds: { adopted: "the adopted pull request, from issue.claim's adopted" },
+    outputKinds: { draft: "whether it is still a draft" },
+    outcomeKinds: {
+      ready: "nothing: go on with the adopted pull request",
+      draft: "nothing: park until its author marks it ready",
+    },
+    before: ["ci.waitPreparing", "issue.handOffAdopted"],
+    inputs: { adopted: "required" },
+    run: (input: { readonly adopted: Implement.Adopted }) =>
+      Effect.map(
+        Option.match(
+          Option.liftPredicate(input.adopted, (adopted) => adopted.draft),
+          {
+            onNone: () => Effect.succeed(false),
+            onSome: (adopted) => Implement.draftRead(adopted.number),
+          },
+        ),
+        (draft) => ({ draft }),
+      ).pipe(reportAs("draft-read")),
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    contributes: { labels: Implement.adoptionLabels },
+    outcomes: {
+      ready: (read: { readonly draft: boolean }) => Option.liftPredicate({}, () => !read.draft),
+      draft: (read: { readonly draft: boolean }) => Option.liftPredicate({}, () => read.draft),
+    },
+    mustRoute: ["draft"],
+  }),
+
+  "pr.markedReady": defineAtom({
+    name: "pr.markedReady",
+    about:
+      "Says whether the author has marked the adopted draft ready for review. A park's until: the issue is held, with why, while it is still a draft.",
+    inputKinds: { pr: "PullRequestNumber: the adopted pull request, adopted.number" },
+    outputKinds: {
+      settled: "whether it is ready",
+      why: "why the issue waits, while it does; empty once settled",
+    },
+    outcomeKinds: {},
+    stepNames: [],
+    inputs: { pr: "required" },
+    run: (input: { readonly pr: PullRequestNumber }) =>
+      Implement.readySettled(input.pr).pipe(reportAs("ready-settled")),
+    raises: ["StepFailed"],
+    contributes: { wakeEvents: [Events.readyForReview] },
+    outcomes: {},
+    mustRoute: [],
+  }),
+
+  "pr.stillDraft": defineAtom({
+    name: "pr.stillDraft",
+    about:
+      "Records the issue's ready-timed-out phase (ready-timed-out-<n>), so a person who queues it again starts a fresh wait, and stops the run for a person, saying the adopted pull request is still a draft past the park's within: a park's expired.",
+    inputKinds: {
+      issue: "IssueNumber",
+      pr: "PullRequestNumber: the adopted pull request, adopted.number",
+    },
+    outputKinds: "nothing",
+    outcomeKinds: {},
+    inputs: { issue: "required", pr: "required" },
+    run: (input: { readonly issue: IssueNumber; readonly pr: PullRequestNumber }) =>
+      Effect.gen(function* () {
+        const run = yield* Run;
+
+        const within = Option.getOrElse(
+          Option.map(Resume.takenUp(run.item), (park) => park.within),
+          () => "its time",
+        );
+
+        yield* Implement.readyTimedOut(input.issue, input.pr);
+
+        return yield* new NeedsHuman({ reason: `#${input.pr} is still a draft after ${within}` });
+      }),
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    records: [{ item: "issue", phase: PHASES.issue.readyTimedOut }],
+    contributes: {},
+    outcomes: {},
+    mustRoute: [],
+  }),
+
   "ci.waitPreparing": defineAtom({
     name: "ci.waitPreparing",
     about:

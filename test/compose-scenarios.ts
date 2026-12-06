@@ -577,7 +577,8 @@ export const IMPLEMENT_SCENARIOS = scenarios((scenario) => {
   );
 
   scenario("when the adopted draft is marked ready", () => closedByPull(true), "done", {
-    signal: "ready",
+    // The recipe's wait on its signal; the organism's park on its phase.
+    signal: ["ready", "awaiting-ready"],
     // GitHub says it's ready wherever the pull request is read.
     change: (fake) => {
       fake.authored.draft = false;
