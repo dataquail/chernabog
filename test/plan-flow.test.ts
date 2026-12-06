@@ -38,7 +38,10 @@ import {
   triggered,
 } from "./sdk-fakes.ts";
 
-// The plan organism (ADR 25), which the recipe ships as.
+// The plan organism (ADR 25). The TypeScript recipe still ships beside it
+// until the recipes ship as organisms (#879), which removes it;
+// plan-organism.test.ts runs every scenario through both, so these test the
+// organism alone.
 const plan = organismFlow("plan");
 const work = item(`issue-${ISSUE}`, { issue: ISSUE, label: Plan.LABELS.plan });
 

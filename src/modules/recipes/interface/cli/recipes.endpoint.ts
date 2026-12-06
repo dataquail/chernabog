@@ -58,7 +58,13 @@ export const recipesFlag = listFlag(
 
 // The recipes to bake: the ones named, else, in a terminal, the ones a person
 // picks from those the repo doesn't have yet. Piped and unnamed, none.
-const chooseRecipes = (root: string, named: Option.Option<ReadonlyArray<string>>) =>
+// The recipes named, or else those a person picks of the ones available:
+// importing, only those a repo may import, which no flow document is.
+const chooseRecipes = (
+  root: string,
+  named: Option.Option<ReadonlyArray<string>>,
+  importing: boolean,
+) =>
   Effect.gen(function* () {
     const asker = yield* Asker;
 
@@ -71,7 +77,7 @@ const chooseRecipes = (root: string, named: Option.Option<ReadonlyArray<string>>
     }
 
     const offered = (yield* (yield* RecipesQueries).ListRecipesQuery({ root })).recipes.filter(
-      (recipe) => recipe.state === "available",
+      (recipe) => recipe.state === "available" && !(importing && recipe.document),
     );
 
     if (offered.length === 0) {
@@ -222,32 +228,99 @@ const describeCompiled = (compiled: FlowDocumentsCompiled, check: boolean) => {
   ];
 };
 
-// Whether copying wrote a flow document, which runs only once compiled.
-const wroteDocument = (added: RecipesAdded) =>
-  added.files.some(
-    ({ file, outcome }) => outcome === "wrote" && file.startsWith(".chernabog/documents/"),
+const refusal = (
+  { aliases, contracts, flows, unknown, unusedModules }: FlowDocumentsCompiled,
+  check: boolean,
+) => {
+  const wrong = flows.filter((flow) => flow.outcome === "problems" || flow.outcome === "stale");
+
+  // Checking, a module left to remove is out of date like a stale flow.
+  const left = Option.match(
+    Option.liftPredicate(unusedModules, () => check),
+    {
+      onNone: () => 0,
+      onSome: (modules) => modules.length,
+    },
+  );
+
+  const aliasesLeft = Option.match(
+    Option.filter(Option.fromUndefinedOr(aliases), (each) => each.outcome === "stale"),
+    { onNone: () => 0, onSome: (each) => each.added.length + each.removed.length },
+  );
+
+  const said = [
+    ...Option.toArray(
+      Option.liftPredicate(
+        `${wrong.length + unknown.length} of the flow documents named need attention`,
+        () => wrong.length + unknown.length > 0,
+      ),
+    ),
+    ...Option.toArray(
+      Option.liftPredicate(
+        `${left} of the molecules' modules no flow uses are left to remove`,
+        () => left > 0,
+      ),
+    ),
+    ...Option.toArray(
+      Option.liftPredicate(
+        `${aliasesLeft} of the aliases in .chernabog/package.json are left to change`,
+        () => aliasesLeft > 0,
+      ),
+    ),
+    ...Option.toArray(
+      Option.liftPredicate(
+        ".chernabog/flows/molecules/contracts.json is left to write",
+        () => contracts === "stale",
+      ),
+    ),
+  ];
+
+  return Option.map(
+    Option.liftPredicate(said, (each) => each.length > 0),
+    (each) => new FlowDocumentsRefused({ message: each.join("; ") }),
+  );
+};
+
+const DOCUMENT_FILE = /^\.chernabog\/documents\/(.+)\.ya?ml$/;
+
+// The flows of the documents copying wrote or found there already, which run
+// only once compiled: a document kept may have no flow file yet.
+const documentFlows = (added: RecipesAdded) =>
+  added.files.flatMap(({ file }) =>
+    Option.toArray(Option.fromNullishOr(DOCUMENT_FILE.exec(file)?.[1])),
   );
 
 // Copies the recipes chosen into the repo at `root`, and the lines that say
 // what it wrote. A recipe that is a flow document is compiled to its flow
-// file, with the molecules it uses, as recipes compile would.
+// file, with the molecules it uses, as recipes compile would, and only it:
+// the repo's other documents are as they were. A compile that fails says
+// what it found, then fails, as recipes compile does.
 export const bakeRecipes = (root: string, named: Option.Option<ReadonlyArray<string>>) =>
   Effect.gen(function* () {
-    const names = yield* chooseRecipes(root, named);
+    const names = yield* chooseRecipes(root, named, false);
     const commands = yield* RecipesCommands;
     const added = yield* commands.AddRecipesCommand({ root, names });
+    const flows = documentFlows(added);
 
-    if (!wroteDocument(added)) {
+    if (flows.length === 0) {
       return describeAdded(added);
     }
 
     const compiled = yield* commands.CompileFlowDocumentsCommand({
       root,
-      names: [],
+      names: flows,
       check: false,
     });
 
-    return [...describeAdded(added), ...describeCompiled(compiled, false)];
+    const lines = [...describeAdded(added), ...describeCompiled(compiled, false)];
+
+    for (const refused of Option.toArray(refusal(compiled, false))) {
+      yield* printLines(lines);
+
+      return yield* refused;
+    }
+
+    return lines;
   });
 
 const MARKS = { copied: "✓", imported: "→", available: " " } as const;
@@ -308,7 +381,7 @@ const describeImported = (imported: RecipesImported) => [
 // Imports the recipes chosen into the repo at `root`, and the lines that say so.
 const importRecipes = (root: string, named: Option.Option<ReadonlyArray<string>>) =>
   Effect.gen(function* () {
-    const names = yield* chooseRecipes(root, named);
+    const names = yield* chooseRecipes(root, named, true);
 
     if (names.length === 0) {
       return [];
@@ -431,59 +504,6 @@ const recipesEject = Command.make(
     "Copy an imported flow, with its prompts and steps, into this repo's .chernabog/, so the repo owns it from now on",
   ),
 );
-
-const refusal = (
-  { aliases, contracts, flows, unknown, unusedModules }: FlowDocumentsCompiled,
-  check: boolean,
-) => {
-  const wrong = flows.filter((flow) => flow.outcome === "problems" || flow.outcome === "stale");
-
-  // Checking, a module left to remove is out of date like a stale flow.
-  const left = Option.match(
-    Option.liftPredicate(unusedModules, () => check),
-    {
-      onNone: () => 0,
-      onSome: (modules) => modules.length,
-    },
-  );
-
-  const aliasesLeft = Option.match(
-    Option.filter(Option.fromUndefinedOr(aliases), (each) => each.outcome === "stale"),
-    { onNone: () => 0, onSome: (each) => each.added.length + each.removed.length },
-  );
-
-  const said = [
-    ...Option.toArray(
-      Option.liftPredicate(
-        `${wrong.length + unknown.length} of the flow documents named need attention`,
-        () => wrong.length + unknown.length > 0,
-      ),
-    ),
-    ...Option.toArray(
-      Option.liftPredicate(
-        `${left} of the molecules' modules no flow uses are left to remove`,
-        () => left > 0,
-      ),
-    ),
-    ...Option.toArray(
-      Option.liftPredicate(
-        `${aliasesLeft} of the aliases in .chernabog/package.json are left to change`,
-        () => aliasesLeft > 0,
-      ),
-    ),
-    ...Option.toArray(
-      Option.liftPredicate(
-        ".chernabog/flows/molecules/contracts.json is left to write",
-        () => contracts === "stale",
-      ),
-    ),
-  ];
-
-  return Option.map(
-    Option.liftPredicate(said, (each) => each.length > 0),
-    (each) => new FlowDocumentsRefused({ message: each.join("; ") }),
-  );
-};
 
 const CompiledText = Schema.fromJsonString(Schema.toCodecJson(FlowDocumentsCompiled));
 
@@ -902,7 +922,10 @@ const describeRefusedMoves = (moved: MoleculeAliasesUpdated) =>
     () => moved.refused.length > 0,
   );
 
-const updateHere = (names: ReadonlyArray<string>, unrecorded: Unrecorded) =>
+// Updates the copied recipes named, or every one, and compiles the documents
+// when anything moved, or always when `compiling` (an SDK that moved changes
+// what they compile to).
+const updateHere = (names: ReadonlyArray<string>, unrecorded: Unrecorded, compiling: boolean) =>
   Effect.gen(function* () {
     const root = yield* rootOf(Option.none());
     const commands = yield* RecipesCommands;
@@ -931,7 +954,7 @@ const updateHere = (names: ReadonlyArray<string>, unrecorded: Unrecorded) =>
       () => moved.refused.length > 0,
     );
 
-    if (lines.length === 0 || Option.isSome(refused)) {
+    if ((lines.length === 0 && !compiling) || Option.isSome(refused)) {
       return { lines, refused };
     }
 
@@ -960,7 +983,7 @@ const recipesUpdate = Command.make(
   { names: recipeNames("update", "every one the repo has copied") },
   ({ names }) =>
     Effect.gen(function* () {
-      const { lines, refused } = yield* updateHere(names, "adopt");
+      const { lines, refused } = yield* updateHere(names, "adopt", false);
 
       if (lines.length === 0) {
         return yield* Console.log("The copied recipes are up to date; nothing changed");
@@ -1000,7 +1023,7 @@ const recipesUpgrade = Command.make("upgrade", {}, () =>
   Effect.gen(function* () {
     const root = yield* rootOf(Option.none());
     const upgraded = yield* (yield* RecipesCommands).UpgradeRepoCommand({ root });
-    const updated = yield* updateHere([], "replace");
+    const updated = yield* updateHere([], "replace", upgraded.pinned);
     const lines = [...describeUpgrade(upgraded), ...updated.lines];
 
     if (lines.length === 0) {

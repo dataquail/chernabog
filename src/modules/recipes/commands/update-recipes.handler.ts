@@ -197,7 +197,12 @@ export const updateRecipesHandler = Effect.fn("updateRecipesHandler")(
     // bun rewrote package.json if it installed anything, so it's read again.
     const { manifest, text } = yield* readManifest(root);
     const records = copiedOf(manifest);
-    const flows = (yield* dir.list(root, ".chernabog/flows")).map((entry) => `flows/${entry}`);
+
+    // The repo's flows: its flow files, and its flow documents, organisms included.
+    const flows = [
+      ...(yield* dir.list(root, ".chernabog/flows")).map((entry) => `flows/${entry}`),
+      ...(yield* dir.list(root, ".chernabog/documents")).map((entry) => `documents/${entry}`),
+    ];
 
     const named = yield* Option.match(
       Option.liftPredicate(names, (some) => some.length > 0),

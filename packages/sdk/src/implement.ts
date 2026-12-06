@@ -1498,10 +1498,12 @@ export type CiWait = RepeatOptions & {
   // or a poll: for a line of work beside others, as an epic's task, which
   // can't park on its own (waitForCiLeaving).
   readonly leave?: boolean;
-  // The longest the wait may poll in its run, under ciTimeout: an
-  // organism's ci.await waits at most Settings.InRunWaitMost, well inside a
-  // spoke's phase bound, and times out there, for a person (#825).
-  readonly most?: Duration.Duration;
+  // When the run stops waiting for CI, under ciTimeout: an organism's
+  // ci.await given ci.deadline's time waits no later, in every round
+  // together, well inside a spoke's phase bound, and times out there, for a
+  // person (#825). It reads CI once at least, so a round begun past it still
+  // sees CI that settled.
+  readonly until?: Option.Option<DateTime.Utc>;
 };
 
 // Records that the item waits on this round of CI, with when the wait began,
@@ -1555,9 +1557,12 @@ const awaitChecks = (pullRequest: number, round: number, options: CiWait) =>
   Effect.gen(function* () {
     const { timeout: configured } = yield* Settings.ci;
 
-    const timeout = Option.match(Option.fromUndefinedOr(options.most), {
-      onNone: () => configured,
-      onSome: (most) => Duration.min(configured, most),
+    const timeout = yield* Option.match(Option.flatten(Option.fromUndefinedOr(options.until)), {
+      onNone: () => Effect.succeed(configured),
+      onSome: (until) =>
+        Effect.map(DateTime.now, (now) =>
+          Duration.min(configured, Duration.max(Duration.zero, DateTime.distance(now, until))),
+        ),
     });
 
     const parking = Option.fromUndefinedOr(options.park);

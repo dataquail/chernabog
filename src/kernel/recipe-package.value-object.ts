@@ -61,11 +61,6 @@ export const recipeEntryOf = (recipe: RecipeManifest): string =>
     () => "",
   );
 
-// Whether a recipe is a flow document, which a repo copies and compiles,
-// rather than a flow file it may import.
-export const isDocumentRecipe = (recipe: RecipeManifest) =>
-  Option.isSome(Option.fromUndefinedOr(recipe.document));
-
 const RecipeName = Schema.String.pipe(
   Schema.check(Schema.isPattern(/^[a-z0-9][\w.-]*$/, { message: "must be a flow name" })),
 );
