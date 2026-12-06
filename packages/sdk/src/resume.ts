@@ -364,15 +364,18 @@ export const phaseInRound = (phase: string, inRound: Option.Option<number>) =>
 // park on is refused at compile.
 const NamesAPark = Schema.Struct({ node: Schema.String, flow: Schema.optionalKey(Schema.String) });
 
-const fromBefore = (found: PhaseRecord) =>
+export const fromBefore = (found: PhaseRecord) =>
   !Option.exists(found.data, (data) => Option.isSome(Schema.decodeUnknownOption(NamesAPark)(data)));
 
 // What a park joins: the record its item holds on the park's own phase,
 // which a step of the flow wrote before it parked (plan.propose's proposed,
 // with the plan as a blob), so the park keeps that record's data and blobs
-// beside its own and its phase's labels stay; or this park's own record, on
-// a run that took the park up and parks again, which it keeps as it is.
-// None for any other record, which the park writes over in its round.
+// beside its own and its phase's labels stay, but not when it began, since
+// the park's wait begins now; or this park's own record in the same round,
+// on a run that took the park up and parks again, which it keeps as it is.
+// None for any other record, which the park writes over in its round: its
+// own from an earlier round included, so a repeat that parks again in a
+// later round records that round, and its rounds run out.
 type Joined = {
   readonly data: { readonly [key: string]: Json };
   readonly blobs: ReadonlyArray<Uint8Array>;
@@ -386,14 +389,38 @@ const isParkOf = (parkStep: { readonly flow: string; readonly node: string }, fo
     (data) => data.node === parkStep.node && data.flow === parkStep.flow,
   );
 
+// The round a park's record was written in, as it carried it: the first
+// for one that carried none.
+const CarriedRound = Schema.Struct({
+  carried: Schema.Struct({ round: Schema.Finite }),
+});
+
+const roundRecorded = (found: PhaseRecord) =>
+  Option.getOrElse(
+    Option.map(
+      Option.flatMap(found.data, Schema.decodeUnknownOption(CarriedRound)),
+      (data) => data.carried.round,
+    ),
+    () => 1,
+  );
+
 const joining = (
   item: string,
-  parkStep: { readonly flow: string; readonly node: string; readonly phase: string },
+  parkStep: {
+    readonly flow: string;
+    readonly node: string;
+    readonly phase: string;
+    readonly round: Option.Option<number>;
+  },
 ) =>
   Effect.gen(function* () {
+    const inRound = Option.getOrElse(parkStep.round, () => 1);
+
     const found = Option.filter(
       yield* Progress.use((progress) => progress.read(item)),
-      (there) => there.phase === parkStep.phase && (fromBefore(there) || isParkOf(parkStep, there)),
+      (there) =>
+        there.phase === parkStep.phase &&
+        (fromBefore(there) || (isParkOf(parkStep, there) && roundRecorded(there) === inRound)),
     );
 
     if (Option.isNone(found)) {
@@ -410,10 +437,13 @@ const joining = (
       }
     }
 
-    return Option.some<Joined>({
-      data: Option.getOrElse(found.value.data, () => ({})),
-      blobs,
-    });
+    // Without its `since`, so the park records its own, now.
+    const { since: _began, ...data } = Option.getOrElse(
+      found.value.data,
+      (): { readonly [key: string]: Json } => ({}),
+    );
+
+    return Option.some<Joined>({ data, blobs });
   }).pipe(
     Effect.mapError(
       (error) =>
@@ -588,9 +618,11 @@ const limitOf = (site: ParkedSite) =>
       })),
   );
 
-// The item `work` as a run takes `found`'s park up: past `within` from the
-// first park on the phase, expired; held, with why, while until says it
-// hasn't settled. An until that fails holds the item, saying so.
+// The item `work` as a run takes `found`'s park up: once until says it
+// settled, at the park's resume node, past `within` too; past `within` from
+// the first park on the phase and still waiting, expired; otherwise held,
+// with why. An until that fails holds the item, saying so, or past within
+// lets it expire.
 const offered = (
   site: ParkedSite,
   found: PhaseRecord,
@@ -612,13 +644,6 @@ const offered = (
 
     const item: WorkItem = { ...work, data: { ...data, park: takenAs } };
 
-    // Past within, as its source offers it: a source holds only what must
-    // wait for a person (a park nobody can say whose), never for the wait,
-    // which is over.
-    if (pastWithin) {
-      return item;
-    }
-
     // One its source holds already, as one whose wait it can't take up yet,
     // or leaves for another persona, whose source reads it there.
     if (Predicate.isString(work.held) || Predicate.isString(work.elsewhere)) {
@@ -634,7 +659,18 @@ const offered = (
       ),
     );
 
+    // Settled, it is taken up as any park is, past within too: the world is
+    // read first, as a recipe's wait read it before it timed out, so a merge
+    // whose CI went red, or a plan answered, while the ticks were late isn't
+    // told it waited too long.
     if (settled.settled) {
+      return { ...work, data: { ...data, park: { ...takenAs, expired: false } } };
+    }
+
+    // Past within and still waiting, as its source offers it: a source holds
+    // only what must wait for a person (a park nobody can say whose), never
+    // for the wait, which is over.
+    if (pastWithin) {
       return item;
     }
 
@@ -651,6 +687,10 @@ export type Parked = {
   readonly expired: boolean;
   // The phase the record is on, for what a source says of it.
   readonly phase: string;
+  // Whether no park of this flow wrote the record (fromBefore): an earlier
+  // version's park, which the item is held for, or a step's record on the
+  // park's phase that a source of the subject offers itself.
+  readonly fromBefore?: boolean;
   // Every record, as the source read them, so it reads them once.
   readonly records: ReadonlyMap<string, PhaseRecord>;
 };
@@ -734,6 +774,7 @@ export const parkedOn = (parks: ReadonlyArray<ParkedSite>, offer: OfferParked) =
             expired: false,
             phase: found.phase,
             records: all,
+            fromBefore: true,
           };
 
           for (const work of Option.toArray(yield* offer(name, parked))) {

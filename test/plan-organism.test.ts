@@ -2,27 +2,30 @@
 // ships, compiles to an ordinary flow file and runs each of its recipe's
 // scenarios as the recipe does, but for the differences named here.
 
-import { DEFAULT_LABELS, Events, Plan, Resume } from "@chernabog/sdk";
+import { Compose, DEFAULT_LABELS, Events, Plan, Resume } from "@chernabog/sdk";
 import { describe, expect } from "bun:test";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import plan from "../packages/recipes/flows/plan.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
+import { documentOf } from "./compose-harness.ts";
 import {
   observe,
   type Observed,
   PLAN,
   PLAN_SCENARIOS,
   PLAN_WORK_ITEM,
-  specWith,
 } from "./compose-scenarios.ts";
 import { effect } from "./effect-test.ts";
 import { organism } from "./organisms.ts";
-import { flowTriggered, ISSUE, repo, runToEnd, summaryOf } from "./sdk-fakes.ts";
+import { flowTriggered, ISSUE, repo, repoFake, runToEnd, summaryOf } from "./sdk-fakes.ts";
 
 // The steps that park, which each form names apart, the intended
 // difference: the recipe's wait on its signals (plan-N-waits, await-…), and
@@ -39,11 +42,15 @@ const parkingApart = (run: Observed): Observed => ({
 // difference. A run's steps are listed once each, in the order they were
 // first taken, so its readings come before the run that took it up claims
 // the spec again; they are compared apart from the order.
-const ANSWER_READ = /^plan-answer-\d+$/;
+const ANSWER_READ = /^plan-answer-(?:read-)?\d+$/;
 
 const readingsApart = (run: Observed) => ({
   run: { ...run, steps: run.steps.filter((step) => !ANSWER_READ.test(step)) },
-  readings: run.steps.filter((step) => ANSWER_READ.test(step)),
+  // The organism's reading is plan-answer-read-<round>, the recipe's
+  // plan-answer-<round>: compared by round.
+  readings: run.steps
+    .filter((step) => ANSWER_READ.test(step))
+    .map((step) => step.replace("plan-answer-read-", "plan-answer-")),
 });
 
 describe("the plan organism runs as the recipe does", () => {
@@ -84,11 +91,13 @@ describe("the plan organism's park on a person's answer", () => {
 
   // A spec whose plan the organism posted and parked on, with its record's
   // wait begun `days` ago.
-  const parkedFor = (days: number) =>
+  const parkedFor = (days: number, personas: ReadonlyArray<string> = ["chernabog-bot"]) =>
     Effect.gen(function* () {
       const flow = (yield* organism("plan")).default;
       const handle = flowHandle(repo, "plan", flow);
-      const fake = specWith(PLAN)();
+      const fake = repoFake("approve", { personas });
+      fake.setLabels(ISSUE, [Plan.LABELS.plan]);
+      fake.plans.push(PLAN);
 
       const parked = yield* runToEnd(handle, fake, PLAN_WORK_ITEM);
 
@@ -167,6 +176,72 @@ describe("the plan organism's park on a person's answer", () => {
     60_000,
   );
 
+  // Past within, the source reads the answer first, as the recipe's wait
+  // read it before it timed out: an answer that came while the ticks were
+  // late is taken up as an answer.
+  effect(
+    "past 14 days, takes up an answer given meanwhile rather than calling it unanswered",
+    () =>
+      Effect.gen(function* () {
+        const { fake, flow, handle } = yield* parkedFor(15);
+        fake.comment("Split the API in two.", "zach");
+
+        const [answered] = yield* flowTriggered(fake, flow).pipe(Effect.orDie);
+
+        expect(Option.map(Resume.takenUp(answered), (park) => park.expired)).toEqual(
+          Option.some(false),
+        );
+
+        const finished = yield* runToEnd(handle, fake, answered);
+
+        expect(summaryOf(finished)).not.toContain("nobody answered");
+        expect(fake.labelsOf(ISSUE)).not.toContain(DEFAULT_LABELS.needsHuman);
+      }),
+    60_000,
+  );
+
+  // Only the persona that parked takes its park up while it waits; another
+  // of the repo's personas leaves it, whoever the spec is assigned to.
+  effect(
+    "is left for the persona that parked by any other",
+    () =>
+      Effect.gen(function* () {
+        const { fake, flow, record } = yield* parkedFor(0, ["chernabog-bot", "zach"]);
+
+        fake.recordPhase(SPEC, `${record.phase}`, {
+          data: { ...Option.getOrThrow(record.data), persona: "zach" },
+          blobs: record.blobs,
+        });
+        fake.comment("Split the API in two.", "zach");
+
+        const [theirs] = yield* flowTriggered(fake, flow).pipe(Effect.orDie);
+
+        expect(theirs.elsewhere).toBe("parked by zach");
+      }),
+    60_000,
+  );
+
+  // plan.propose's record, before the park joins it (or after a spoke was
+  // killed between them), names no park: plan.queued offers the spec, and
+  // the park source neither holds it for a person nor offers it again.
+  effect(
+    "is offered once, by plan.queued, while plan.propose's record has no park on it",
+    () =>
+      Effect.gen(function* () {
+        const flow = (yield* organism("plan")).default;
+        const fake = repoFake("approve");
+        fake.setLabels(ISSUE, [Plan.LABELS.plan]);
+        fake.recordPhase(SPEC, "proposed", { data: { round: 1, plan: "abc", after: 0 } });
+
+        const offered = yield* flowTriggered(fake, flow).pipe(Effect.orDie);
+
+        expect(offered.map((found) => [found.key, Option.fromUndefinedOr(found.held)])).toEqual([
+          [SPEC, Option.none()],
+        ]);
+      }),
+    60_000,
+  );
+
   effect(
     "past 14 days with no answer, hands the spec to a person",
     () =>
@@ -187,5 +262,46 @@ describe("the plan organism's park on a person's answer", () => {
         expect(fake.phases()[SPEC]).toBe("with-person");
       }),
     60_000,
+  );
+});
+
+// The park carries only round: a way round to the next round sets the change
+// comments anew (next: { changes }), so the next round never reads the ones
+// the park was taken up with, and the record stays small. A way round that
+// didn't set them would need them carried.
+describe("what the plan organism's park carries", () => {
+  const planText = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* path.fromFileUrl(new URL("../packages/recipes", import.meta.url));
+
+    return yield* fs.readFileString(path.join(root, "documents", "plan.yaml"));
+  });
+
+  const problemsOf = (source: string) =>
+    Result.match(Compose.generate(documentOf(source)), {
+      onFailure: (problems) => problems.map((problem) => problem.message),
+      onSuccess: () => [],
+    });
+
+  effect("is round alone, since every way round sets the change comments anew", () =>
+    Effect.gen(function* () {
+      const text = yield* planText;
+
+      expect(text).toContain("carry: [round]");
+      expect(problemsOf(text)).toEqual([]);
+    }),
+  );
+
+  effect("is the change comments too, where a way round keeps them", () =>
+    Effect.gen(function* () {
+      const text = yield* planText;
+      const keeping = text.replace("- next: { changes: asked.changes }", "- next: {}");
+
+      expect(keeping).not.toBe(text);
+      expect(problemsOf(keeping)).toContain(
+        "answer and the steps after it read state.changes, from before it, and a run that takes up proposed starts at answer without it: carry it, or read it again after answer",
+      );
+    }),
   );
 });

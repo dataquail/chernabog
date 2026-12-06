@@ -12,10 +12,10 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
-import { IMPLEMENT_SCENARIOS, IMPLEMENT_WORK_ITEM } from "./compose-scenarios.ts";
+import { closing, IMPLEMENT_SCENARIOS, IMPLEMENT_WORK_ITEM } from "./compose-scenarios.ts";
 import { effect } from "./effect-test.ts";
 import { organism } from "./organisms.ts";
-import { flowTriggered, ISSUE, repo, runToEnd, summaryOf } from "./sdk-fakes.ts";
+import { type Fake, flowTriggered, ISSUE, repo, runToEnd, summaryOf } from "./sdk-fakes.ts";
 
 const ISSUE_ITEM = `issue-${ISSUE}`;
 
@@ -103,6 +103,113 @@ describe("the implement organism's park on an adopted draft", () => {
             (found) => found.key === ISSUE_ITEM,
           ),
         ).toEqual([]);
+      }),
+    60_000,
+  );
+});
+
+// An issue an earlier version of implement left on awaiting-ready, pr.awaitReady's
+// record, which names no park, begun `days` ago and waiting 14.
+const leftBefore = (days: number) =>
+  Effect.gen(function* () {
+    const flow = (yield* organism("implement")).default;
+    const handle = flowHandle(repo, "implement", flow);
+    const fake = adoptedDraft.setup();
+    // Its claim took the queue's label off, as an earlier run's did.
+    fake.setLabels(ISSUE, []);
+
+    const began = (yield* Clock.currentTimeMillis) - days * 24 * 60 * 60 * 1000;
+
+    fake.recordPhase(ISSUE_ITEM, "awaiting-ready", {
+      data: {
+        since: DateTime.formatIso(DateTime.makeUnsafe(began)),
+        pullRequest: 7,
+        withinMillis: 14 * 24 * 60 * 60 * 1000,
+      },
+    });
+
+    return { fake, flow, handle };
+  });
+
+const readyNow = (fake: Fake) => {
+  fake.authored.draft = false;
+  fake.closing.splice(0, fake.closing.length, closing({ isDraft: false }));
+};
+
+describe("an adopted draft an earlier version waited on", () => {
+  effect(
+    "is left to its author while still a draft, and held for no person",
+    () =>
+      Effect.gen(function* () {
+        const { fake, flow } = yield* leftBefore(1);
+        const offered = yield* flowTriggered(fake, flow).pipe(Effect.orDie);
+
+        expect(offered.filter((found) => found.key === ISSUE_ITEM)).toEqual([]);
+      }),
+    60_000,
+  );
+
+  effect(
+    "starts a run from the top, once, when its author marks it ready",
+    () =>
+      Effect.gen(function* () {
+        const { fake, flow, handle } = yield* leftBefore(1);
+        readyNow(fake);
+
+        const offered = (yield* flowTriggered(fake, flow).pipe(Effect.orDie)).filter(
+          (found) => found.key === ISSUE_ITEM,
+        );
+
+        expect(offered.map((found) => Option.fromUndefinedOr(found.held))).toEqual([Option.none()]);
+        expect(Resume.takenUp(offered[0])).toEqual(Option.none());
+        expect((yield* runToEnd(handle, fake, offered[0])).status).toBe("done");
+      }),
+    60_000,
+  );
+
+  // Past its wait, still a draft: a run starts and parks on it afresh, as
+  // the organism does, its wait beginning then rather than when the old one
+  // began, so it doesn't expire at once.
+  effect(
+    "past its wait, parks afresh, counting from when it parked",
+    () =>
+      Effect.gen(function* () {
+        const { fake, flow, handle } = yield* leftBefore(20);
+
+        const [started] = (yield* flowTriggered(fake, flow).pipe(Effect.orDie)).filter(
+          (found) => found.key === ISSUE_ITEM,
+        );
+
+        expect((yield* runToEnd(handle, fake, started)).status).toBe("ended-at-park");
+
+        const [held] = (yield* flowTriggered(fake, flow).pipe(Effect.orDie)).filter(
+          (found) => found.key === ISSUE_ITEM,
+        );
+
+        expect(Option.map(Resume.takenUp(held), (park) => park.expired)).toEqual(
+          Option.some(false),
+        );
+        expect(held.held).toBe("waits on its author to mark #7 ready for review");
+      }),
+    60_000,
+  );
+});
+
+// A draft its author closes waits on nobody: the park is taken up, and the
+// run finds the pull request closed.
+describe("the implement organism's park on a draft its author closed", () => {
+  effect(
+    "is taken up, not held",
+    () =>
+      Effect.gen(function* () {
+        const { fake, flow } = yield* parkedFor(0);
+        fake.states.pull = "closed";
+
+        const offered = (yield* flowTriggered(fake, flow).pipe(Effect.orDie)).filter(
+          (found) => found.key === ISSUE_ITEM,
+        );
+
+        expect(offered.map((found) => Option.fromUndefinedOr(found.held))).toEqual([Option.none()]);
       }),
     60_000,
   );

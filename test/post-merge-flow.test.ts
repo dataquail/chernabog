@@ -23,7 +23,10 @@ import {
   summaryOf,
 } from "./sdk-fakes.ts";
 
-// The post-merge organism (ADR 25), which the recipe ships as.
+// The post-merge organism (ADR 25). The TypeScript recipe still ships
+// beside it until the recipes ship as organisms (#879), which removes it;
+// post-merge-organism.test.ts runs every scenario through both, so these
+// test the organism alone.
 const postMerge = organismFlow("post-merge");
 
 const watching = Effect.map(postMerge, (flow) => flowHandle(repo, "post-merge", flow));

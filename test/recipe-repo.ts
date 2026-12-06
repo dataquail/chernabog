@@ -74,6 +74,24 @@ export const REGISTRY: FakeRegistry = {
       files: { "flows/deploy.ts": "deploy\n", "documents/tuned.yaml": "flow: tuned\n" },
     },
   },
+  // A recipe whose document isn't named for it, and brings a prompt: tuned
+  // compiles to flows/acme-tuned.ts.
+  "@acme/organisms": {
+    "1.0.0": {
+      sdkRange: "^0.6.0",
+      recipes: {
+        tuned: {
+          description: "Deploys, tuned",
+          document: "documents/acme-tuned.yaml",
+          prompts: ["prompts/acme-tuned.md"],
+        },
+      },
+      files: {
+        "documents/acme-tuned.yaml": "flow: acme-tuned\n",
+        "prompts/acme-tuned.md": "tuned prompt\n",
+      },
+    },
+  },
 };
 
 // A package.json's text.
