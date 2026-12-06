@@ -19,8 +19,9 @@ concurrency: 1
 trigger:
   - use: plan.queued
 # What each error the steps raise means for this flow (ADR 25, decision 2):
-# once the spec is claimed, anything that stops the run hands it to a person,
-# rather than leaving it claimed with nobody working on it.
+# once the spec is claimed, a failure hands it to a person, rather than
+# leaving it claimed with nobody working on it; a spec that is gone, or that
+# a step skips, ends with nothing to do.
 failure: { NeedsHuman: person, NotFound: skip, PersonTold: told, Skip: skip, StepFailed: person }
 steps:
   - id: claim
@@ -57,7 +58,7 @@ steps:
                 - park: proposed
                   until: { use: plan.answerSettled, in: { issue: trigger.issue, round: round } }
                   within: 14 days
-                  carry: [round, state.changes]
+                  carry: [round]
                   resume: answer
                   expired:
                     - id: unanswered

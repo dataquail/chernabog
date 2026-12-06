@@ -152,11 +152,17 @@ describe("the resolve-conflicts organism's park on CI", () => {
           data: { ...Option.getOrThrow(record.data), since },
         });
 
-        const [late] = (yield* flowTriggered(fake, flow, { ciTimeout: "2 hours" }).pipe(
-          Effect.orDie,
-        )).filter((found) => Option.isSome(Resume.takenUp(found)));
+        // Offered to its author whoever review requests route the flow to,
+        // as pr.conflicting offers a conflict, so its late hand-off runs.
+        fake.people.requested = [];
+
+        const [late] = (yield* flowTriggered(fake, flow, {
+          ciTimeout: "2 hours",
+          reviewRequested: "@me",
+        }).pipe(Effect.orDie)).filter((found) => Option.isSome(Resume.takenUp(found)));
 
         expect(late.key).toBe(RESOLVE_CONFLICTS_WORK_ITEM.key);
+        expect(late.elsewhere).toBeUndefined();
         expect(Option.map(Resume.takenUp(late), (park) => park.expired)).toEqual(Option.some(true));
 
         const finished = yield* runToEnd(handle, fake, late);
@@ -216,6 +222,83 @@ describe("the resolve-conflicts organism, taking its park up", () => {
 
         expect(run.status).toBe("done");
         expect(fake.git.pushes).toBe(1);
+
+        const record = Option.getOrThrow(Option.fromUndefinedOr(fake.records().get(`pr-${PULL}`)));
+
+        expect(String(record.phase)).toBe("merge-held");
+        expect(Option.map(record.data, (data) => data.key)).toEqual(Option.some("pr-7-approved"));
+      }),
+    60_000,
+  );
+
+  effect(
+    "keeps the review of the record it parks over once, and puts it back",
+    () =>
+      Effect.gen(function* () {
+        const flow = (yield* organism("resolve-conflicts")).default;
+        const handle = flowHandle(repo, "resolve-conflicts", flow);
+        const fake = conflicting();
+        fake.recordReview({ sha: HEAD, round: 1, verdict: "approve" }, "merge-held");
+        fake.merge.afterPush = Option.some({ state: "pending", waitingOn: ["test"] });
+
+        expect((yield* runToEnd(handle, fake, RESOLVE_CONFLICTS_WORK_ITEM)).status).toBe(
+          "ended-at-park",
+        );
+
+        const parked = Option.getOrThrow(Option.fromUndefinedOr(fake.records().get(`pr-${PULL}`)));
+        const data = Option.getOrThrow(parked.data);
+
+        // The park's record carries the review itself; what it kept of the
+        // record it parked over doesn't hold it again.
+        expect(data.review).toMatchObject({ round: 1, verdict: "approve" });
+        expect(data.carried).toMatchObject({
+          over: { $record: { phase: "merge-held", data: "{}" } },
+        });
+
+        fake.merge.ci = { state: "green" };
+
+        const [taken] = (yield* flowTriggered(fake, flow).pipe(Effect.orDie)).filter((found) =>
+          Option.isSome(Resume.takenUp(found)),
+        );
+
+        expect((yield* runToEnd(handle, fake, taken)).status).toBe("done");
+
+        const record = Option.getOrThrow(Option.fromUndefinedOr(fake.records().get(`pr-${PULL}`)));
+
+        expect(String(record.phase)).toBe("merge-held");
+        expect(Option.getOrThrow(record.data).review).toMatchObject({ round: 1 });
+      }),
+    60_000,
+  );
+
+  effect(
+    "a new conflict while it waits parks over the record the park kept, not a person's",
+    () =>
+      Effect.gen(function* () {
+        const flow = (yield* organism("resolve-conflicts")).default;
+        const handle = flowHandle(repo, "resolve-conflicts", flow);
+        const fake = conflicting();
+        fake.recordPhase(`pr-${PULL}`, "merge-held", { data: { key: "pr-7-approved" } });
+        fake.merge.afterPush = Option.some({ state: "pending", waitingOn: ["test"] });
+
+        expect((yield* runToEnd(handle, fake, RESOLVE_CONFLICTS_WORK_ITEM)).status).toBe(
+          "ended-at-park",
+        );
+
+        // The base moved again while CI pended: a new run resolves the new
+        // conflict, and parks over the review phase the first park kept.
+        const again = yield* runToEnd(handle, fake, RESOLVE_CONFLICTS_WORK_ITEM);
+
+        expect(again.status).toBe("ended-at-park");
+        expect(fake.phases()[`pr-${PULL}`]).toBe("awaiting-conflict-ci");
+
+        fake.merge.ci = { state: "green" };
+
+        const [taken] = (yield* flowTriggered(fake, flow).pipe(Effect.orDie)).filter((found) =>
+          Option.isSome(Resume.takenUp(found)),
+        );
+
+        expect((yield* runToEnd(handle, fake, taken)).status).toBe("done");
 
         const record = Option.getOrThrow(Option.fromUndefinedOr(fake.records().get(`pr-${PULL}`)));
 

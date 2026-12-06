@@ -2,7 +2,7 @@
 // GitHub: which of the persona's pull requests it picks up, and how it merges
 // the base in, pushes, waits for CI and asks an approving reviewer again.
 
-import { Claims, DEFAULT_LABELS } from "@chernabog/sdk";
+import { Claims, DEFAULT_LABELS, Implement, Review } from "@chernabog/sdk";
 import { describe, expect } from "bun:test";
 import * as Effect from "effect/Effect";
 
@@ -78,7 +78,9 @@ describe("resolve-conflicts' flow", () => {
 
       expect(flow.concurrency).toBe(1);
       expect(flow.ownWork).toBe(true);
-      expect(flow.gate).toBeDefined();
+      // The review loop's stillValid, and the usage gate implement's runs pass.
+      expect(flow.stillValid).toBe(Review.stillValid);
+      expect(flow.gate).toBe(Implement.gate);
     }),
   );
 });

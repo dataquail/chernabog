@@ -918,6 +918,29 @@ export const LAND_SCENARIOS = scenarios((scenario) => {
     },
   );
 
+  // Checks still running at the App's approval: the merge waits for them
+  // and lands, as the review organisms' does. The organism parks until they
+  // settle.
+  scenario(
+    "when the checks are still pending at approval and then pass",
+    () => {
+      const fake = approvedBy(REVIEWER_APP);
+      fake.merge.ciReads.push({ state: "pending", waitingOn: ["test"] });
+
+      return fake;
+    },
+    "done",
+    // The recipe waits for the checks in its run; the organism parks on
+    // merge-pending, and the run that takes it up finds them passed.
+    { signal: "merge-pending", change: () => {} },
+    // Polls a second apart.
+    { ciTimeout: "4 seconds" },
+    (recipe) => {
+      expect(recipe.merges).toHaveLength(1);
+      expect(recipe.pullLabels).not.toContain(DEFAULT_LABELS.needsHuman);
+    },
+  );
+
   scenario(
     "when the pull request closes before it can land",
     () => {
