@@ -1,0 +1,60 @@
+# Merges an approved pull request when chernabog may: only one labelled
+# auto:ship, not waiting on the layer below it, with its base's CI not red,
+# and with every check a merge makes. It reports which of those stopped it,
+# and decides nothing for the flow: the organism says what a pull request a
+# person merges, a held merge or a conflict means, and parks on a held one.
+molecule: pr.landing
+about: Merges an approved pull request when it ships, isn't waiting on the layer below and its base isn't red, and says which of those stopped it.
+input:
+  pr: PullRequestNumber
+outcomes:
+  unshipped: not labelled auto:ship, so a person merges it
+  stacked: a layer of a stack, waiting on the layer below
+  held: CI on its base is red, so the merge holds
+  conflicts: it conflicts with its base, which resolve-conflicts takes
+  merged: merged
+steps:
+  - id: ships
+    use: pr.ships
+    in: { pr: input.pr }
+    on:
+      unshipped:
+        as: person
+        steps:
+          - return: unshipped
+            with: { summary: person.summary }
+  - id: layer
+    use: pr.waitingOnLayer
+    in: { pr: input.pr }
+    on:
+      stacked:
+        as: below
+        steps:
+          - return: stacked
+            with: { summary: below.summary }
+  - id: base
+    use: pr.baseRed
+    in: { pr: input.pr }
+    on:
+      red:
+        as: red
+        steps:
+          - return: held
+            with: { base: red.base }
+  - id: merge
+    use: pr.merge
+    in: { pr: input.pr }
+    with: { method: squash }
+    on:
+      held:
+        as: turned
+        steps:
+          - return: held
+            with: { base: turned.base }
+      conflicts:
+        as: conflicting
+        steps:
+          - return: conflicts
+            with: { summary: conflicting.summary }
+  - return: merged
+    with: { summary: merge.summary }

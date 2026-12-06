@@ -763,7 +763,8 @@ export const REVIEW_SCENARIOS = scenarios((scenario) => {
     },
     "done",
     {
-      signal: PullRequest.BASE_GREEN,
+      // The recipe's wait on its own signal; the organism's park on its phase.
+      signal: [PullRequest.BASE_GREEN, "merge-held"],
       change: (fake) => {
         fake.merge.baseCi = Option.some({ state: "green" });
       },
@@ -998,7 +999,8 @@ export const RE_REVIEW_SCENARIOS = scenarios((scenario) => {
     },
     "done",
     {
-      signal: PullRequest.BASE_GREEN,
+      // The recipe's wait on its own signal; the organism's park on its phase.
+      signal: [PullRequest.BASE_GREEN, "merge-held"],
       change: (fake) => {
         fake.merge.baseCi = Option.some({ state: "green" });
       },

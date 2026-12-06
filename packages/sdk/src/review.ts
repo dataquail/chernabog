@@ -108,6 +108,38 @@ export const reviewItem = (pull: PullRequest, key: string): WorkItem => ({
 export const routed = (pull: PullRequest, item: WorkItem) =>
   Routing.route(item, { assignees: pull.assignees, reviewers: pull.requestedReviewers });
 
+// The pull request a record names (`pr-7`), if it names one.
+const pullRequestNamed = (name: string) =>
+  Option.map(Option.fromNullOr(/^pr-(\d+)$/.exec(name)), (found) => Number(found[1]));
+
+// For a flow document on a pull request whose organism parked (ADR 25,
+// decision 11): the open pull request its record `name` is kept for, as the
+// work item of the run that parked, by its `key` (a re-review's is
+// `pr-7-review-2`, not the record's), routed. None for one closed or gone.
+export const parkedPullRequest = (name: string, key: Option.Option<string>) =>
+  Effect.gen(function* () {
+    for (const number of Option.toArray(pullRequestNamed(name))) {
+      const pull = yield* GitHub.use((github) => github.pullRequest(number)).pipe(
+        Effect.asSome,
+        Effect.catchTag("NotFound", () => Effect.succeedNone),
+      );
+
+      for (const open of Option.toArray(Option.filter(pull, (found) => found.state === "open"))) {
+        return Option.some(
+          yield* routed(
+            open,
+            reviewItem(
+              open,
+              Option.getOrElse(key, () => name),
+            ),
+          ),
+        );
+      }
+    }
+
+    return Option.none<WorkItem>();
+  });
+
 // Whether a run of another flow owns the pull request, by its claim ref; the standalone flows leave it alone.
 export const ownedByARun = (pull: PullRequest) =>
   PullRequestSteps.owner(pull.number).pipe(Effect.map(Option.isSome));

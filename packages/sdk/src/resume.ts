@@ -19,6 +19,7 @@ import {
   NeedsHuman,
   type PhaseRecord,
   type ReportedError,
+  Run,
   Skip,
   StepFailed,
   type TriggerServices,
@@ -308,8 +309,10 @@ export const phaseInRound = (phase: string, inRound: Option.Option<number>) =>
     },
   );
 
-// Records the park on the run's item, with the flow and the node that parked
-// and what it carries, and ends the run there (Phases.park): a park on the
+// Records the park on the run's item, with the flow and the node that parked,
+// the run's work item's key, which its source offers the item again under
+// (a re-review's `pr-7-review-2` on the record `pr-7`), and what it carries,
+// and ends the run there (Phases.park): a park on the
 // phase it already holds keeps its record, so the time since the first park
 // on it runs on. What it carries must fit the record, or the step fails for
 // a person.
@@ -323,7 +326,15 @@ export const park = (parkStep: {
   Effect.gen(function* () {
     const phase = phaseInRound(parkStep.phase, parkStep.round);
     const step = `park-${phase}`;
-    const data = { flow: parkStep.flow, node: parkStep.node, carried: parkStep.carried };
+    const run = yield* Run;
+
+    const data = {
+      flow: parkStep.flow,
+      node: parkStep.node,
+      key: run.item.key,
+      carried: parkStep.carried,
+    };
+
     const item = yield* Phases.RecordedOn;
 
     if (Option.isNone(item)) {
@@ -378,6 +389,7 @@ const ParkData = Schema.Struct({
   since: Schema.String,
   flow: Schema.String,
   node: Schema.String,
+  key: Schema.optionalKey(Schema.String),
   carried: Schema.Record(Schema.String, Schema.Json),
 });
 
@@ -452,12 +464,14 @@ const offered = (
     return { ...item, held: settled.why };
   });
 
-// The items a document's parks left, as its subject offers them, and those
-// an earlier version of the flow parked on their phases, held (fromBefore).
+// The items a document's parks left, as its subject offers them: by the
+// record's name, and the key of the run's work item that parked. Those an
+// earlier version of the flow parked on their phases are held (fromBefore).
 export const parkedOn = (
   parks: ReadonlyArray<ParkedSite>,
   offer: (
     name: string,
+    key: Option.Option<string>,
   ) => Effect.Effect<Option.Option<WorkItem>, FlowError | ReportedError, TriggerServices>,
 ) =>
   Effect.gen(function* () {
@@ -466,7 +480,7 @@ export const parkedOn = (
     for (const [name, found] of yield* Phases.records) {
       for (const site of Option.toArray(parkedAs(parks, found.phase))) {
         for (const data of Option.toArray(parkDataOf(site, found))) {
-          for (const work of Option.toArray(yield* offer(name))) {
+          for (const work of Option.toArray(yield* offer(name, Option.fromUndefinedOr(data.key)))) {
             items.push(yield* offered(site, found, data.carried, work));
           }
         }
@@ -474,7 +488,7 @@ export const parkedOn = (
         // An earlier version's park is held, saying why, so it shows in
         // status rather than being dropped.
         if (fromBefore(found)) {
-          for (const work of Option.toArray(yield* offer(name))) {
+          for (const work of Option.toArray(yield* offer(name, Option.none()))) {
             items.push({ ...work, held: fromBeforeWhy(found.phase) });
           }
         }
