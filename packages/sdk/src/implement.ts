@@ -43,6 +43,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
@@ -926,6 +927,19 @@ export type AuthorSession = {
 };
 
 export const thisRunsSession: AuthorSession = { sessionId: Option.none(), adapter: Option.none() };
+
+// A session a block was given, if it is one: none for none given, and for
+// what a park restores of a session it didn't carry, an empty record (a run
+// parked by an earlier version of a document, which carried less).
+export const givenSession = (session?: AuthorSession): Option.Option<AuthorSession> =>
+  Option.liftPredicate(
+    session,
+    (value): value is AuthorSession =>
+      Predicate.hasProperty(value, "sessionId") &&
+      Option.isOption(value.sessionId) &&
+      Predicate.hasProperty(value, "adapter") &&
+      Option.isOption(value.adapter),
+  );
 
 // The description of a pull request Chernabog opened, between the Closes
 // lines and the footer openPullRequest wrote around it. None for one a person
@@ -2003,14 +2017,18 @@ const openIssue = (number: number) =>
     return Option.filter(issue, (found) => found.state !== "closed");
   });
 
-// The issue a record is on, as work a run may start again, routed by its
-// assignees: none for a record on anything else, or an issue closed or gone.
-// What a document's park offers its item as (Resume.parkedOn).
-export const parkedIssue = (name: string) =>
+// The issue a record is on, as work a run may start again: only the persona
+// that parked it takes it up while its wait lasts, as any park
+// (Resume.routeParked); otherwise routed by its assignees. None for a record
+// on anything else, or an issue closed or gone. What a document's park offers
+// its item as (Resume.parkedOn).
+export const parkedIssue = (name: string, parked: Resume.Parked) =>
   Effect.gen(function* () {
     for (const number of Option.toArray(issueNamed(name))) {
       for (const issue of Option.toArray(yield* openIssue(number))) {
-        return Option.some(yield* routed(issue, issueItem(issue)));
+        const item = issueItem(issue);
+
+        return Option.some(yield* Resume.routeParked(item, parked, routed(issue, item)));
       }
     }
 
