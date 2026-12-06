@@ -4,7 +4,14 @@
 // and asking the reviewer again. A run owns the pull request throughout, by
 // its subject, so resolve-conflicts doesn't merge into the branch under it.
 
-import { NeedsHuman, NothingCommitted, reportAs, type WorkItem } from "@chernabog/core";
+import {
+  activity,
+  GitHub,
+  NeedsHuman,
+  NothingCommitted,
+  reportAs,
+  type WorkItem,
+} from "@chernabog/core";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -165,6 +172,74 @@ export const addressReviewBlocks = {
     },
     mustRoute: ["decline"],
     contributes: { settings: Settings.Rules.fields },
+  }),
+
+  // It finds the author's session itself, in the round, so a run that takes
+  // the pull request up after a park on CI carries none.
+  "author.fixCi": defineAtom({
+    name: "author.fixCi",
+    about:
+      "Has the author's session fix red CI in the worktree, and pushes the fix, in steps of the round's own that carry the review's round (fix-ci-1#review-2): ci.fix, in the session author.session finds, read again in the round so nothing is carried across a park.",
+    inputKinds: {
+      pr: "PullRequestNumber",
+      round: "the round of the loop",
+      failedChecks: "from ci.read's red",
+      worktree: "WorktreePath",
+      branch: "BranchName: the pull request's, trigger.branch",
+      base: "Option<BaseBranch>: trigger.base",
+      reviewRound: "the review's round, from review.changesAsked, which its steps carry",
+    },
+    outputKinds: "nothing",
+    outcomeKinds: {},
+    stepNames: ["fix-ci"],
+    // It waits on the agent's fix and pushes it, which CI then reads again,
+    // so a loop through it doesn't spin.
+    waits: true,
+    inputs: {
+      pr: "required",
+      round: "required",
+      failedChecks: "required",
+      worktree: "required",
+      branch: "required",
+      base: "required",
+      reviewRound: "required",
+    },
+    run: (input: {
+      readonly pr: PullRequestNumber;
+      readonly round: number;
+      readonly failedChecks: ReadonlyArray<string>;
+      readonly worktree: WorktreePath;
+      readonly branch: BranchName;
+      readonly base: Option.Option<BaseBranch>;
+      readonly reviewRound: number;
+    }) =>
+      Effect.gen(function* () {
+        const review = `review-${input.reviewRound}`;
+
+        const author = yield* Review.authorSessionIn(
+          input.pr,
+          `find-author-ci-${input.round}#${review}`,
+        );
+
+        return yield* Implement.fixCi(
+          input.pr,
+          input.round,
+          input.failedChecks,
+          input.worktree,
+          {
+            sessionId: Option.some(author.sessionId),
+            adapter: Option.some(author.adapter),
+            withPerson: author.withPerson === true,
+            branch: input.branch,
+            ...onBase(input.base),
+          },
+          { id: review },
+        );
+      }),
+    raises: ["NeedsHuman", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
+    contributes: {},
+    outcomes: {},
+    mustRoute: [],
   }),
 
   "author.dispute": defineAtom({
@@ -395,6 +470,72 @@ export const addressReviewBlocks = {
     outcomes: {},
     mustRoute: [],
     contributes: { settings: Settings.Ci.fields },
+  }),
+
+  // review.askAgain in two, for an organism that parks on its fix's CI (ADR
+  // 25, decision 11): what the author said goes on the pull request as soon as
+  // the fix is pushed, while the run has it, and the reviewer is asked again
+  // once CI is through, from what a park carries alone.
+  "review.sayAddressed": defineAtom({
+    name: "review.sayAddressed",
+    about:
+      'Comments "Addressed review N:" with what changed, once the fix is pushed. Follow it, once CI is through, with review.askReviewerAgain.',
+    inputKinds: {
+      pr: "PullRequestNumber",
+      round: "the review's round, from review.changesAsked",
+      summary: "what changed, from author.address",
+      pushed: "Pushed: from author.push",
+    },
+    outputKinds: "nothing",
+    outcomeKinds: {},
+    stepNames: ["say-addressed"],
+    inputs: { pr: "required", round: "required", summary: "required", pushed: "required" },
+    run: (input: {
+      readonly pr: PullRequestNumber;
+      readonly round: number;
+      readonly summary: string;
+      readonly pushed: Pushed;
+    }) =>
+      activity(
+        `say-addressed-${input.round}`,
+        GitHub.use((github) =>
+          github.comment(input.pr, `Addressed review ${input.round}: ${input.summary}`),
+        ),
+      ),
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    outcomes: {},
+    mustRoute: [],
+    contributes: {},
+  }),
+
+  "review.askReviewerAgain": defineAtom({
+    name: "review.askReviewerAgain",
+    about:
+      "Asks the reviewer who requested the changes, trigger.reviewer, to review again, which starts their re-review, and records review-asked-again. Its output is a summary, for end's summary.",
+    inputKinds: {
+      pr: "PullRequestNumber",
+      round: "the review's round, from review.changesAsked",
+      reviewer: "the login that requested the changes, trigger.reviewer",
+    },
+    outputKinds: "a summary, for `end`'s summary",
+    outcomeKinds: {},
+    stepNames: ["ask-again"],
+    inputs: { pr: "required", round: "required", reviewer: "required" },
+    run: (input: {
+      readonly pr: PullRequestNumber;
+      readonly round: number;
+      readonly reviewer: string;
+    }) =>
+      Review.askReviewerAgain(input.pr, input.round, input.reviewer).pipe(
+        Effect.as(
+          `#${input.pr}: addressed review ${input.round}; asked ${input.reviewer} to review again`,
+        ),
+      ),
+    raises: ["NeedsHuman", "PullRequestClosed", "Skip", "StepFailed"],
+    outcomes: {},
+    mustRoute: [],
+    records: [{ item: "pull-request", phase: PHASES.pullRequest.reviewAskedAgain }],
+    contributes: { settings: Settings.Reviewers.fields },
   }),
 
   "review.askAgain": defineAtom({

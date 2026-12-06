@@ -4,6 +4,7 @@
 // but for the differences each scenario names.
 
 import {
+  Claims,
   type Compose,
   DEFAULT_LABELS,
   type Flow,
@@ -23,10 +24,15 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import YAML from "yaml";
 
+import addressReview from "../packages/recipes/flows/address-review.ts";
 import reReview from "../packages/recipes/flows/re-review.ts";
 import review from "../packages/recipes/flows/review.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import {
+  ADDRESS_REVIEW_LAYER_SCENARIOS,
+  ADDRESS_REVIEW_LAYER_WORK_ITEM,
+  ADDRESS_REVIEW_SCENARIOS,
+  ADDRESS_REVIEW_WORK_ITEM,
   observe,
   type Observed,
   RE_REVIEW_SCENARIOS,
@@ -111,11 +117,39 @@ const parkingApart = (run: Observed): Observed => ({
   waitedInRun: false,
 });
 
+// address-review's intended differences from its recipe, apart from how it
+// parks: the organism's own read of CI is named by its round alone (`ci-1-1`,
+// the recipe's `ci-1-1#review-1`), and it says what changed as soon as the fix
+// is pushed (`say-addressed-1`), since a run that takes the pull request up
+// after CI has only what the park carries, so it says so on a pull request
+// that then goes to a person too.
+const ADDRESSED = /^Addressed review \d+:/;
+
+const outOfReview = (step: string) => step.replace(/#review-\d+$/, "");
+
+// Steps only the organism takes: it says what changed once the fix is pushed,
+// and a CI fix finds the author's session again in its round.
+const OWN_STEP = /^(say-addressed-\d+|find-author-ci-\d+#review-\d+)$/;
+
+const addressApart = (run: Observed, recipe: Observed): Observed => ({
+  ...run,
+  steps: run.steps.filter((step) => !OWN_STEP.test(step)).map(outOfReview),
+  agentSteps: run.agentSteps.map(outOfReview),
+  comments: Option.match(
+    Option.liftPredicate(recipe.comments, (said) => said.some((body) => ADDRESSED.test(body))),
+    {
+      onNone: () => run.comments.filter((body) => !ADDRESSED.test(body)),
+      onSome: () => run.comments,
+    },
+  ),
+});
+
 const runsAsTheRecipe = (
   name: string,
   recipe: Flow,
   scenario: Scenario,
   work: typeof REVIEW_WORK_ITEM,
+  apart: (run: Observed, recipe: Observed) => Observed = (run) => run,
 ) =>
   Effect.gen(function* () {
     const flow = (yield* organism(name)).default;
@@ -125,7 +159,9 @@ const runsAsTheRecipe = (
 
     expect(fromRecipe.status).toBe(ends);
     did(fromRecipe);
-    expect(parkingApart(fromOrganism)).toEqual(parkingApart(fromRecipe));
+    expect(parkingApart(apart(fromOrganism, fromRecipe))).toEqual(
+      parkingApart(apart(fromRecipe, fromRecipe)),
+    );
 
     return { fromRecipe, fromOrganism };
   });
@@ -331,6 +367,132 @@ describe("the re-review organism's held merge", () => {
         expect(Option.map(Resume.takenUp(again), (park) => park.phase)).toEqual(
           Option.some("merge-held"),
         );
+      }),
+    60_000,
+  );
+});
+
+describe("the address-review organism runs as the recipe does", () => {
+  for (const scenario of ADDRESS_REVIEW_SCENARIOS) {
+    effect(
+      scenario.title,
+      () =>
+        runsAsTheRecipe(
+          "address-review",
+          addressReview,
+          scenario,
+          ADDRESS_REVIEW_WORK_ITEM,
+          addressApart,
+        ),
+      60_000,
+    );
+  }
+
+  for (const scenario of ADDRESS_REVIEW_LAYER_SCENARIOS) {
+    effect(
+      scenario.title,
+      () =>
+        runsAsTheRecipe(
+          "address-review",
+          addressReview,
+          scenario,
+          ADDRESS_REVIEW_LAYER_WORK_ITEM,
+          addressApart,
+        ),
+      60_000,
+    );
+  }
+});
+
+describe("the address-review organism's wait for its fix's CI", () => {
+  const greenFix = Option.getOrThrow(
+    Arr.findFirst(ADDRESS_REVIEW_SCENARIOS, (each) => each.title.includes("CI is green")),
+  );
+
+  // The fix pushed while CI runs on it.
+  const pending = () => {
+    const fake = greenFix.setup();
+    fake.merge.ci = { state: "pending", waitingOn: ["test"] };
+
+    return fake;
+  };
+
+  effect(
+    "parks on the pull request's record, and a new run asks the reviewer again once CI is green",
+    () =>
+      Effect.gen(function* () {
+        const flow = (yield* organism("address-review")).default;
+
+        const run = yield* observe(flow, "address-review", pending, ADDRESS_REVIEW_WORK_ITEM, {
+          signal: "awaiting-fix-ci",
+          change: (fake) => {
+            fake.merge.ci = { state: "green" };
+          },
+        });
+
+        expect(run.status).toBe("done");
+        expect(run.summary).toBe(`#${PULL}: addressed review 1; asked data-quail to review again`);
+        expect(run.steps).toContain("ask-again-1");
+        expect(run.pushes).toBe(2);
+        expect(run.comments.filter((body) => body.startsWith("Addressed review 1:"))).toHaveLength(
+          1,
+        );
+      }),
+    60_000,
+  );
+
+  effect(
+    "carries only the rounds, and is taken up only by a run that holds the pull request's claim",
+    () =>
+      Effect.gen(function* () {
+        const flow = (yield* organism("address-review")).default;
+        const handle = flowHandle(repo, "address-review", flow);
+        const fake = pending();
+
+        const parked = yield* runToEnd(handle, fake, ADDRESS_REVIEW_WORK_ITEM);
+
+        expect(parked.status).toBe("ended-at-park");
+        expect(fake.phases()[`pr-${PULL}`]).toBe("awaiting-fix-ci");
+        expect(Object.keys(fake.phases())).not.toContain(ADDRESS_REVIEW_WORK_ITEM.key);
+
+        const data = Option.getOrThrow(
+          Option.flatMap(
+            Option.fromUndefinedOr(fake.records().get(`pr-${PULL}`)),
+            (found) => found.data,
+          ),
+        );
+
+        expect(data).toMatchObject({
+          flow: "address-review",
+          key: ADDRESS_REVIEW_WORK_ITEM.key,
+          carried: { round: 1, "asked.round": 1 },
+        });
+        // Well under the 4 KB a record's data may hold.
+        const encoded = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(data);
+
+        expect(encoded.length).toBeLessThan(1024);
+        // The claim lasts the run that parked (ADR 25, decision 13).
+        expect(fake.refs.has(Claims.refFor(Claims.pullRequest(PULL)))).toBe(false);
+
+        fake.merge.ci = { state: "green" };
+
+        const [again] = yield* parkedItems(fake, flow);
+
+        expect(again.key).toBe(ADDRESS_REVIEW_WORK_ITEM.key);
+        expect(Option.map(Resume.takenUp(again), (park) => park.phase)).toEqual(
+          Option.some("awaiting-fix-ci"),
+        );
+
+        // Another run takes the pull request after the item was offered: the
+        // run that takes the park up claims the pull request, pr-7, not its
+        // work item's key, so it finds the claim taken and does nothing.
+        fake.refs.set(Claims.refFor(Claims.pullRequest(PULL)), "held0000");
+
+        const lost = yield* runToEnd(handle, fake, again);
+
+        expect(lost.status).toBe("skipped");
+        expect(fake.phases()[`pr-${PULL}`]).toBe("awaiting-fix-ci");
+        expect(fake.git.pushes).toBe(2);
       }),
     60_000,
   );

@@ -1383,6 +1383,53 @@ const fixAwaitingCi = (pull: PullRequest, found: PhaseRecord, round: number) =>
     );
   });
 
+// For an address-review organism that parked on its fix's CI (ADR 25,
+// decision 11): the pull request its record `name` is kept for, as the work
+// item of the run that parked, by its `key`, while the review the fix
+// answers is still the latest decisive one (fixWaits). An approval of the
+// fix since moves the record to approved, as fixAwaitingCi does; anything
+// else, or one another run owns, offers nothing.
+export const parkedFix = (name: string, key: Option.Option<string>) =>
+  Effect.gen(function* () {
+    for (const number of Option.toArray(pullRequestNamed(name))) {
+      const pull = yield* GitHub.use((github) => github.pullRequest(number)).pipe(
+        Effect.asSome,
+        Effect.catchTag("NotFound", () => Effect.succeedNone),
+      );
+
+      for (const open of Option.toArray(Option.filter(pull, (found) => found.state === "open"))) {
+        if (yield* ownedByARun(open)) {
+          return Option.none<WorkItem>();
+        }
+
+        const waits = fixWaits(open, Arr.last(yield* decisiveReviews(number)));
+
+        if (waits.kind === "approved") {
+          const found = yield* Phases.current(name);
+
+          yield* Phases.reconcile(name, found, P.approved, observer("review.approved"));
+        }
+
+        if (waits.kind !== "resume") {
+          return Option.none<WorkItem>();
+        }
+
+        return Option.some(
+          yield* routed(
+            open,
+            addressItem(
+              open,
+              waits.review,
+              Option.getOrElse(key, () => name),
+            ),
+          ),
+        );
+      }
+    }
+
+    return Option.none<WorkItem>();
+  });
+
 // Pull requests this persona wrote whose fix for a review a CI job pushed,
 // and ended the job while its CI ran (their record is awaitingCi), as work
 // items that resume that wait: held while the checks are pending, and free to
@@ -1433,8 +1480,12 @@ export const findAuthorSession = (pullRequest: number, purpose: string) =>
   });
 
 // The author's session, from the issue's record; a fresh one if there is none.
-export const authorSession = (pullRequest: number) =>
-  activity("find-author", findAuthorSession(pullRequest, "address-review"), SessionMarker);
+// The author's session, in a step of the caller's naming, as a CI fix finds
+// it again in its round.
+export const authorSessionIn = (pullRequest: number, step: string) =>
+  activity(step, findAuthorSession(pullRequest, "address-review"), SessionMarker);
+
+export const authorSession = (pullRequest: number) => authorSessionIn(pullRequest, "find-author");
 
 // The author's worktree on the pull request's branch, brought up to date.
 export const prepareAuthorWorktree = (headRef: string) =>
@@ -1558,6 +1609,21 @@ export const askAgain = (pullRequest: number, round: number, reviewer: string, s
   activity(
     `ask-again-${round}`,
     requestAgain(pullRequest, reviewer, `Addressed review ${round}: ${summary}`),
+  );
+
+// Asks the reviewer who requested the changes to review again, and records
+// review-asked-again, saying nothing: review.sayAddressed said what changed
+// when the fix was pushed.
+export const askReviewerAgain = (pullRequest: number, round: number, reviewer: string) =>
+  activity(
+    `ask-again-${round}`,
+    Effect.gen(function* () {
+      yield* askReviewer(pullRequest, reviewer);
+      yield* Phases.record(
+        Phases.pullRequestItem(pullRequest),
+        Phases.PHASES.pullRequest.reviewAskedAgain,
+      );
+    }),
   );
 
 // After resolve-conflicts merged the base in: when the pull request's latest

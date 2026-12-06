@@ -1420,7 +1420,11 @@ type ParkedItem = (
   key: Option.Option<string>,
 ) => Effect.Effect<Option.Option<WorkItem>, FlowError | ReportedError, TriggerServices>;
 
-export const parkingSubjects: ReadonlyArray<SubjectName> = ["issue", "pull-request"];
+export const parkingSubjects: ReadonlyArray<SubjectName> = [
+  "issue",
+  "pull-request",
+  "changes-asked",
+];
 
 const parkedItemOf =
   (subject: SubjectName): ParkedItem =>
@@ -1431,6 +1435,10 @@ const parkedItemOf =
 
     if (subject === "pull-request") {
       return Review.parkedPullRequest(name, key).pipe(reportAs("trigger"));
+    }
+
+    if (subject === "changes-asked") {
+      return Review.parkedFix(name, key).pipe(reportAs("trigger"));
     }
 
     return Effect.succeedNone;
