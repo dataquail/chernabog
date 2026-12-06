@@ -30,8 +30,6 @@ A repo chooses, flow by flow, who owns each one:
 ```yaml
 # .chernabog/config.yaml
 flows:
-  review:
-    from: "@chernabog/recipes/review"
   deploy:
     from: "@acme/chernabog-recipes/deploy"
 ```
@@ -55,8 +53,8 @@ Later, in a repo that's already set up:
 ```bash
 chernabog recipes list                       # each installed package's recipes: ✓ copied, → imported
 chernabog recipes add human-initiated        # copy one more; with none named, asks which
-chernabog recipes add --import review        # import one instead
 chernabog recipes add @acme/chernabog-recipes/deploy
+chernabog recipes add --import @acme/chernabog-recipes/deploy   # import a TypeScript one instead
 ```
 
 Copying writes the recipe's document, or its flow, and the prompts it renders when the repo doesn't have them, then compiles the documents. It never overwrites a file: a flow already there under the recipe's name is kept, an organism's document isn't copied beside it to compile over it, and the command says so. It also records, in `.chernabog/package.json` under `chernabog.copied`, which package and version each file came from.
@@ -92,7 +90,7 @@ An imported flow needs no update of its own: it runs whatever version of the pac
 
 ### A repo baked before recipes were packages
 
-Before `@chernabog/recipes`, the binary baked the recipes itself, so such a repo's `.chernabog/` has no recipe package installed, and `recipes diff`, `update` and `upgrade` can't tell its flows from hand-written ones; `diff` and `upgrade` say so. Run `chernabog init` once in its checkout. It installs `@chernabog/recipes` in `.chernabog/` and overwrites nothing; when it asks which recipes to copy, pick none. Then `chernabog recipes diff` compares each baked flow with the version installed, which shows what the recipes changed since, such as [claim refs](/chernabog/flows/sdk/#claims) let go with `Claims.releasing` in `implement` and `human-initiated`. Bring those changes over by hand: `recipes update` keeps a file with no recorded version as it is and records it as from the version installed, its differences counted as your edits. Commit `.chernabog/`, `bun.lock` included, merge it, and `chernabog trust` the repo.
+Before `@chernabog/recipes`, the binary baked the recipes itself, so such a repo's `.chernabog/` has no recipe package installed, and `recipes diff`, `update` and `upgrade` can't tell its flows from hand-written ones; `diff` and `upgrade` say so. Its flows are TypeScript, and the recipes are organisms now, so there is nothing to compare them with: they keep running as the repo's own. Run `chernabog init` once in its checkout. It installs `@chernabog/recipes` in `.chernabog/` and overwrites nothing; when it asks which recipes to copy, pick none. Then move each flow to its organism as [Moving from the TypeScript recipes](#moving-from-the-typescript-recipes) says, when you choose to. Commit `.chernabog/`, `bun.lock` included, merge it, and `chernabog trust` the repo.
 
 ## Overriding a prompt of an imported flow
 
