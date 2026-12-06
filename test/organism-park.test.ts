@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
+import { Pushed } from "../packages/sdk/src/block.ts";
 import { mayStart } from "../src/modules/runs/domain/run/work-item.value-object.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { compileErrors, documentOf, generated, loadFlow, willCompile } from "./compose-harness.ts";
@@ -381,6 +382,16 @@ describe("what a park may carry", () => {
       withPerson: false,
     });
     expect(Resume.restore(taken, "round")).toBe(2);
+  });
+
+  // conflict.askApproverAgain requires the push's proof after the park on
+  // the merge's CI: resolve-conflicts carries checked.pushed.
+  test("and a block's proof that a push came before the park", () => {
+    const carried = Resume.carry({ pushed: new Pushed({}) });
+    const taken = Option.some({ phase: "awaiting-conflict-ci", carried, expired: false });
+
+    // It reads back as its tag alone, which is all the block it proves to asks.
+    expect(Resume.restore(taken, "pushed")).toEqual({ ...new Pushed({}) });
   });
 
   test("but no record with a field local to the run, such as a worktree", () => {
