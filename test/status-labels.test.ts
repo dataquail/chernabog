@@ -24,8 +24,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import implement from "../packages/recipes/flows/implement.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
+import implement from "./compiled-organisms/implement.ts";
 import { effect } from "./effect-test.ts";
 import { type Fake, ISSUE, item, makeFake, onFake, PULL, repo, runToEnd } from "./sdk-fakes.ts";
 

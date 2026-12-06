@@ -899,6 +899,8 @@ export const sayHeld = (pullRequest: number, base: string) =>
 // For a park's until: whether the pull request's merge may go on, its base no
 // longer red, or why it still holds. One closed or merged meanwhile has
 // nothing to hold for: the run that takes it up finds so.
+// A pull request that is gone has nothing left to hold, so its merge may go
+// on as a closed one's does: a park's until fails only with a flow's outcomes.
 export const baseSettled = (pullRequest: number) =>
   Effect.gen(function* () {
     const pull = yield* (yield* GitHub).pullRequest(pullRequest);
@@ -914,7 +916,7 @@ export const baseSettled = (pullRequest: number) =>
         why: `holds the merge of #${pullRequest}: ${red}`,
       }),
     });
-  });
+  }).pipe(Effect.catchTag("NotFound", () => Effect.succeed({ settled: true, why: "" })));
 
 // What one merge came to: merged, or held for the base, which turned red
 // after the last look at it.

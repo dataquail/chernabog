@@ -12,8 +12,8 @@
 # A person starts each run, so nothing would take a park up: the run waits
 # for CI in itself, as long as the team's ciTimeout but never past an hour,
 # well inside a spoke's phase bound, and then goes to a person. It has no
-# trigger, so nothing starts it on a schedule. A repo copies it into
-# .chernabog/documents/.
+# trigger, so nothing starts it on a schedule. It is a recipe: a repo copies it
+# into .chernabog/documents/ and compiles it.
 flow: human-initiated
 subject: issue
 start: true

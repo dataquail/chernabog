@@ -32,11 +32,11 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import type * as Scope from "effect/Scope";
 
-import addressReview from "../../../packages/recipes/flows/address-review.ts";
-import implement from "../../../packages/recipes/flows/implement.ts";
-import reReview from "../../../packages/recipes/flows/re-review.ts";
-import review from "../../../packages/recipes/flows/review.ts";
 import { flowHandle } from "../../../src/modules/runs/infrastructure/runtime/engine.ts";
+import addressReview from "../../compiled-organisms/address-review.ts";
+import implement from "../../compiled-organisms/implement.ts";
+import reReview from "../../compiled-organisms/re-review.ts";
+import review from "../../compiled-organisms/review.ts";
 import {
   type EngineRun,
   type Fake,

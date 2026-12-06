@@ -21,7 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import implement from "../packages/recipes/flows/implement.ts";
+import implement from "./copied-recipes/implement.ts";
 import { effect } from "./effect-test.ts";
 import { type Fake, flowTriggered, ISSUE, item, makeFake, onFake, triggered } from "./sdk-fakes.ts";
 

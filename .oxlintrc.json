@@ -37,7 +37,9 @@
     // every tsconfig, so the type-aware rules can only read them as untyped.
     "stryker/**",
     "tools/stryker/**",
-    "src/platform/effect-modules.ts"
+    "src/platform/effect-modules.ts",
+    // Generated: test/compiled-organisms.test.ts holds it to what the organisms compile to.
+    "test/compiled-organisms/**"
   ],
   "rules": {
     "oxc/no-accumulating-spread": "error",

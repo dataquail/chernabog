@@ -6,15 +6,6 @@ import { DEFAULT_LABELS, type Flow, labelsOf, Settings } from "@chernabog/sdk";
 import { describe, expect } from "bun:test";
 import * as Effect from "effect/Effect";
 
-import addressReview from "../packages/recipes/flows/address-review.ts";
-import epic from "../packages/recipes/flows/epic.ts";
-import humanInitiated from "../packages/recipes/flows/human-initiated.ts";
-import implement from "../packages/recipes/flows/implement.ts";
-import plan from "../packages/recipes/flows/plan.ts";
-import postMerge from "../packages/recipes/flows/post-merge.ts";
-import reReview from "../packages/recipes/flows/re-review.ts";
-import resolveConflicts from "../packages/recipes/flows/resolve-conflicts.ts";
-import review from "../packages/recipes/flows/review.ts";
 import {
   ADDRESS_REVIEW_DOCUMENT,
   documentOf,
@@ -65,6 +56,15 @@ import {
   throughStage,
   withoutWaits,
 } from "./compose-scenarios.ts";
+import addressReview from "./copied-recipes/address-review.ts";
+import epic from "./copied-recipes/epic.ts";
+import humanInitiated from "./copied-recipes/human-initiated.ts";
+import implement from "./copied-recipes/implement.ts";
+import plan from "./copied-recipes/plan.ts";
+import postMerge from "./copied-recipes/post-merge.ts";
+import reReview from "./copied-recipes/re-review.ts";
+import resolveConflicts from "./copied-recipes/resolve-conflicts.ts";
+import review from "./copied-recipes/review.ts";
 import { effect } from "./effect-test.ts";
 import { makeFake } from "./sdk-fakes.ts";
 

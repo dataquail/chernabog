@@ -7,7 +7,7 @@ description: The human-initiated recipe, the hybrid path, where a person works o
 chernabog recipes add human-initiated
 ```
 
-Bakes `.chernabog/flows/human-initiated.ts`. Its prompt is the SDK's own unless the repo adds `.chernabog/prompts/human-initiated.md`.
+An [organism](/chernabog/flows/documents/): copying it writes `.chernabog/documents/human-initiated.yaml`, which `chernabog recipes compile` turns into `.chernabog/flows/human-initiated.ts` and the modules of the [molecules](/chernabog/flows/documents/#molecules) it uses. Its prompt is the SDK's own unless the repo adds `.chernabog/prompts/human-initiated.md`.
 
 This is [the hybrid path](/chernabog/work/flows/#the-hybrid-path). It runs only when a person names an issue, with `chernabog start <issue>` (or `chernabog run human-initiated --item issue-<n>`), whatever its labels. It's a [manual flow](/chernabog/flows/flows/#manual-flows): it has no trigger, so it has no schedule and the daemon never ticks it, and `Hybrid.itemFor` finds the issue named. `status` shows it as `manual (chernabog start <issue>)`, and giving it a `schedule` is a config error. A repo baked before it lost its trigger still has `trigger: Hybrid.trigger`, which keeps working with a schedule that starts nothing; `chernabog recipes diff` shows the line to remove. It needs Claude under a [launcher](/chernabog/agents/launchers/#with-a-person) (`orca`, `tmux` or your own); headless, or another agent, fails the run with the reason. It declares `start: true`, which makes it the flow `chernabog start` runs; a repo with no flow that declares it, or several, gets an error from `chernabog start` that names them.
 

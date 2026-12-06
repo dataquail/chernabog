@@ -7,7 +7,7 @@ description: The implement recipe, which takes a queued issue to a green pull re
 chernabog recipes add implement
 ```
 
-Bakes `.chernabog/flows/implement.ts` and its prompt, `.chernabog/prompts/implement.md`.
+An [organism](/chernabog/flows/documents/): copying it writes `.chernabog/documents/implement.yaml`, which `chernabog recipes compile` turns into `.chernabog/flows/implement.ts` and the modules of the [molecules](/chernabog/flows/documents/#molecules) it uses. It also copies its prompt, `.chernabog/prompts/implement.md`.
 
 **Picks up** the oldest open issue labelled `auto:eligible`, then the oldest labelled `auto:ship`, the [automated path](/chernabog/work/flows/#the-automated-path). A follow-up the [`post-merge`](/chernabog/recipes/post-merge/) recipe filed for red CI on the base comes first (`Implement.followUpsFirst`), since other merges may be [held](/chernabog/recipes/review/#holding-merges-on-a-red-base) for it; only the order changes, and the flow's and the machine's concurrency limits still decide how many start. With a [board](/chernabog/reference/configuration/#repo), only issues whose Status is `readyStatus`. The trigger is written out at the top of the file.
 

@@ -22,11 +22,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import postMerge from "../packages/recipes/flows/post-merge.ts";
 import { mayStart } from "../src/modules/runs/domain/run/work-item.value-object.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { listRunWaitsHandler } from "../src/modules/runs/queries/list-run-waits.handler.ts";
 import { documentOf, loadFlow, POST_MERGE_DOCUMENT } from "./compose-harness.ts";
+import postMerge from "./copied-recipes/post-merge.ts";
 import { effect } from "./effect-test.ts";
 import {
   type EngineRun,

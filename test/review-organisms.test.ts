@@ -12,9 +12,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import addressReview from "../packages/recipes/flows/address-review.ts";
-import reReview from "../packages/recipes/flows/re-review.ts";
-import review from "../packages/recipes/flows/review.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import {
   ADDRESS_REVIEW_LAYER_SCENARIOS,
@@ -31,6 +28,9 @@ import {
   reviewAsked,
   type Scenario,
 } from "./compose-scenarios.ts";
+import addressReview from "./copied-recipes/address-review.ts";
+import reReview from "./copied-recipes/re-review.ts";
+import review from "./copied-recipes/review.ts";
 import { effect } from "./effect-test.ts";
 import { organism } from "./organisms.ts";
 import { type Fake, flowTriggered, PULL, repo, runToEnd, summaryOf } from "./sdk-fakes.ts";

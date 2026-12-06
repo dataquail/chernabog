@@ -17,10 +17,10 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import resolveConflicts from "../packages/recipes/flows/resolve-conflicts.ts";
 import { mayStart } from "../src/modules/runs/domain/run/work-item.value-object.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { listRunWaitsHandler } from "../src/modules/runs/queries/list-run-waits.handler.ts";
+import resolveConflicts from "./copied-recipes/resolve-conflicts.ts";
 import { effect } from "./effect-test.ts";
 import {
   type EngineRun,

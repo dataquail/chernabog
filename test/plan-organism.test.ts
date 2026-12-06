@@ -10,7 +10,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import plan from "../packages/recipes/flows/plan.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import {
   observe,
@@ -20,6 +19,7 @@ import {
   PLAN_WORK_ITEM,
   specWith,
 } from "./compose-scenarios.ts";
+import plan from "./copied-recipes/plan.ts";
 import { effect } from "./effect-test.ts";
 import { organism } from "./organisms.ts";
 import { flowTriggered, ISSUE, repo, runToEnd, summaryOf } from "./sdk-fakes.ts";

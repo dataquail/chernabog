@@ -1,9 +1,9 @@
 ---
 title: Recipes
-description: Complete flows from recipe packages, which a repo copies into its .chernabog/ as code it owns, or imports and runs from the package.
+description: Complete flows from recipe packages, which a repo copies into its .chernabog/ as a flow document it owns and compiles, or, for a package's TypeScript flow, imports and runs from the package.
 ---
 
-A recipe is a complete flow: its trigger, its steps in order and its endings, written out from the [SDK's blocks](/chernabog/flows/sdk/), along with the prompts it renders. Recipes come in **recipe packages**, npm packages a repo installs in its `.chernabog/`. Chernabog's own are [`@chernabog/recipes`](https://www.npmjs.com/package/@chernabog/recipes). A company can publish its own package and share it across its teams. It works exactly the same way, and [Writing a recipe package](/chernabog/recipes/packages/) says how.
+A recipe is a complete flow: its trigger, its steps in order and its endings, along with the prompts it renders. Every recipe in `@chernabog/recipes` is an **organism**: a [flow document](/chernabog/flows/documents/) written over the SDK's atoms and the package's [molecules](/chernabog/flows/documents/#molecules), which a repo copies and compiles. A recipe package may also ship a TypeScript flow, written from the [SDK's blocks](/chernabog/flows/sdk/). Recipes come in **recipe packages**, npm packages a repo installs in its `.chernabog/`. Chernabog's own are [`@chernabog/recipes`](https://www.npmjs.com/package/@chernabog/recipes). A company can publish its own package and share it across its teams. It works exactly the same way, and [Writing a recipe package](/chernabog/recipes/packages/) says how.
 
 | Recipe | What it does |
 | ------ | ------------ |
@@ -24,8 +24,8 @@ The first five are the [review loop](/chernabog/work/flows/): together, they tak
 
 A repo chooses, flow by flow, who owns each one:
 
-- **Copy** a recipe, and the repo owns it. Its flow is written to `.chernabog/flows/<name>.ts`, with its prompts beside it. From then on the file is the repo's code: read it, edit it, reorder its steps. This is the default, and it needs no config.
-- **Import** a recipe, and the team that publishes the package owns it. `config.yaml` names it with `flows.<name>.from`, there's no file in `flows/`, and the flow runs straight from the package, on the repo's SDK and the binary's core. A new version of the package reaches every repo that imports from it.
+- **Copy** a recipe, and the repo owns it. An organism is written to `.chernabog/documents/<name>.yaml`, with its prompts beside it, and compiled to `.chernabog/flows/<name>.ts`: edit the document and `chernabog recipes compile` it again. A TypeScript recipe is written to `.chernabog/flows/<name>.ts`, which is then the repo's code. This is the default, and it needs no config.
+- **Import** a TypeScript recipe, and the team that publishes the package owns it. An organism can't be imported: it is the team's file, whose molecules a package update reaches instead (`recipes update`). `config.yaml` names it with `flows.<name>.from`, there's no file in `flows/`, and the flow runs straight from the package, on the repo's SDK and the binary's core. A new version of the package reaches every repo that imports from it.
 
 ```yaml
 # .chernabog/config.yaml
@@ -59,7 +59,7 @@ chernabog recipes add --import review        # import one instead
 chernabog recipes add @acme/chernabog-recipes/deploy
 ```
 
-Copying writes the recipe's flow and the prompts it renders when the repo doesn't have them. It never overwrites a file: a flow already there under the recipe's name is kept, and the command says so. It also records, in `.chernabog/package.json` under `chernabog.copied`, which package and version each file came from.
+Copying writes the recipe's document, or its flow, and the prompts it renders when the repo doesn't have them, then compiles the documents. It never overwrites a file: a flow already there under the recipe's name is kept, an organism's document isn't copied beside it to compile over it, and the command says so. It also records, in `.chernabog/package.json` under `chernabog.copied`, which package and version each file came from.
 
 Importing writes `flows.<name>.from` and moves the package to `dependencies` in `.chernabog/package.json`, since a snapshot installs only those. A package you only copy from can stay in `devDependencies`.
 
@@ -98,6 +98,10 @@ Before `@chernabog/recipes`, the binary baked the recipes itself, so such a repo
 
 An imported flow's prompts are looked up in layers: the repo's `.chernabog/prompts/<name>.md` first, then the package's, then the SDK's default. Its steps are found the same way, in `.chernabog/stages/` before the package's. To change one prompt, write your own `.chernabog/prompts/<name>.md` and the flow keeps running from the package.
 
+### Moving from the TypeScript recipes
+
+`@chernabog/recipes` shipped its recipes as TypeScript flows before they were organisms. A repo that copied one keeps running its copy: chernabog doesn't touch it, and the SDK keeps what it calls. To move to an organism, delete `.chernabog/flows/<name>.ts` and `chernabog recipes add <name>`, which copies the document and compiles it, then move your edits into the document. A repo that imported one (`flows.<name>.from`) no longer loads once the package it pins is updated past them: copy the organism instead, and remove the `from`.
+
 ## Ejecting an imported flow
 
 To diverge from the central version, eject the flow:
@@ -110,7 +114,7 @@ This copies the flow into `.chernabog/flows/deploy.ts`, along with its prompts a
 
 ## Changing a copied recipe
 
-A copied recipe is a flow like any other, so [Writing flows](/chernabog/flows/flows/) and [Composing flows](/chernabog/flows/composing/) apply. Two things to keep in mind:
+A copied organism is the repo's [flow document](/chernabog/flows/documents/): change its steps in `.chernabog/documents/<name>.yaml` and compile it again. A copied TypeScript recipe is a flow like any other, so [Writing flows](/chernabog/flows/flows/) and [Composing flows](/chernabog/flows/composing/) apply. Two things to keep in mind:
 
 - **Step names are journal keys.** A run in flight resumes by the names of the steps it finished, such as `claim`, `local-gate-1` or `review-2`. Renaming a step, or passing it a different `id`, makes a resumed run do that step again. Upgrading the SDK never renames them.
 - **The trigger is policy too.** Each recipe's trigger is written out in the file: which labels queue an issue, which pull requests a persona reviews, what a person has (`auto:needs-human`). Change it there.

@@ -7,7 +7,7 @@ description: The address-review recipe, which answers a review that requests cha
 chernabog recipes add address-review
 ```
 
-Bakes `.chernabog/flows/address-review.ts`. Its prompts, `consider` and `address`, are the SDK's own unless the repo adds `.chernabog/prompts/consider.md` or `address.md`.
+An [organism](/chernabog/flows/documents/): copying it writes `.chernabog/documents/address-review.yaml`, which `chernabog recipes compile` turns into `.chernabog/flows/address-review.ts` and the modules of the [molecules](/chernabog/flows/documents/#molecules) it uses. Its prompts, `consider` and `address`, are the SDK's own unless the repo adds `.chernabog/prompts/consider.md` or `address.md`.
 
 **Picks up** an open pull request the persona wrote whose [phase](/chernabog/operate/progress/) is `changes-asked`, by a review that requests changes on the current head, so nothing has been pushed since (`Review.changesToAddress`). The work is keyed by the record, `pr-<n>-changes-asked-<version>`, so a label, an assignee or a review count that changes neither starts nor ends it. A review a person leaves asking for changes on the head moves the pull request to `changes-asked` first, since no run was there to record it. It leaves alone a pull request labelled `auto:needs-human` or owned by another flow's run. One whose record says `changes-asked` while GitHub says otherwise, such as a head pushed to since without asking the reviewer again, is held, and `chernabog status` says why. The trigger checks the persona's own login, and the flow sets `ownWork: true`.
 

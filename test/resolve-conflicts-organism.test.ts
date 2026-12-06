@@ -10,7 +10,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import resolveConflicts from "../packages/recipes/flows/resolve-conflicts.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import {
   conflicting,
@@ -23,6 +22,7 @@ import {
   RESOLVE_CONFLICTS_WORK_ITEM,
   type Scenario,
 } from "./compose-scenarios.ts";
+import resolveConflicts from "./copied-recipes/resolve-conflicts.ts";
 import { effect } from "./effect-test.ts";
 import { organism } from "./organisms.ts";
 import { flowTriggered, HEAD, PULL, repo, runToEnd, summaryOf } from "./sdk-fakes.ts";

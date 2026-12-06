@@ -5,8 +5,9 @@
 # person is asked. While CI runs the run parks, and ends; a new run takes the
 # issue up at the reading once CI settles (decision 11). The CI loop is
 # copied in, not a molecule, until the organisms that have one agree on it
-# (decision 5). A repo copies it into .chernabog/documents/, and its
-# molecules come from this package; it becomes the implement recipe in #825.
+# (decision 5). It is the implement recipe: a repo copies it into
+# .chernabog/documents/ and compiles it, and its molecules come from this
+# package.
 flow: implement
 subject: issue
 gate: usage

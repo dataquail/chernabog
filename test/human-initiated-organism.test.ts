@@ -9,7 +9,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import humanInitiated from "../packages/recipes/flows/human-initiated.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import {
   HUMAN_INITIATED_SCENARIOS,
@@ -18,6 +17,7 @@ import {
   type Observed,
   started,
 } from "./compose-scenarios.ts";
+import humanInitiated from "./copied-recipes/human-initiated.ts";
 import { effect } from "./effect-test.ts";
 import { organism } from "./organisms.ts";
 import { type Fake, ISSUE, repo, runToEnd, summaryOf } from "./sdk-fakes.ts";

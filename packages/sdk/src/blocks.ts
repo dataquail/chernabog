@@ -1168,7 +1168,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
     inputs: { pr: "required" },
     run: (input: { readonly pr: PullRequestNumber }) =>
       PullRequest.baseSettled(input.pr).pipe(reportAs("base-settled")),
-    raises: ["NotFound", "StepFailed"],
+    raises: ["StepFailed"],
     // A CI run that finished on the base may turn it green, so it wakes the
     // flow whose park asks it.
     contributes: {

@@ -21,7 +21,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 
-import implement from "../packages/recipes/flows/implement.ts";
 import { IMPLICIT } from "../src/kernel/persona.value-object.ts";
 import { cancelRunHandler } from "../src/modules/runs/commands/cancel-run.handler.ts";
 import {
@@ -36,6 +35,7 @@ import {
 } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { checkRunValidityHandler } from "../src/modules/runs/queries/check-run-validity.handler.ts";
 import { listRunWaitsHandler } from "../src/modules/runs/queries/list-run-waits.handler.ts";
+import implement from "./compiled-organisms/implement.ts";
 import { effect } from "./effect-test.ts";
 import {
   engineOver,

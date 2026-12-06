@@ -5,8 +5,9 @@
 # person decides. An approval on either way lands it through pr.landing, as
 # review's does, and a held merge parks on merge-held: a new run takes the
 # pull request up at the landing, under its own work item, once the base is
-# green. A repo copies it into .chernabog/documents/, and its molecules come
-# from this package; it becomes the re-review recipe in #825.
+# green. It is the re-review recipe: a repo copies it into
+# .chernabog/documents/ and compiles it, and its molecules come from this
+# package.
 flow: re-review
 subject: pull-request
 concurrency: 1

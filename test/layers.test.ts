@@ -13,8 +13,8 @@ import * as Schema from "effect/Schema";
 import ts from "typescript";
 import YAML from "yaml";
 
-import implement from "../packages/recipes/flows/implement.ts";
 import { readRunHistoryHandler } from "../src/modules/runs/queries/read-run-history.handler.ts";
+import implement from "./compiled-organisms/implement.ts";
 import {
   IMPLEMENT_PARKING_SCENARIOS,
   IMPLEMENT_SCENARIOS,

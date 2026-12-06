@@ -29,7 +29,6 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
-import implement from "../packages/recipes/flows/implement.ts";
 import { IMPLICIT } from "../src/kernel/persona.value-object.ts";
 import { cancelRunHandler } from "../src/modules/runs/commands/cancel-run.handler.ts";
 import { releaseMarkersHandler } from "../src/modules/runs/commands/release-markers.handler.ts";
@@ -41,6 +40,7 @@ import {
 } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { listRunMarkersHandler } from "../src/modules/runs/queries/list-run-markers.handler.ts";
 import { listUnreleasedMarkersHandler } from "../src/modules/runs/queries/list-unreleased-markers.handler.ts";
+import implement from "./compiled-organisms/implement.ts";
 import { effect } from "./effect-test.ts";
 import {
   engineOver,

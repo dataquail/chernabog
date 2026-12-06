@@ -12,8 +12,8 @@
 # since a park may only sit in an organism (decision 5); here the author's
 # session fixes, in the pull request's own branch. A run owns
 # the pull request throughout, by its subject, and a run that takes it up
-# owns it again. A repo copies it into .chernabog/documents/; it becomes the
-# address-review recipe in #825.
+# owns it again. It is the address-review recipe: a repo copies it into
+# .chernabog/documents/ and compiles it.
 flow: address-review
 subject: changes-asked
 gate: usage

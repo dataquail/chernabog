@@ -79,6 +79,11 @@ describe("RecipeRootOps", () => {
     expect(RecipeRootOps.isDocument(organism)).toBe(true);
     expect(RecipeRootOps.isDocument(acme.recipes[0])).toBe(false);
     expect(RecipeRootOps.filesOf(organism)).toEqual(["documents/tuned.yaml"]);
+    // It runs from the flow its document compiles to; a flow file from its own.
+    expect([RecipeRootOps.runsFrom(organism), RecipeRootOps.runsFrom(acme.recipes[0])]).toEqual([
+      "flows/tuned.ts",
+      acme.recipes[0].flow,
+    ]);
     expect(
       RecipeRootOps.copiedIn([pkg("@acme/r", [organism])], (file) =>
         ["documents/tuned.yaml"].includes(file),

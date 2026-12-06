@@ -8,8 +8,8 @@ import { describe, expect } from "bun:test";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import land from "../packages/recipes/flows/land.ts";
 import { LAND_SCENARIOS, LAND_WORK_ITEM, observe, type Observed } from "./compose-scenarios.ts";
+import land from "./copied-recipes/land.ts";
 import { effect } from "./effect-test.ts";
 import { organism } from "./organisms.ts";
 

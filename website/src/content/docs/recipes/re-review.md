@@ -7,7 +7,7 @@ description: The re-review recipe, which reviews again when asked, resuming its 
 chernabog recipes add re-review
 ```
 
-Bakes `.chernabog/flows/re-review.ts`, and `.chernabog/prompts/review.md` for a first review when it has none of its own to resume.
+An [organism](/chernabog/flows/documents/): copying it writes `.chernabog/documents/re-review.yaml`, which `chernabog recipes compile` turns into `.chernabog/flows/re-review.ts` and the modules of the [molecules](/chernabog/flows/documents/#molecules) it uses. It also copies `.chernabog/prompts/review.md` for a first review when it has none of its own to resume.
 
 **Picks up** an open pull request that asks the persona to review it again and whose [phase](/chernabog/operate/progress/) is `review-asked-again`, which `address-review` and `resolve-conflicts` record as they ask (`Review.requestedAgain`). One run per request: the work is keyed by the record, `pr-<n>-review-asked-again-<version>`, so another comment or review on the pull request doesn't make it new work. A request a person makes of a pull request at `changes-asked` or `approved`, such as after pushing a fix of their own, moves it to `review-asked-again` first, and so does one at `review-asked` that the persona has reviewed already, such as a pull request adopted after its review. It leaves alone a pull request labelled `auto:needs-human`, so asking again during a dispute doesn't restart the loop; a person removes the label to hand it back. A pull request with no record yet is read as before: one the persona has reviewed, keyed `pr-<n>-review-<count>`, until a later release drops that fallback.
 

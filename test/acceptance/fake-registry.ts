@@ -32,8 +32,8 @@ const SDK = fileURLToPath(new URL("../../packages/sdk", import.meta.url));
 
 export const ACME_TOKEN = "acme-secret";
 
-// A line implement gains in @chernabog/recipes 0.2.0.
-export const UPSTREAM_FIX = "// Fixed upstream in 0.2.0.\n";
+// A line implement's organism gains in @chernabog/recipes 0.2.0.
+export const UPSTREAM_FIX = "# Fixed upstream in 0.2.0.\n";
 
 type Release = {
   readonly manifest: Readonly<Record<string, Json>>;
@@ -62,7 +62,6 @@ const officialRecipes = (version: string, change: (files: Record<string, string>
   };
 
   const files = {
-    ...filesUnder(RECIPES, "flows"),
     ...filesUnder(RECIPES, "prompts"),
     ...filesUnder(RECIPES, "molecules"),
     ...filesUnder(RECIPES, "documents"),
@@ -121,10 +120,22 @@ const acmeRecipes = (version: string, sdkRange: string): Release => ({
           description: "Implements, as the company tunes it",
           document: "documents/acme-implement.yaml",
         },
+        // A TypeScript recipe, which a repo may import: the last TypeScript
+        // implement @chernabog/recipes shipped.
+        implement: {
+          description: "Implements, as TypeScript",
+          flow: "flows/implement.ts",
+          prompts: ["prompts/implement.md"],
+        },
       },
     },
   },
   files: {
+    "flows/implement.ts": readFileSync(
+      fileURLToPath(new URL("../copied-recipes/implement.ts", import.meta.url)),
+      "utf8",
+    ),
+    "prompts/implement.md": readFileSync(join(RECIPES, "prompts", "implement.md"), "utf8"),
     "flows/deploy.ts": ACME_DEPLOY,
     "prompts/deploy.md": "Deploy {{repo}}.\n",
     "documents/acme-implement.yaml": ACME_ORGANISM,
@@ -166,7 +177,7 @@ const PACKAGES = {
   "@chernabog/recipes": {
     "0.1.0": officialRecipes("0.1.0", () => {}),
     "0.2.0": officialRecipes("0.2.0", (files) => {
-      files["flows/implement.ts"] = `${files["flows/implement.ts"]}${UPSTREAM_FIX}`;
+      files["documents/implement.yaml"] = `${files["documents/implement.yaml"]}${UPSTREAM_FIX}`;
     }),
   },
   "@acme/recipes": {

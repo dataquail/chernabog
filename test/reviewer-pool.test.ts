@@ -10,12 +10,12 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import epic from "../packages/recipes/flows/epic.ts";
-import implement from "../packages/recipes/flows/implement.ts";
-import reReview from "../packages/recipes/flows/re-review.ts";
-import review from "../packages/recipes/flows/review.ts";
 import { flowWarnings } from "../src/modules/runs/infrastructure/runtime/diagnostics.ts";
 import { type EffectiveRepo } from "../src/repo-config.ts";
+import epic from "./compiled-organisms/epic.ts";
+import implement from "./compiled-organisms/implement.ts";
+import reReview from "./compiled-organisms/re-review.ts";
+import review from "./compiled-organisms/review.ts";
 import { effect } from "./effect-test.ts";
 import { organismFlow } from "./organisms.ts";
 import { asPersona, makeFake, onFake, PULL, repoAs, settings } from "./sdk-fakes.ts";

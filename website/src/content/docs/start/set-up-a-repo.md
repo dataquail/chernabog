@@ -26,7 +26,7 @@ Re-running `init` rewrites only the generated schema and the [version pins](/che
 
 After scaffolding, `init` adds [`@chernabog/recipes`](/chernabog/recipes/) to `.chernabog/package.json` and installs it, then lists its recipes, each with a short description and a link to its page, and copies the ones you pick into `.chernabog/flows/`. None is picked to begin with, and none is copied unless you choose it. The four that make [the review loop](/chernabog/work/flows/) are `implement`, `review`, `re-review` and `address-review`; `human-initiated` is the hybrid path. `--recipes a,b` chooses without asking; piped and without it, `init` copies none. Installing the package needs the registry: offline, `init` fails and says what to install.
 
-`chernabog recipes add <name>` copies one later, `chernabog recipes add --import <name>` imports one to run from the package instead, and `chernabog recipes list` shows which the repo has. A copied recipe is the repo's code from then on; an imported one is the package's. [Recipes](/chernabog/recipes/#copy-or-import) says how to choose.
+`chernabog recipes add <name>` copies one later, and `chernabog recipes list` shows which the repo has. `@chernabog/recipes`' recipes are organisms: copying one writes its flow document to `.chernabog/documents/` and compiles it to `.chernabog/flows/`, and the document is the repo's from then on. A package's TypeScript recipe can be imported instead, with `chernabog recipes add --import <name>`, to run from the package. [Recipes](/chernabog/recipes/#copy-or-import) says how to choose.
 
 ## Enroll
 

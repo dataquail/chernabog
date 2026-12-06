@@ -4,16 +4,7 @@
 
 import { fileURLToPath } from "node:url";
 
-import {
-  Claims,
-  DEFAULT_LABELS,
-  type Flow,
-  labelsOf,
-  Plan,
-  printJson,
-  Repo,
-  Settings,
-} from "@chernabog/sdk";
+import { Claims, DEFAULT_LABELS, labelsOf, Plan, printJson, Repo, Settings } from "@chernabog/sdk";
 import { describe, expect } from "bun:test";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -22,7 +13,6 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import implement from "../packages/recipes/flows/implement.ts";
 import RecipesPackage from "../packages/recipes/package.json" with { type: "json" };
 import { Asker } from "../src/interface/cli/asker.prompt.ts";
 import {
@@ -37,7 +27,9 @@ import { Exec } from "../src/platform/exec.ts";
 import { RELEASED_SDK } from "../src/platform/flow-deps.ts";
 import { FileStoresUnitOfWork } from "../src/platform/unit-of-work.ts";
 import { scripted } from "./asker.ts";
+import implement from "./compiled-organisms/implement.ts";
 import { effect } from "./effect-test.ts";
+import { organismFlow } from "./organisms.ts";
 import { type Fake, flowTriggered, ISSUE, makeFake, settings } from "./sdk-fakes.ts";
 
 const PACKAGE = fileURLToPath(new URL("../packages/recipes", import.meta.url));
@@ -50,7 +42,8 @@ const RECIPES = Object.entries(MANIFEST.chernabog.recipes).map(([name, recipe]) 
 }));
 
 // A checkout whose .chernabog/ has @chernabog/recipes installed: this repo's
-// packages/recipes/, linked, as bun links a workspace package.
+// packages/recipes/, linked, as bun links a workspace package, and as the
+// alias its organisms' molecules come from (`@chernabog/recipes@0`).
 const checkout = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "chernabog-recipes-" });
@@ -58,11 +51,15 @@ const checkout = Effect.gen(function* () {
   yield* fs.writeFileString(
     `${root}/.chernabog/package.json`,
     printJson({
-      dependencies: { "@chernabog/sdk": RELEASED_SDK },
+      dependencies: {
+        "@chernabog/sdk": RELEASED_SDK,
+        "@chernabog/recipes@0": "npm:@chernabog/recipes@^0",
+      },
       devDependencies: { "@chernabog/recipes": MANIFEST.version },
     }),
   );
   yield* fs.symlink(PACKAGE, `${root}/.chernabog/node_modules/@chernabog/recipes`);
+  yield* fs.symlink(PACKAGE, `${root}/.chernabog/node_modules/@chernabog/recipes@0`);
   yield* fs.symlink(`${PACKAGE}/../sdk`, `${root}/.chernabog/node_modules/@chernabog/sdk`);
 
   return root;
@@ -98,10 +95,11 @@ const installed = (repo: string) =>
 const V = MANIFEST.version;
 
 describe("the recipes", () => {
-  effect("each brings its own flow, named for it, and a docs page", () =>
+  effect("each is an organism, named for it, with a docs page", () =>
     Effect.sync(() => {
       for (const recipe of RECIPES) {
-        expect(recipe.flow).toBe(`flows/${recipe.name}.ts`);
+        expect(recipe.document).toBe(`documents/${recipe.name}.yaml`);
+        expect(Option.fromUndefinedOr(recipe.flow)).toEqual(Option.none());
         expect(recipe.docs).toBe(`https://dataquail.github.io/chernabog/recipes/${recipe.name}/`);
       }
     }),
@@ -115,7 +113,7 @@ describe("the recipes", () => {
     }),
   );
 
-  effect("every flow and prompt of packages/recipes/ belongs to one", () =>
+  effect("every document and prompt of packages/recipes/ belongs to one", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
 
@@ -124,7 +122,7 @@ describe("the recipes", () => {
       );
 
       const files = [
-        ...(yield* fs.readDirectory(`${PACKAGE}/flows`)).map((file) => `flows/${file}`),
+        ...(yield* fs.readDirectory(`${PACKAGE}/documents`)).map((file) => `documents/${file}`),
         ...(yield* fs.readDirectory(`${PACKAGE}/prompts`)).map((file) => `prompts/${file}`),
       ];
 
@@ -132,21 +130,8 @@ describe("the recipes", () => {
     }),
   );
 
-  effect("none calls a whole workflow of the SDK", () =>
-    Effect.gen(function* () {
-      for (const recipe of RECIPES) {
-        expect(yield* recipeText(recipeEntryOf(recipe))).not.toMatch(
-          /\b(Implement|Review)\.(workflow|reReviewWorkflow|addressWorkflow)\b/,
-        );
-      }
-    }),
-  );
-
-  // Each recipe's flow, as its package exports it.
-  const flowOf = (recipe: (typeof RECIPES)[number]) =>
-    Effect.promise(
-      (): Promise<{ readonly default: Flow }> => import(`${PACKAGE}/${recipe.flow}`),
-    ).pipe(Effect.map((module) => module.default));
+  // Each recipe's flow, as its organism compiles to it.
+  const flowOf = (recipe: (typeof RECIPES)[number]) => organismFlow(recipe.name);
 
   effect("each declares the SDK's settings it reads, and refuses a bad one when it loads", () =>
     Effect.gen(function* () {
@@ -178,41 +163,38 @@ describe("the recipes", () => {
       }
     }),
   );
-
-  effect("nor an SDK trigger, whose filters would hide its policy", () =>
-    Effect.gen(function* () {
-      for (const recipe of RECIPES) {
-        expect(yield* recipeText(recipeEntryOf(recipe))).not.toMatch(
-          /\b(Implement\.trigger|Review\.(trigger|reReviewTrigger|addressTrigger))\b/,
-        );
-      }
-    }),
-  );
 });
 
 describe("installing recipes", () => {
-  effect("writes the flow and the prompts it renders", () =>
+  // The lines that say what was copied, leaving the compile's own aside.
+  const copied = (lines: ReadonlyArray<string>) =>
+    lines.filter((line) => line.startsWith("wrote ") || line.startsWith("kept "));
+
+  effect("copies the organism and the prompts it renders, and compiles it to a flow", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const repo = yield* checkout;
       const lines = yield* bake(repo, "implement");
-      expect(lines).toEqual([
-        `wrote .chernabog/flows/implement.ts (implement recipe, ${V})`,
+      expect(copied(lines)).toEqual([
+        `wrote .chernabog/documents/implement.yaml (implement recipe, ${V})`,
         `wrote .chernabog/prompts/implement.md (implement recipe, ${V})`,
       ]);
-      expect(yield* fs.readFileString(`${repo}/.chernabog/flows/implement.ts`)).toBe(
-        yield* recipeText("flows/implement.ts"),
+      expect(lines).toContain(
+        ".chernabog/flows/implement.ts: written (.chernabog/flows/molecules/@chernabog+recipes+change.check@0.ts, .chernabog/flows/molecules/@chernabog+recipes+change.publish@0.ts, .chernabog/flows/molecules/@chernabog+recipes+implement.attempt@0.ts too)",
+      );
+      expect(yield* fs.readFileString(`${repo}/.chernabog/documents/implement.yaml`)).toBe(
+        yield* recipeText("documents/implement.yaml"),
       );
       expect(yield* installed(repo)).toEqual(["implement"]);
     }),
   );
 
-  effect("resolve-conflicts writes its flow and its prompt", () =>
+  effect("resolve-conflicts copies its organism and its prompt", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const repo = yield* checkout;
-      expect(yield* bake(repo, "resolve-conflicts")).toEqual([
-        `wrote .chernabog/flows/resolve-conflicts.ts (resolve-conflicts recipe, ${V})`,
+      expect(copied(yield* bake(repo, "resolve-conflicts"))).toEqual([
+        `wrote .chernabog/documents/resolve-conflicts.yaml (resolve-conflicts recipe, ${V})`,
         `wrote .chernabog/prompts/resolve-conflicts.md (resolve-conflicts recipe, ${V})`,
       ]);
       expect(yield* fs.readFileString(`${repo}/.chernabog/prompts/resolve-conflicts.md`)).toBe(
@@ -229,10 +211,10 @@ describe("installing recipes", () => {
       yield* fs.makeDirectory(`${repo}/.chernabog/flows`, { recursive: true });
       yield* fs.writeFileString(`${repo}/.chernabog/flows/review.ts`, "// ours\n");
       const lines = yield* bake(repo, "review", "re-review");
-      expect(lines).toEqual([
+      expect(copied(lines)).toEqual([
         "kept .chernabog/flows/review.ts, which is already there",
         `wrote .chernabog/prompts/review.md (review recipe, ${V})`,
-        `wrote .chernabog/flows/re-review.ts (re-review recipe, ${V})`,
+        `wrote .chernabog/documents/re-review.yaml (re-review recipe, ${V})`,
       ]);
       expect(yield* fs.readFileString(`${repo}/.chernabog/flows/review.ts`)).toBe("// ours\n");
     }),
@@ -259,9 +241,9 @@ describe("choosing recipes", () => {
         Option.some(["review", "implement", "review"]),
       );
 
-      expect(lines.filter((line) => line.includes("/flows/"))).toEqual([
-        `wrote .chernabog/flows/review.ts (review recipe, ${V})`,
-        `wrote .chernabog/flows/implement.ts (implement recipe, ${V})`,
+      expect(lines.filter((line) => line.includes("/documents/"))).toEqual([
+        `wrote .chernabog/documents/review.yaml (review recipe, ${V})`,
+        `wrote .chernabog/documents/implement.yaml (implement recipe, ${V})`,
       ]);
       expect(answers.asked).toEqual([]);
     }),
@@ -440,14 +422,14 @@ const diffing = (repo: string, names: ReadonlyArray<string>) =>
   diffLines(repo, names).pipe(Effect.provide(recipes(Asker.none)));
 
 describe("diffing against the recipes", () => {
-  // A repo that baked review and re-review, edited review's flow, and has a flow of its own.
+  // A repo that baked review and re-review, edited review's organism, and has a flow of its own.
   const baked = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const repo = yield* checkout;
     yield* bake(repo, "review", "re-review");
     yield* fs.writeFileString(
-      `${repo}/.chernabog/flows/review.ts`,
-      (yield* recipeText("flows/review.ts")).replace("concurrency: 1,", "concurrency: 2,"),
+      `${repo}/.chernabog/documents/review.yaml`,
+      (yield* recipeText("documents/review.yaml")).replace("concurrency: 1", "concurrency: 2"),
     );
     yield* fs.writeFileString(`${repo}/.chernabog/flows/security.ts`, "export default {};\n");
 
@@ -460,15 +442,16 @@ describe("diffing against the recipes", () => {
       Effect.gen(function* () {
         const lines = yield* diffing(yield* baked, []);
         expect(lines[0]).toBe(
-          `.chernabog/flows/review.ts: differs from the review recipe in @chernabog/recipes@${V} (https://dataquail.github.io/chernabog/recipes/review/)`,
+          `.chernabog/documents/review.yaml: differs from the review recipe in @chernabog/recipes@${V} (https://dataquail.github.io/chernabog/recipes/review/)`,
         );
         expect(lines[1]).toContain(
-          "--- recipe/.chernabog/flows/review.ts\n+++ repo/.chernabog/flows/review.ts",
+          "--- recipe/.chernabog/documents/review.yaml\n+++ repo/.chernabog/documents/review.yaml",
         );
-        expect(lines[1]).toContain("-  concurrency: 1,\n+  concurrency: 2,");
+        expect(lines[1]).toContain("-concurrency: 1\n+concurrency: 2");
+        // The flows the organisms compile to are theirs, not flows from no recipe.
         expect(lines.slice(2)).toEqual([
           `.chernabog/prompts/review.md: the same as the review recipe in @chernabog/recipes@${V}`,
-          `.chernabog/flows/re-review.ts: the same as the re-review recipe in @chernabog/recipes@${V}`,
+          `.chernabog/documents/re-review.yaml: the same as the re-review recipe in @chernabog/recipes@${V}`,
           ".chernabog/flows/security.ts: from no recipe",
         ]);
       }),
@@ -478,9 +461,9 @@ describe("diffing against the recipes", () => {
     Effect.gen(function* () {
       const lines = yield* diffing(yield* baked, ["re-review", "implement"]);
       expect(lines).toEqual([
-        `.chernabog/flows/re-review.ts: the same as the re-review recipe in @chernabog/recipes@${V}`,
+        `.chernabog/documents/re-review.yaml: the same as the re-review recipe in @chernabog/recipes@${V}`,
         `.chernabog/prompts/review.md: the same as the re-review recipe in @chernabog/recipes@${V}`,
-        ".chernabog/flows/implement.ts: not in the repo; chernabog recipes add implement copies it",
+        ".chernabog/documents/implement.yaml: not in the repo; chernabog recipes add implement copies it",
         ".chernabog/prompts/implement.md: not in the repo; chernabog recipes add implement copies it",
       ]);
     }),
@@ -502,7 +485,9 @@ describe("diffing against the recipes", () => {
         yield* fs.symlink(`${PACKAGE}/../sdk`, `${repo}/.chernabog/node_modules/@chernabog/sdk`);
         yield* fs.writeFileString(
           `${repo}/.chernabog/flows/implement.ts`,
-          yield* recipeText("flows/implement.ts"),
+          yield* FileSystem.FileSystem.use((files) =>
+            files.readFileString(`${PACKAGE}/../../test/copied-recipes/implement.ts`),
+          ),
         );
 
         expect(yield* diffing(repo, [])).toEqual([

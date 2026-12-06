@@ -2,7 +2,7 @@
   "name": "@chernabog/recipes",
   "version": "0.8.0",
   "license": "MIT",
-  "description": "Chernabog's recipes: complete flows a repo copies in, or imports, written from @chernabog/sdk",
+  "description": "Chernabog's recipes: flow documents a repo copies in and compiles, written from @chernabog/sdk's atoms and this package's molecules",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/dataquail/chernabog.git",
@@ -10,7 +10,6 @@
   },
   "type": "module",
   "files": [
-    "flows",
     "prompts",
     "molecules",
     "documents",
@@ -24,7 +23,7 @@
     "recipes": {
       "implement": {
         "description": "Implements the oldest auto:eligible or auto:ship issue unattended, and asks a reviewer from the pool once its pull request is green",
-        "flow": "flows/implement.ts",
+        "document": "documents/implement.yaml",
         "prompts": [
           "prompts/implement.md"
         ],
@@ -32,7 +31,7 @@
       },
       "review": {
         "description": "Reviews a pull request whose review is requested of the persona; an approval merges an auto:ship pull request",
-        "flow": "flows/review.ts",
+        "document": "documents/review.yaml",
         "prompts": [
           "prompts/review.md"
         ],
@@ -40,12 +39,12 @@
       },
       "land": {
         "description": "Merges the persona's own auto:ship pull requests that the team's reviewer App approved, which never merges itself",
-        "flow": "flows/land.ts",
+        "document": "documents/land.yaml",
         "docs": "https://dataquail.github.io/chernabog/recipes/land/"
       },
       "re-review": {
         "description": "Reviews again when asked, in its own review session; approves, or hands the pull request to a person",
-        "flow": "flows/re-review.ts",
+        "document": "documents/re-review.yaml",
         "prompts": [
           "prompts/review.md"
         ],
@@ -53,12 +52,12 @@
       },
       "address-review": {
         "description": "Answers a review that requests changes on the persona's own pull request, in the session that wrote it",
-        "flow": "flows/address-review.ts",
+        "document": "documents/address-review.yaml",
         "docs": "https://dataquail.github.io/chernabog/recipes/address-review/"
       },
       "resolve-conflicts": {
         "description": "Merges the base into the persona's own pull request when it conflicts, resolves the conflicts, and asks an approving reviewer to look again",
-        "flow": "flows/resolve-conflicts.ts",
+        "document": "documents/resolve-conflicts.yaml",
         "prompts": [
           "prompts/resolve-conflicts.md"
         ],
@@ -66,7 +65,7 @@
       },
       "plan": {
         "description": "Turns an auto:plan spec issue into an epic of sub-issues, linked by what blocks what, once a person approves the agent's plan",
-        "flow": "flows/plan.ts",
+        "document": "documents/plan.yaml",
         "prompts": [
           "prompts/plan.md"
         ],
@@ -74,7 +73,7 @@
       },
       "epic": {
         "description": "Works through an auto:epic issue's tasks as pull requests, each stacked on the branch of the task it builds on, and parks between changes to its layers",
-        "flow": "flows/epic.ts",
+        "document": "documents/epic.yaml",
         "prompts": [
           "prompts/implement.md"
         ],
@@ -82,12 +81,12 @@
       },
       "human-initiated": {
         "description": "The hybrid path: chernabog start <issue> opens a session with a person, then opens the pull request and asks for a review",
-        "flow": "flows/human-initiated.ts",
+        "document": "documents/human-initiated.yaml",
         "docs": "https://dataquail.github.io/chernabog/recipes/human-initiated/"
       },
       "post-merge": {
         "description": "Watches CI on the merge commit of the persona's merged pull request, and files an auto:eligible follow-up issue when it goes red",
-        "flow": "flows/post-merge.ts",
+        "document": "documents/post-merge.yaml",
         "docs": "https://dataquail.github.io/chernabog/recipes/post-merge/"
       }
     },

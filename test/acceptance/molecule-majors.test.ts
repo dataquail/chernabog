@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as Schema from "effect/Schema";
 
-import { openSandbox, type Sandbox } from "./sandbox.ts";
+import { copiedRecipeFiles, openSandbox, REVIEW_LOOP, type Sandbox } from "./sandbox.ts";
 
 // The implement organism @chernabog/recipes ships, over acme-ci's
 // implement.attempt at a major.
@@ -87,7 +87,9 @@ describe("molecules at majors, through recipes compile and update", () => {
     sandbox = openSandbox(
       {},
       {
+        recipes: [],
         repoFiles: {
+          ...copiedRecipeFiles(REVIEW_LOOP),
           "documents/acme-both.yaml": BOTH,
           "documents/acme-three.yaml": overMajor("acme-three", 3),
         },

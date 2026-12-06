@@ -12,10 +12,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import reReviewFlow from "../packages/recipes/flows/re-review.ts";
-import reviewFlow from "../packages/recipes/flows/review.ts";
 import { mayStart } from "../src/modules/runs/domain/run/work-item.value-object.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
+import reReviewFlow from "./copied-recipes/re-review.ts";
+import reviewFlow from "./copied-recipes/review.ts";
 import { effect } from "./effect-test.ts";
 import { type Fake, flowTriggered, HEAD, makeFake, PULL, repo, runToEnd } from "./sdk-fakes.ts";
 

@@ -7,7 +7,7 @@ description: The land recipe, which merges the persona's own auto:ship pull requ
 chernabog recipes add land
 ```
 
-Bakes `.chernabog/flows/land.ts`.
+An [organism](/chernabog/flows/documents/): copying it writes `.chernabog/documents/land.yaml`, which `chernabog recipes compile` turns into `.chernabog/flows/land.ts` and the modules of the [molecules](/chernabog/flows/documents/#molecules) it uses.
 
 The team's reviewer App (`app:reviewer` in `reviewers:`, see [GitHub Apps](/chernabog/reference/configuration/#github-apps)) reviews pull requests but never merges them: it may change nothing but phase records. So the author lands what the App approved. A repo whose pool is only people doesn't need this flow, because their review run merges an approved `auto:ship` pull request, as before.
 

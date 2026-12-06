@@ -238,7 +238,8 @@ describe("a CI job waiting on its pull request's CI", () => {
 
     expect(green.matrix).toHaveLength(1);
     expect(green.matrix[0]?.flow).toBe("address-review");
-    expect(green.matrix[0]?.item).toStartWith(`pr-${pull.number}-awaiting-fix-ci-`);
+    // The organism takes its park up under the work item it parked, its review's.
+    expect(green.matrix[0]?.item).toStartWith(`pr-${pull.number}-changes-asked-`);
 
     const calls = sandbox.claudeCalls().length;
     const resumed = await run(green.matrix[0] ?? { flow: "", persona: "", item: "" });

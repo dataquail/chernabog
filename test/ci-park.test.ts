@@ -19,10 +19,10 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import addressReview from "../packages/recipes/flows/address-review.ts";
-import implement from "../packages/recipes/flows/implement.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { listRunWaitsHandler } from "../src/modules/runs/queries/list-run-waits.handler.ts";
+import addressReview from "./copied-recipes/address-review.ts";
+import implement from "./copied-recipes/implement.ts";
 import { effect } from "./effect-test.ts";
 import {
   type EngineRun,

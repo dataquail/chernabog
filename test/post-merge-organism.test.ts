@@ -10,7 +10,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import postMerge from "../packages/recipes/flows/post-merge.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import {
   MERGE_SHA,
@@ -21,6 +20,7 @@ import {
   POST_MERGE_SCENARIOS,
   POST_MERGE_WORK_ITEM,
 } from "./compose-scenarios.ts";
+import postMerge from "./copied-recipes/post-merge.ts";
 import { effect } from "./effect-test.ts";
 import { organism } from "./organisms.ts";
 import { flowTriggered, PULL, repo, runToEnd, summaryOf } from "./sdk-fakes.ts";

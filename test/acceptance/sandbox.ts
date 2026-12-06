@@ -9,6 +9,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
@@ -33,19 +34,59 @@ import { type FakeRegistry, startFakeRegistry } from "./fake-registry.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const RECIPES = join(ROOT, "packages/recipes");
+const COMPILED = join(ROOT, "test/compiled-organisms");
 
-// The files of the recipes named, from packages/recipes/, as copying them writes them.
+// The files of the recipes named, from packages/recipes/, as copying and
+// compiling them writes them: each organism's document and prompts, and the
+// flow and molecules' modules it compiles to (test/compiled-organisms/).
 export const recipeFiles = (names: ReadonlyArray<string>): Readonly<Record<string, string>> => {
   const catalog = Schema.decodeSync(Schema.fromJsonString(RecipePackageManifest))(
     readFileSync(join(RECIPES, "package.json"), "utf8"),
   ).chernabog.recipes;
 
+  // Every molecule's module, since a molecule's module imports those it uses.
+  const molecules = readdirSync(join(COMPILED, "molecules")).map(
+    (module) =>
+      [
+        `flows/molecules/${module}`,
+        readFileSync(join(COMPILED, "molecules", module), "utf8"),
+      ] as const,
+  );
+
+  const compiled = (name: string): ReadonlyArray<readonly [string, string]> => [
+    [`flows/${name}.ts`, readFileSync(join(COMPILED, `${name}.ts`), "utf8")],
+    ...molecules,
+  ];
+
   return Object.fromEntries(
     Object.entries(catalog)
       .filter(([name]) => names.includes(name))
-      .flatMap(([, recipe]) => [recipeEntryOf(recipe), ...(recipe.prompts ?? [])])
-      .map((file) => [file, readFileSync(join(RECIPES, file), "utf8")]),
+      .flatMap(([name, recipe]) => [
+        ...[recipeEntryOf(recipe), ...(recipe.prompts ?? [])].map(
+          (file) => [file, readFileSync(join(RECIPES, file), "utf8")] as const,
+        ),
+        ...compiled(name),
+      ]),
   );
+};
+
+// The TypeScript recipes named, as a repo that copied them before the
+// recipes were organisms still holds them (test/copied-recipes/), with the
+// prompts they render.
+export const copiedRecipeFiles = (names: ReadonlyArray<string>) => {
+  const prompts = Object.fromEntries(
+    Object.entries(recipeFiles(names)).filter(([file]) => file.startsWith("prompts/")),
+  );
+
+  return {
+    ...prompts,
+    ...Object.fromEntries(
+      names.map((name) => [
+        `flows/${name}.ts`,
+        readFileSync(join(ROOT, "test/copied-recipes", `${name}.ts`), "utf8"),
+      ]),
+    ),
+  };
 };
 
 const SLUG = "dataquail/demo";
@@ -99,7 +140,7 @@ export type MachineOptions = {
   readonly spokes?: Readonly<Record<string, Json>>;
 };
 
-const REVIEW_LOOP = ["implement", "review", "re-review", "address-review"];
+export const REVIEW_LOOP = ["implement", "review", "re-review", "address-review"];
 
 // One call of a fake agent, as fakebin/claude and fakebin/codex log it after
 // "session ".

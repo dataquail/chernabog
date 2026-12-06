@@ -9,11 +9,11 @@ import { describe, expect, test } from "bun:test";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import epicRecipe from "../packages/recipes/flows/epic.ts";
-import implementRecipe from "../packages/recipes/flows/implement.ts";
-import postMergeRecipe from "../packages/recipes/flows/post-merge.ts";
-import reviewRecipe from "../packages/recipes/flows/review.ts";
 import { CiPlan } from "../src/modules/runs/domain/domain-services/ci-plan.domain-service.ts";
+import epicRecipe from "./copied-recipes/epic.ts";
+import implementRecipe from "./copied-recipes/implement.ts";
+import postMergeRecipe from "./copied-recipes/post-merge.ts";
+import reviewRecipe from "./copied-recipes/review.ts";
 
 const flows = [
   { flow: "implement", personas: ["author-bot"], recipe: implementRecipe },
