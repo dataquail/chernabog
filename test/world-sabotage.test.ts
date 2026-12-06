@@ -30,6 +30,7 @@ import { describe, expect } from "bun:test";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import addressReview from "../packages/recipes/flows/address-review.ts";
 import epic from "../packages/recipes/flows/epic.ts";
@@ -354,6 +355,7 @@ const PARKS: ReadonlyArray<Park> = [
     flow: "post-merge",
     recipe: postMerge,
     document: Option.none(),
+    organism: "post-merge",
     world: () => {
       const fake = makeFake("approve", { ciJob: true });
       fake.states.pull = "merged";
@@ -557,6 +559,26 @@ const sabotage = (fake: Fake, park: Park, how: Sabotage["how"]) =>
 // cursor back, and the answers read after it are the same.
 const VOLATILE = ["since", "after"];
 
+// Data without its volatile keys, at any depth: an organism's park keeps
+// when its wait began among what it carries.
+const JsonObject = Schema.Record(Schema.String, Schema.Json);
+
+const steady = (data: Json): Json => {
+  if (Array.isArray(data)) {
+    return data.map(steady);
+  }
+
+  return Option.match(Schema.decodeUnknownOption(JsonObject)(data), {
+    onNone: () => data,
+    onSome: (object) =>
+      Object.fromEntries(
+        Object.entries(object)
+          .filter(([key]) => !VOLATILE.includes(key))
+          .map(([key, value]) => [key, steady(value)]),
+      ),
+  });
+};
+
 // A record, without when it was written or when its wait began: two journeys
 // run at different times.
 const comparable = (fake: Fake) =>
@@ -567,11 +589,7 @@ const comparable = (fake: Fake) =>
         phase: `${found.phase}`,
         from: Option.getOrNull(Option.map(found.from, (phase) => `${phase}`)),
         by: `${found.by}`,
-        data: Option.getOrNull(
-          Option.map(found.data, (data) =>
-            Object.fromEntries(Object.entries(data).filter(([key]) => !VOLATILE.includes(key))),
-          ),
-        ),
+        data: Option.getOrNull(Option.map(found.data, (data) => steady(data))),
         blobs: found.blobs,
       },
     ]),

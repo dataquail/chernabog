@@ -82,7 +82,12 @@ import * as Ledger from "./ledger-check.ts";
 import * as Phases from "./phases.ts";
 import { NO_RECORD, PHASES } from "./phases.ts";
 import { planBlocks, planLoopStates, planSources, specSubject } from "./plan-blocks.ts";
-import { mergedSubject, postMergeBlocks, postMergeSources } from "./post-merge-blocks.ts";
+import {
+  mergedSubject,
+  parkedMerge,
+  postMergeBlocks,
+  postMergeSources,
+} from "./post-merge-blocks.ts";
 import * as PullRequest from "./pull-request.ts";
 import { reReviewBlocks, reReviewSources } from "./re-review-blocks.ts";
 import {
@@ -1554,6 +1559,7 @@ export const parkingSubjects: ReadonlyArray<SubjectName> = [
   "pull-request",
   "changes-asked",
   "conflict",
+  "merged",
 ];
 
 const parkedItemOf =
@@ -1573,6 +1579,10 @@ const parkedItemOf =
 
     if (subject === "conflict") {
       return Review.parkedConflict(name, parked).pipe(reportAs("trigger"));
+    }
+
+    if (subject === "merged") {
+      return parkedMerge(name, parked).pipe(reportAs("trigger"));
     }
 
     return Effect.succeedNone;

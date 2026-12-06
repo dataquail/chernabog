@@ -1,0 +1,98 @@
+# The post-merge organism (ADR 25): what a team tunes. It watches CI on the
+# base branch after a pull request this persona wrote merges. Nothing else
+# looks at the merge commit: when CI goes red there, a person finds out when
+# the next pull request's CI fails. This flow reads the merge commit's push
+# CI and, when it's red, files a follow-up issue labelled auto:eligible, with
+# the failed runs and the tail of their logs, so implement takes the fix on.
+#
+# Each pull request is watched once: the run's first step records its
+# watched phase, which the trigger reads, and comments that it is watching.
+# A red merge of a follow-up's own fix goes to a person, not to another
+# follow-up; and when CI was already red before the merge, the merge didn't
+# break it, and nothing is filed.
+#
+# Push CI can take minutes or hours, so while it pends the run parks, and
+# ends; a new run takes the merge up at the reading once CI settles, or none
+# started within noCiGrace. Still pending past ciTimeout, both counted from
+# when the watch began, it goes to a person. A repo copies it into
+# .chernabog/documents/.
+flow: post-merge
+subject: merged
+concurrency: 4
+trigger:
+  - use: pr.mergedRecently
+# What each error the steps raise means for this flow (ADR 25, decision 2):
+# a step that stops for a person has said why already.
+failure: { NeedsHuman: told, Skip: skip, StepFailed: fail }
+steps:
+  - id: watching
+    use: merged.markWatched
+    in: { pr: trigger.pr, sha: trigger.sha, base: trigger.base }
+  - id: since
+    use: merged.watchSince
+  - id: ci
+    use: merged.readCi
+    in: { pr: trigger.pr, sha: trigger.sha, base: trigger.base, since: since }
+    on:
+      pending:
+        steps:
+          - park: awaiting-merge-ci
+            until: { use: merged.ciSettled, in: { sha: trigger.sha, since: since } }
+            within: { setting: ciTimeout, default: 2 hours }
+            carry: [since, trigger.sha]
+            resume: ci
+            expired:
+              - id: late
+                use: merged.stayedPending
+                in: { pr: trigger.pr, sha: trigger.sha, base: trigger.base }
+              - end: needs-human
+                reason: late
+      none:
+        as: quiet
+        steps:
+          - end: done
+            summary: quiet.summary
+      green:
+        as: passed
+        steps:
+          - end: done
+            summary: passed.summary
+      red:
+        as: red
+        steps:
+          - id: before
+            use: merged.redBefore
+            in: { pr: trigger.pr, sha: trigger.sha }
+            on:
+              already-red:
+                as: already
+                steps:
+                  - end: done
+                    summary: already.summary
+          - id: closes
+            use: merged.closesFollowUp
+            in: { issue: trigger.issue }
+          - id: failed
+            use: merged.failureDetails
+            in: { ci: red }
+          - id: filed
+            use: merged.fileFollowUp
+            in:
+              pr: trigger.pr
+              url: trigger.url
+              title: trigger.title
+              sha: trigger.sha
+              base: trigger.base
+              ci: red
+              details: failed.details
+              fixed: closes.fixed
+          - id: linked
+            use: merged.linkFollowUp
+            in:
+              pr: trigger.pr
+              sha: trigger.sha
+              base: trigger.base
+              followUp: filed
+              fixed: closes.fixed
+          - end: done
+            summary: linked

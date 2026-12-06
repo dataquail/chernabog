@@ -1887,7 +1887,7 @@ export const RESOLVE_CONFLICTS_PARKING_SCENARIOS = scenarios((scenario) => {
   );
 });
 
-const MERGE_SHA = "merge5678";
+export const MERGE_SHA = "merge5678";
 const FAILED_RUN = "https://github.com/dataquail/demo/actions/runs/41/job/42";
 
 export const POST_MERGE_WORK_ITEM = item(`merged-${PULL}`, {
@@ -1900,7 +1900,7 @@ export const POST_MERGE_WORK_ITEM = item(`merged-${PULL}`, {
 });
 
 // The persona's pull request, merged a moment ago.
-const mergedPull = () => {
+export const mergedPull = () => {
   const fake = repoFake("approve");
   fake.states.pull = "merged";
 
@@ -1923,6 +1923,35 @@ const redMerge = () => {
 };
 
 const WATCHED = "Watching CI on";
+
+// post-merge's park on push CI, which the recipe and the organism (ADR 25,
+// decision 11) both take: CI still runs when the run first reads it, so the
+// run parks and ends; once CI is green, the run that takes the merge up
+// reads it again.
+export const POST_MERGE_PARKING_SCENARIOS = scenarios((scenario) => {
+  scenario(
+    "when push CI on the merge commit is pending, then green, read again by the run that takes it up",
+    () => {
+      const fake = mergedPull();
+      fake.commitCi.set(MERGE_SHA, { state: "pending", waitingOn: ["test"], failedRuns: [] });
+
+      return fake;
+    },
+    "done",
+    {
+      // The recipe's wait on its own signal; the organism's park on its phase.
+      signal: ["merge-ci-settled", "awaiting-merge-ci"],
+      change: (fake) => {
+        fake.commitCi.set(MERGE_SHA, { state: "green", failedRuns: [] });
+      },
+    },
+    {},
+    (recipe) => {
+      expect(recipe.summary).toBe(`#${PULL}: CI on merge56 is green`);
+      expect(recipe.phases[`pr-${PULL}`]).toBe("watched");
+    },
+  );
+});
 
 export const POST_MERGE_SCENARIOS = scenarios((scenario) => {
   const watched = (recipe: Observed) => {
