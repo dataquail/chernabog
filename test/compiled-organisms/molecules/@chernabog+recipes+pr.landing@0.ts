@@ -55,6 +55,13 @@ const run = (input: { readonly "pr": In<"pr.ships">["pr"] & In<"pr.waitingOnLaye
       // steps[3].on.conflicts.steps[0]
       return { "$outcome": "conflicts" as const, "summary": conflicting.summary };
     }
+    const merge_pending = catalogue["pr.merge"].outcomes["pending"](merge);
+    if (Option.isSome(merge_pending)) {
+      yield* PlanNodes.branched("merge", Option.none(), "pending");
+      const running = merge_pending.value;
+      // steps[3].on.pending.steps[0]
+      return { "$outcome": "pending" as const, "summary": running.summary };
+    }
     // steps[4]
     return { "$outcome": "merged" as const, "summary": merge.summary };
   });
@@ -66,6 +73,7 @@ export default Molecules.define("@chernabog/recipes/pr.landing@0", run, {
   "unshipped": (output: Out) => Option.liftPredicate(output, (each): each is Extract<Out, { readonly $outcome: "unshipped" }> => each.$outcome === "unshipped"),
   "stacked": (output: Out) => Option.liftPredicate(output, (each): each is Extract<Out, { readonly $outcome: "stacked" }> => each.$outcome === "stacked"),
   "held": (output: Out) => Option.liftPredicate(output, (each): each is Extract<Out, { readonly $outcome: "held" }> => each.$outcome === "held"),
+  "pending": (output: Out) => Option.liftPredicate(output, (each): each is Extract<Out, { readonly $outcome: "pending" }> => each.$outcome === "pending"),
   "conflicts": (output: Out) => Option.liftPredicate(output, (each): each is Extract<Out, { readonly $outcome: "conflicts" }> => each.$outcome === "conflicts"),
   "merged": (output: Out) => Option.liftPredicate(output, (each): each is Extract<Out, { readonly $outcome: "merged" }> => each.$outcome === "merged"),
 });
