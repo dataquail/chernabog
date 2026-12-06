@@ -23,11 +23,14 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import YAML from "yaml";
 
+import reReview from "../packages/recipes/flows/re-review.ts";
 import review from "../packages/recipes/flows/review.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import {
   observe,
   type Observed,
+  RE_REVIEW_SCENARIOS,
+  RE_REVIEW_WORK_ITEM,
   REVIEW_SCENARIOS,
   REVIEW_WORK_ITEM,
   reviewAsked,
@@ -267,6 +270,67 @@ describe("the review organism's held merge", () => {
         expect(fake.labelsOf(PULL)).toContain(DEFAULT_LABELS.needsHuman);
         expect(fake.phases()[`pr-${PULL}`]).toBe("with-person");
         expect(yield* parkedItems(fake, flow)).toEqual([]);
+      }),
+    60_000,
+  );
+});
+
+describe("the re-review organism runs as the recipe does", () => {
+  for (const scenario of RE_REVIEW_SCENARIOS) {
+    effect(
+      scenario.title,
+      () => runsAsTheRecipe("re-review", reReview, scenario, RE_REVIEW_WORK_ITEM),
+      60_000,
+    );
+  }
+});
+
+describe("the re-review organism's held merge", () => {
+  effect(
+    "is kept on the pull request's record, and offered again under the re-review's own work item",
+    () =>
+      Effect.gen(function* () {
+        const flow = (yield* organism("re-review")).default;
+
+        const { settings, setup } = Option.getOrThrow(
+          Arr.findFirst(RE_REVIEW_SCENARIOS, (each) => each.title.includes("merge holds")),
+        );
+
+        // The fake the run parks on, kept to read its record and offer it again.
+        const made: Array<Fake> = [];
+
+        const run = yield* observe(
+          flow,
+          "re-review",
+          () => {
+            const fake = setup();
+            made.push(fake);
+
+            return fake;
+          },
+          RE_REVIEW_WORK_ITEM,
+          void 0,
+          settings,
+        );
+
+        const fake = Option.getOrThrow(Arr.head(made));
+
+        expect(run.status).toBe("ended-at-park");
+        // The record is the pull request's, pr-7, never the work item's key:
+        // nothing is kept, or claimed, under that.
+        expect(fake.phases()[`pr-${PULL}`]).toBe("merge-held");
+        expect(Object.keys(fake.phases())).not.toContain(RE_REVIEW_WORK_ITEM.key);
+
+        fake.merge.baseCi = Option.some({ state: "green" });
+        fake.people.requested = [];
+
+        const [again] = yield* parkedItems(fake, flow, settings);
+
+        expect(again.key).toBe(RE_REVIEW_WORK_ITEM.key);
+        expect(again.data).toMatchObject({ pullRequest: PULL });
+        expect(Option.map(Resume.takenUp(again), (park) => park.phase)).toEqual(
+          Option.some("merge-held"),
+        );
       }),
     60_000,
   );
