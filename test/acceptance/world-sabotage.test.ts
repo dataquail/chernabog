@@ -111,7 +111,7 @@ const HANDING_OFF = PARKING_DOCUMENT.replace(
             in: { pr: opened.number }
           - id: ready
             use: issue.handOff
-            in: { issue: trigger.issue, pr: read, summary: read.body }
+            in: { issue: trigger.issue, pr: read, summary: read.description }
             failure: { PullRequestClosed: person }
           - end: done
             summary: ready`,

@@ -166,8 +166,9 @@ steps:
                     branch: claim.branch
                     base: claim.base
                 - next: {}
-    # The hand-off tells the issue the pull request's body, read back the
-    # same whether or not the run parked.
+    # The hand-off tells the issue the pull request's description, read
+    # back the same whether or not the run parked, and asks for a review
+    # only of one that isn't a draft.
     on:
       clear:
         steps:
@@ -176,6 +177,6 @@ steps:
             in: { pr: attempt.pr.number }
           - id: handedOff
             use: issue.handOff
-            in: { issue: trigger.issue, pr: opened, summary: opened.body }
+            in: { issue: trigger.issue, pr: opened, summary: opened.description }
           - end: done
             summary: handedOff

@@ -17,6 +17,7 @@ import {
   type RepoSettings,
   Settings as CoreSettings,
 } from "@chernabog/core";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -435,3 +436,13 @@ export const mergeHold = Effect.map(read(MergeHold), (own) => ({
   enabled: own.holdMergesOnBrokenBase ?? false,
   timeout: Option.flatMap(Option.fromUndefinedOr(own.mergeHoldTimeout), parseDuration),
 }));
+
+// How long a flow document's block waits inside its run at most (ADR 25,
+// decision 11): plan.awaitAnswer for an answer, pr.land holding a merge.
+// Well inside the hub's bound on a spoke's phase (four hours by default, ADR
+// 23 decision 4), which the run has already spent some of, so the hub never
+// ends the run failed while it waits. Not a setting: a test shortens it.
+export const InRunWaitMost = Context.Reference<Duration.Duration>(
+  "@chernabog/sdk/Settings/InRunWaitMost",
+  { defaultValue: () => Duration.hours(1) },
+);

@@ -724,6 +724,11 @@ export const answerNow = (spec: number, round: number, within: Duration.Input) =
 export const answerPolled = (spec: number, round: number, within: Duration.Input, poll: number) =>
   answerIn(`plan-answer-${round}-${poll}`, spec, round, within);
 
+// Whether the spec still waits on a person's answer to its plan: open, and
+// not handed to a person. Journaled as `step`, so a replay decides the same.
+export const stillWaiting = (spec: number, step: string) =>
+  activity(step, Effect.map(specWaiting(spec), Option.isSome), Schema.Boolean);
+
 const decodePlanText = Schema.decodeUnknownOption(Schema.fromJsonString(Plan));
 
 // The plan posted in `round`, from the blob the spec's record names; none

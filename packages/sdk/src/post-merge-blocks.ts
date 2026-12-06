@@ -350,9 +350,9 @@ const shortOf = (sha: CommitSha) => sha.slice(0, 7);
 // the noCiGrace setting is no CI for this push; still pending after the
 // ciTimeout setting is a person's to look at; both count from when the watch
 // began, across the runs that take it up. A first reading still pending
-// parks, given somewhere to (`parking`, from when the watch began); with
-// nowhere, as at a document's node a run can't take the watch up at, it reads CI once a
-// minute, durably.
+// parks, given somewhere to (`parking`, from when the watch began), as the
+// recipe's does; with nowhere, as a document's merged.awaitCi, which waits
+// inside the run (ADR 25, decision 11), it reads CI once a minute, durably.
 const awaitMergeCi = <E, R>(
   merge: Merge,
   limits: WatchLimits,

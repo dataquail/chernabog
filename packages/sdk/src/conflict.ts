@@ -108,8 +108,8 @@ const restoreReview = (pullRequest: number, restore: Restore) =>
 // session that resolved the conflict, as Implement.waitForCi does. A first
 // reading still pending records awaiting-conflict-ci on the pull request, with
 // the record it parks over and when the wait began, and parks (`parkAt` says
-// where: parkOnPullRequest for the recipe, Resume.parking for a document's
-// node a run can take the wait up at).
+// where: parkOnPullRequest for the recipe; none for a document's
+// conflict.waitForCi, which waits inside the run, ADR 25 decision 11).
 // A run that takes it up waits on from `firstRound`, and past ciTimeout,
 // counted from when the round began, fails with CiTimedOut. However the wait
 // ends, short of the park, the record it parked over is recorded again.

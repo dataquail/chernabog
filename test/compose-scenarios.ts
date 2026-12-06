@@ -2788,7 +2788,7 @@ const [APPROVED] = REVIEW_SCENARIOS.filter(
 // held merge) and a document's readings in its run (each answer read again,
 // the base read again past the first).
 const WAIT_STEP =
-  /^(?:plan-\d+-waits|await-.+|claim-again|plan-answer-\d+(?:-\d+)?|posted-plan-\d+|merge-held-pr-\d+-.+|base-ci-pr-\d+-(?:[2-9]|\d{2,}))$/;
+  /^(?:plan-\d+-waits|await-.+|claim-again|plan-answer-\d+(?:-\d+)?|plan-\d+-still-waiting-\d+|posted-plan-\d+|merge-held-pr-\d+-.+|merge-hold-person-pr-\d+-.+|base-ci-pr-\d+-(?:[2-9]|\d{2,}))$/;
 
 // A document whose block waits inside its run where the recipe parks
 // (plan.awaitAnswer, pr.land; interim until #824 and #825) journals its
