@@ -12,7 +12,7 @@ import * as Result from "effect/Result";
 
 import { decodeRepoManifest } from "../../src/modules/recipes/domain/recipe/repo-manifest.value-object.ts";
 import { RELEASED_SDK } from "../../src/platform/flow-deps.ts";
-import { ACME_DEPLOY, ACME_TOKEN, UPSTREAM_FIX } from "./fake-registry.ts";
+import { ACME_DEPLOY, ACME_ORGANISM, ACME_TOKEN, UPSTREAM_FIX } from "./fake-registry.ts";
 import { openSandbox, recipeFiles, type Sandbox } from "./sandbox.ts";
 
 describe("recipes", () => {
@@ -142,6 +142,45 @@ describe("recipes", () => {
       sandbox.registry.requests.filter((request) => request.startsWith("@acme/recipes ")),
     ).toContain(`@acme/recipes Bearer ${ACME_TOKEN}`);
   }, 60_000);
+
+  test("recipes add copies an organism into documents/ and compiles it, and --import refuses one", async () => {
+    const { code, output } = await sandbox.runCli([
+      "recipes",
+      "add",
+      "@acme/recipes/acme-implement",
+    ]);
+
+    expect(output).toContain(
+      "wrote .chernabog/documents/acme-implement.yaml (@acme/recipes/acme-implement recipe, 1.0.0)",
+    );
+    expect(output).toContain(".chernabog/flows/acme-implement.ts: written");
+    expect(code).toBe(0);
+    expect(readFileSync(join(dir(), "documents", "acme-implement.yaml"), "utf8")).toBe(
+      ACME_ORGANISM,
+    );
+    expect(existsSync(flow("acme-implement"))).toBe(true);
+    expect(copied("documents/acme-implement.yaml")).toEqual({
+      from: "@acme/recipes/acme-implement",
+      version: "1.0.0",
+    });
+
+    const listed = await sandbox.runCli(["recipes", "list"]);
+    expect(listed.output).toContain(
+      "✓ @acme/recipes/acme-implement: Implements, as the company tunes it",
+    );
+
+    const imported = await sandbox.runCli([
+      "recipes",
+      "add",
+      "--import",
+      "@acme/recipes/acme-implement",
+    ]);
+
+    expect(imported.output).toContain(
+      "@acme/recipes/acme-implement is a flow document, which a repo copies rather than imports",
+    );
+    expect(imported.code).not.toBe(0);
+  }, 120_000);
 
   test("recipes diff shows how the repo's flows differ from the version each was copied from", async () => {
     writeFileSync(

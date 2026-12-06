@@ -8,7 +8,7 @@ import { FlowImportSpecifications } from "../domain/flow-import/flow-import.spec
 import { FlowImportsRepository } from "../domain/flow-import/flow-imports.repository.ts";
 import { ChernabogDirClient } from "../domain/ports/clients/chernabog-dir.client.ts";
 import { RecipePackagesClient } from "../domain/ports/clients/recipe-packages.client.ts";
-import { RecipeFilesFailed } from "../domain/recipe/recipe.errors.ts";
+import { DocumentRecipeNotImported, RecipeFilesFailed } from "../domain/recipe/recipe.errors.ts";
 import { RecipeRootOps } from "../domain/recipe/recipe.root-ops.ts";
 import {
   decodeRepoManifest,
@@ -39,6 +39,12 @@ export const importRecipesHandler = Effect.fn("importRecipesHandler")(
     const recipes = yield* Effect.fromResult(
       RecipeRootOps.allNamed(yield* packages.installed(root), names),
     );
+
+    const document = Arr.findFirst(recipes, RecipeRootOps.isDocument);
+
+    if (Option.isSome(document)) {
+      return yield* new DocumentRecipeNotImported({ recipe: RecipeRootOps.refOf(document.value) });
+    }
 
     const current = new Map(
       (yield* imports

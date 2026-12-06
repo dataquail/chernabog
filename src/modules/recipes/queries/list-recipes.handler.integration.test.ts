@@ -33,6 +33,7 @@ describe("listRecipesHandler", () => {
           ["review", "copied"],
           ["re-review", "available"],
           ["@acme/recipes/deploy", "imported"],
+          ["@acme/recipes/tuned", "available"],
         ]);
         expect(recipes[0].docs).toEqual(Option.some("https://docs/implement/"));
       }).pipe(Effect.provide(repos.layer)),

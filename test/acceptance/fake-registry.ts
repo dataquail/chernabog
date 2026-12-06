@@ -3,7 +3,8 @@
 // @chernabog/recipes is packed from packages/recipes/, at 0.1.0 and at 0.2.0,
 // which changes the implement recipe; @acme/recipes, a company's own
 // package, answers only with its token, at 1.0.0 and at 2.0.0, which is
-// written for an SDK the repo doesn't have. acme-ci ships molecules alone
+// written for an SDK the repo doesn't have, and ships a flow and an organism
+// (a flow document, which a repo copies and compiles). acme-ci ships molecules alone
 // (ADR 25, decision 7): implement.attempt and change.publish, as
 // @chernabog/recipes has them, at 2.0.0 and 3.0.0, and, once a test releases
 // them, 2.1.0, which changes their bodies alone, and 2.2.0, which breaks
@@ -98,6 +99,12 @@ export default defineFlow({
 });
 `;
 
+// A company's organism: the implement organism @chernabog/recipes ships,
+// under a name and phases of its own, over that package's molecules.
+export const ACME_ORGANISM = readFileSync(join(RECIPES, "documents", "implement.yaml"), "utf8")
+  .replace("flow: implement", "flow: acme-implement")
+  .replaceAll("park: awaiting-", "park: acme-implement-");
+
 const acmeRecipes = (version: string, sdkRange: string): Release => ({
   manifest: {
     name: "@acme/recipes",
@@ -110,10 +117,18 @@ const acmeRecipes = (version: string, sdkRange: string): Release => ({
           flow: "flows/deploy.ts",
           prompts: ["prompts/deploy.md"],
         },
+        "acme-implement": {
+          description: "Implements, as the company tunes it",
+          document: "documents/acme-implement.yaml",
+        },
       },
     },
   },
-  files: { "flows/deploy.ts": ACME_DEPLOY, "prompts/deploy.md": "Deploy {{repo}}.\n" },
+  files: {
+    "flows/deploy.ts": ACME_DEPLOY,
+    "prompts/deploy.md": "Deploy {{repo}}.\n",
+    "documents/acme-implement.yaml": ACME_ORGANISM,
+  },
 });
 
 // A package of molecules alone, as @chernabog/recipes has them, changed.

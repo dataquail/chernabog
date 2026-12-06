@@ -67,8 +67,11 @@ export const REGISTRY: FakeRegistry = {
   "@acme/recipes": {
     "1.0.0": {
       sdkRange: "^0.6.0",
-      recipes: { deploy: { description: "Deploys", flow: "flows/deploy.ts" } },
-      files: { "flows/deploy.ts": "deploy\n" },
+      recipes: {
+        deploy: { description: "Deploys", flow: "flows/deploy.ts" },
+        tuned: { description: "Deploys, tuned", document: "documents/tuned.yaml" },
+      },
+      files: { "flows/deploy.ts": "deploy\n", "documents/tuned.yaml": "flow: tuned\n" },
     },
   },
 };

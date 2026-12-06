@@ -25,7 +25,10 @@ import * as Schema from "effect/Schema";
 import implement from "../packages/recipes/flows/implement.ts";
 import RecipesPackage from "../packages/recipes/package.json" with { type: "json" };
 import { Asker } from "../src/interface/cli/asker.prompt.ts";
-import { RecipePackageManifest } from "../src/modules/recipes/domain/recipe/recipe-package.value-object.ts";
+import {
+  recipeEntryOf,
+  RecipePackageManifest,
+} from "../src/modules/recipes/domain/recipe/recipe-package.value-object.ts";
 import { bakeRecipes, diffLines } from "../src/modules/recipes/interface/cli/recipes.endpoint.ts";
 import { RecipesModule } from "../src/modules/recipes/recipes.module.ts";
 import { RecipesQueries } from "../src/modules/recipes/recipes.query-handlers.ts";
@@ -117,7 +120,7 @@ describe("the recipes", () => {
       const fs = yield* FileSystem.FileSystem;
 
       const owned = new Set<string>(
-        RECIPES.flatMap((recipe) => [recipe.flow, ...(recipe.prompts ?? [])]),
+        RECIPES.flatMap((recipe) => [recipeEntryOf(recipe), ...(recipe.prompts ?? [])]),
       );
 
       const files = [
@@ -132,7 +135,7 @@ describe("the recipes", () => {
   effect("none calls a whole workflow of the SDK", () =>
     Effect.gen(function* () {
       for (const recipe of RECIPES) {
-        expect(yield* recipeText(recipe.flow)).not.toMatch(
+        expect(yield* recipeText(recipeEntryOf(recipe))).not.toMatch(
           /\b(Implement|Review)\.(workflow|reReviewWorkflow|addressWorkflow)\b/,
         );
       }
@@ -179,7 +182,7 @@ describe("the recipes", () => {
   effect("nor an SDK trigger, whose filters would hide its policy", () =>
     Effect.gen(function* () {
       for (const recipe of RECIPES) {
-        expect(yield* recipeText(recipe.flow)).not.toMatch(
+        expect(yield* recipeText(recipeEntryOf(recipe))).not.toMatch(
           /\b(Implement\.trigger|Review\.(trigger|reReviewTrigger|addressTrigger))\b/,
         );
       }

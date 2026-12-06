@@ -96,13 +96,158 @@ const describeAdded = (added: RecipesAdded) =>
     ),
   );
 
+const COMPILE_OUTCOME = {
+  wrote: (flow: string) => `.chernabog/flows/${flow}.ts: written`,
+  unchanged: (flow: string) => `.chernabog/flows/${flow}.ts: up to date`,
+  stale: (flow: string) =>
+    `.chernabog/flows/${flow}.ts: not what its document compiles to; chernabog recipes compile ${flow} writes it`,
+};
+
+const ALIASES = {
+  installed: { added: "added and installed", removed: "removed" },
+  stale: {
+    added: "the flows reach it, but it isn't listed; chernabog recipes compile adds it",
+    removed: "no flow reaches it; chernabog recipes compile removes it",
+  },
+};
+
+const CONTRACTS = {
+  wrote: "written",
+  unchanged: "up to date",
+  stale: "not what the flows reach; chernabog recipes compile writes it",
+};
+
+// The aliases a compile changed or would, the contracts that grew, and the
+// record the next compile holds each major to.
+const describeMolecules = ({ aliases, contracts, grown }: FlowDocumentsCompiled) => [
+  ...Option.match(Option.fromUndefinedOr(aliases), {
+    onNone: () => [],
+    onSome: ({ added, complete, outcome, removed }) => [
+      ...added.map((alias) => `.chernabog/package.json: ${alias}: ${ALIASES[outcome].added}`),
+      ...removed.map((alias) => `.chernabog/package.json: ${alias}: ${ALIASES[outcome].removed}`),
+      ...Option.toArray(
+        Option.liftPredicate(
+          "note: not every alias the flows need is known yet: a document or molecule that won't read, or an alias not installed, may reach more",
+          () => !complete,
+        ),
+      ),
+    ],
+  }),
+  ...grown.map((problem) => `note: ${problem.file}: ${problem.message}`),
+  ...Option.toArray(
+    Option.map(
+      Option.fromUndefinedOr(contracts),
+      (outcome) => `.chernabog/flows/molecules/contracts.json: ${CONTRACTS[outcome]}`,
+    ),
+  ),
+];
+
+// One flow compiled: its problems, or what became of its file, with the
+// molecules' modules that made it stale or written, and why a document not
+// named compiled.
+const describeFlow = (compiled: CompiledFlow) => {
+  const { flow, outcome, problems } = compiled;
+
+  if (outcome === "problems") {
+    return problems.map((problem) =>
+      [
+        `${problem.file}:${problem.line}:${problem.column}`,
+        // A problem of the document as a whole has no path to say.
+        ...Option.toArray(Option.liftPredicate(problem.path, (path) => path !== "")),
+        problem.message,
+      ].join(": "),
+    );
+  }
+
+  const modules = Option.match(Option.fromUndefinedOr(compiled.modules), {
+    onNone: () => "",
+    onSome: (differ) =>
+      ` (${differ.map((module) => `.chernabog/flows/molecules/${module}`).join(", ")} too)`,
+  });
+
+  const because = Option.match(Option.fromUndefinedOr(compiled.because), {
+    onNone: () => "",
+    onSome: (why) => `, as ${why}`,
+  });
+
+  return [`${COMPILE_OUTCOME[outcome](flow)}${modules}${because}`];
+};
+
+const describeCompiled = (compiled: FlowDocumentsCompiled, check: boolean) => {
+  const { flows, phaseGaps, unknown, unusedModules } = compiled;
+
+  return [
+    ...describeMolecules(compiled),
+    ...Option.toArray(
+      Option.liftPredicate(
+        "no flow documents in .chernabog/documents/",
+        () => flows.length + unknown.length === 0,
+      ),
+    ),
+    ...unknown.map((name) => `no document named ${name} in .chernabog/documents/`),
+    ...flows.flatMap(describeFlow),
+    ...unusedModules.map((module) =>
+      Option.match(
+        Option.liftPredicate(module, () => check),
+        {
+          onNone: () => `.chernabog/flows/molecules/${module}: removed, as no flow uses it`,
+          onSome: () =>
+            `.chernabog/flows/molecules/${module}: no flow uses it; chernabog recipes compile removes it`,
+        },
+      ),
+    ),
+    // A gap across the flows is a warning, which fails nothing: one a flow
+    // without a document may fill is only a note.
+    ...(phaseGaps ?? []).map(
+      (gap) =>
+        `${Option.getOrElse(
+          Option.liftPredicate("warning", () => gap.certain),
+          () => "note",
+        )}: ${gap.message}`,
+    ),
+    ...Option.toArray(
+      Option.liftPredicate(
+        "Types not checked: install typescript in .chernabog/ to have each wire's checked too.",
+        () => flows.some((flow) => flow.outcome !== "problems" && !flow.typeChecked),
+      ),
+    ),
+    // The check of a document's types waits on its other problems, so fixing
+    // these can show more.
+    ...Option.toArray(
+      Option.liftPredicate(
+        "Types not checked: a document's wires are checked once its other problems are fixed, so compile again after fixing these.",
+        () => flows.some((flow) => flow.outcome === "problems" && !flow.typeChecked),
+      ),
+    ),
+  ];
+};
+
+// Whether copying wrote a flow document, which runs only once compiled.
+const wroteDocument = (added: RecipesAdded) =>
+  added.files.some(
+    ({ file, outcome }) => outcome === "wrote" && file.startsWith(".chernabog/documents/"),
+  );
+
 // Copies the recipes chosen into the repo at `root`, and the lines that say
-// what it wrote.
+// what it wrote. A recipe that is a flow document is compiled to its flow
+// file, with the molecules it uses, as recipes compile would.
 export const bakeRecipes = (root: string, named: Option.Option<ReadonlyArray<string>>) =>
   Effect.gen(function* () {
     const names = yield* chooseRecipes(root, named);
+    const commands = yield* RecipesCommands;
+    const added = yield* commands.AddRecipesCommand({ root, names });
 
-    return describeAdded(yield* (yield* RecipesCommands).AddRecipesCommand({ root, names }));
+    if (!wroteDocument(added)) {
+      return describeAdded(added);
+    }
+
+    const compiled = yield* commands.CompileFlowDocumentsCommand({
+      root,
+      names: [],
+      check: false,
+    });
+
+    return [...describeAdded(added), ...describeCompiled(compiled, false)];
   });
 
 const MARKS = { copied: "✓", imported: "→", available: " " } as const;
@@ -286,132 +431,6 @@ const recipesEject = Command.make(
     "Copy an imported flow, with its prompts and steps, into this repo's .chernabog/, so the repo owns it from now on",
   ),
 );
-
-const COMPILE_OUTCOME = {
-  wrote: (flow: string) => `.chernabog/flows/${flow}.ts: written`,
-  unchanged: (flow: string) => `.chernabog/flows/${flow}.ts: up to date`,
-  stale: (flow: string) =>
-    `.chernabog/flows/${flow}.ts: not what its document compiles to; chernabog recipes compile ${flow} writes it`,
-};
-
-const ALIASES = {
-  installed: { added: "added and installed", removed: "removed" },
-  stale: {
-    added: "the flows reach it, but it isn't listed; chernabog recipes compile adds it",
-    removed: "no flow reaches it; chernabog recipes compile removes it",
-  },
-};
-
-const CONTRACTS = {
-  wrote: "written",
-  unchanged: "up to date",
-  stale: "not what the flows reach; chernabog recipes compile writes it",
-};
-
-// The aliases a compile changed or would, the contracts that grew, and the
-// record the next compile holds each major to.
-const describeMolecules = ({ aliases, contracts, grown }: FlowDocumentsCompiled) => [
-  ...Option.match(Option.fromUndefinedOr(aliases), {
-    onNone: () => [],
-    onSome: ({ added, complete, outcome, removed }) => [
-      ...added.map((alias) => `.chernabog/package.json: ${alias}: ${ALIASES[outcome].added}`),
-      ...removed.map((alias) => `.chernabog/package.json: ${alias}: ${ALIASES[outcome].removed}`),
-      ...Option.toArray(
-        Option.liftPredicate(
-          "note: not every alias the flows need is known yet: a document or molecule that won't read, or an alias not installed, may reach more",
-          () => !complete,
-        ),
-      ),
-    ],
-  }),
-  ...grown.map((problem) => `note: ${problem.file}: ${problem.message}`),
-  ...Option.toArray(
-    Option.map(
-      Option.fromUndefinedOr(contracts),
-      (outcome) => `.chernabog/flows/molecules/contracts.json: ${CONTRACTS[outcome]}`,
-    ),
-  ),
-];
-
-// One flow compiled: its problems, or what became of its file, with the
-// molecules' modules that made it stale or written, and why a document not
-// named compiled.
-const describeFlow = (compiled: CompiledFlow) => {
-  const { flow, outcome, problems } = compiled;
-
-  if (outcome === "problems") {
-    return problems.map((problem) =>
-      [
-        `${problem.file}:${problem.line}:${problem.column}`,
-        // A problem of the document as a whole has no path to say.
-        ...Option.toArray(Option.liftPredicate(problem.path, (path) => path !== "")),
-        problem.message,
-      ].join(": "),
-    );
-  }
-
-  const modules = Option.match(Option.fromUndefinedOr(compiled.modules), {
-    onNone: () => "",
-    onSome: (differ) =>
-      ` (${differ.map((module) => `.chernabog/flows/molecules/${module}`).join(", ")} too)`,
-  });
-
-  const because = Option.match(Option.fromUndefinedOr(compiled.because), {
-    onNone: () => "",
-    onSome: (why) => `, as ${why}`,
-  });
-
-  return [`${COMPILE_OUTCOME[outcome](flow)}${modules}${because}`];
-};
-
-const describeCompiled = (compiled: FlowDocumentsCompiled, check: boolean) => {
-  const { flows, phaseGaps, unknown, unusedModules } = compiled;
-
-  return [
-    ...describeMolecules(compiled),
-    ...Option.toArray(
-      Option.liftPredicate(
-        "no flow documents in .chernabog/documents/",
-        () => flows.length + unknown.length === 0,
-      ),
-    ),
-    ...unknown.map((name) => `no document named ${name} in .chernabog/documents/`),
-    ...flows.flatMap(describeFlow),
-    ...unusedModules.map((module) =>
-      Option.match(
-        Option.liftPredicate(module, () => check),
-        {
-          onNone: () => `.chernabog/flows/molecules/${module}: removed, as no flow uses it`,
-          onSome: () =>
-            `.chernabog/flows/molecules/${module}: no flow uses it; chernabog recipes compile removes it`,
-        },
-      ),
-    ),
-    // A gap across the flows is a warning, which fails nothing: one a flow
-    // without a document may fill is only a note.
-    ...(phaseGaps ?? []).map(
-      (gap) =>
-        `${Option.getOrElse(
-          Option.liftPredicate("warning", () => gap.certain),
-          () => "note",
-        )}: ${gap.message}`,
-    ),
-    ...Option.toArray(
-      Option.liftPredicate(
-        "Types not checked: install typescript in .chernabog/ to have each wire's checked too.",
-        () => flows.some((flow) => flow.outcome !== "problems" && !flow.typeChecked),
-      ),
-    ),
-    // The check of a document's types waits on its other problems, so fixing
-    // these can show more.
-    ...Option.toArray(
-      Option.liftPredicate(
-        "Types not checked: a document's wires are checked once its other problems are fixed, so compile again after fixing these.",
-        () => flows.some((flow) => flow.outcome === "problems" && !flow.typeChecked),
-      ),
-    ),
-  ];
-};
 
 const refusal = (
   { aliases, contracts, flows, unknown, unusedModules }: FlowDocumentsCompiled,

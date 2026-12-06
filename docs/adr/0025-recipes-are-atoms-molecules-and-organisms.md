@@ -64,6 +64,11 @@ all three are in the same files.
    - An **organism** is a flow's entry point: its trigger, its subject and
      the control flow that composes molecules and atoms into the flow's
      outcome, such as implementing an issue or reviewing a pull request.
+   - **As shipped (#825).** A recipe package lists an organism as a recipe
+     with `document:` in place of `flow:`. It is only ever copied: `recipes
+add` writes it to `.chernabog/documents/` and compiles it, and `recipes
+add --import`, or a `flows.<name>.from` that names it, is refused with
+     how to copy it. Molecules stay imported, at their majors.
 
 2. **Molecules report; organisms decide.** A molecule never parks, ends a
    run, hands work to a person, owns a trigger, or decides what a failure

@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 
 import {
+  recipeEntryOf,
   type RecipePackageManifest,
   SDK_PACKAGE,
 } from "../../../../kernel/recipe-package.value-object.ts";
@@ -13,8 +14,10 @@ import { RecipeRoot } from "./recipe.root.ts";
 
 export {
   formatRecipeRef,
+  isDocumentRecipe,
   OFFICIAL_PACKAGE,
   parseRecipeRef,
+  recipeEntryOf,
   type RecipeManifest,
   RecipePackageManifest,
   type RecipeRef,
@@ -40,7 +43,7 @@ export const recipePackageOf = (manifest: RecipePackageManifest): RecipePackage 
       version: manifest.version,
       name,
       description: recipe.description,
-      flow: recipe.flow,
+      flow: recipeEntryOf(recipe),
       prompts: recipe.prompts ?? [],
       stages: recipe.stages ?? [],
       docs: Option.fromUndefinedOr(recipe.docs),

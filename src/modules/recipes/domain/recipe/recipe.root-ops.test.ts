@@ -69,4 +69,20 @@ describe("RecipeRootOps", () => {
 
     expect(copied.map(RecipeRootOps.refOf)).toEqual(["review", "@acme/r/deploy"]);
   });
+
+  test("a recipe that is a flow document is copied into documents/, and a repo that has it has copied it", () => {
+    const organism = RecipeRoot.make({
+      ...recipe("@acme/r", "tuned"),
+      flow: "documents/tuned.yaml",
+    });
+
+    expect(RecipeRootOps.isDocument(organism)).toBe(true);
+    expect(RecipeRootOps.isDocument(acme.recipes[0])).toBe(false);
+    expect(RecipeRootOps.filesOf(organism)).toEqual(["documents/tuned.yaml"]);
+    expect(
+      RecipeRootOps.copiedIn([pkg("@acme/r", [organism])], (file) =>
+        ["documents/tuned.yaml"].includes(file),
+      ).map(RecipeRootOps.refOf),
+    ).toEqual(["@acme/r/tuned"]);
+  });
 });

@@ -16,6 +16,18 @@ export class UnknownRecipe extends Schema.TaggedError<
   }
 }
 
+// A recipe that is a flow document, named for importing: an organism is the
+// team's file (ADR 25), so a repo copies it and compiles it, and never runs
+// it from its package.
+export class DocumentRecipeNotImported extends Schema.TaggedError<
+  DocumentRecipeNotImported,
+  { readonly brand: "DocumentRecipeNotImported" }
+>()("DocumentRecipeNotImported", { recipe: Schema.String }) {
+  public override get message() {
+    return `${this.recipe} is a flow document, which a repo copies rather than imports: chernabog recipes add ${this.recipe} copies it into .chernabog/documents/ and compiles it`;
+  }
+}
+
 // A checkout's .chernabog/ couldn't be read or written, or diffed.
 export class RecipeFilesFailed extends Schema.TaggedError<
   RecipeFilesFailed,

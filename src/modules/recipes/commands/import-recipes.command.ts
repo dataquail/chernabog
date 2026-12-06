@@ -2,6 +2,7 @@ import { Command } from "@effect-server-utils/cqrs";
 import * as Schema from "effect/Schema";
 
 import {
+  DocumentRecipeNotImported,
   RecipeFilesFailed,
   RecipePackageMissing,
   RecipePackageUnavailable,
@@ -34,10 +35,13 @@ export class RecipesImported extends Schema.Class<
 // `flows.<name>.from`, and nothing is copied. A flow of that name already in
 // flows/, or imported from another recipe, is kept, never replaced. Each
 // package imported from moves to `dependencies`, which a snapshot installs.
+// A recipe that is a flow document is refused, before anything is written: a
+// repo copies one.
 export const ImportRecipesCommand = Command.make("ImportRecipesCommand", {
   payload: { root: Schema.String, names: Schema.Array(Schema.String) },
   success: RecipesImported,
   failure: Schema.Union([
+    DocumentRecipeNotImported,
     RecipeFilesFailed,
     RecipePackageMissing,
     RecipePackageUnavailable,
