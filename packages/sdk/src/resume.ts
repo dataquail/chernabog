@@ -18,6 +18,7 @@ import {
   Markers,
   NeedsHuman,
   type PhaseRecord,
+  Repo,
   type ReportedError,
   Run,
   Skip,
@@ -33,7 +34,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import * as Struct from "effect/Struct";
 
 import * as Phases from "./phases.ts";
 import * as Settings from "./settings.ts";
@@ -457,12 +457,16 @@ const offered = (
     const takenAs: TakenUp = { phase: site.phase, carried, expired: pastWithin };
     const item: WorkItem = { ...work, data: { ...data, park: takenAs } };
 
+    // Past within, as its source offers it: a source holds only what must
+    // wait for a person (a park nobody can say whose), never for the wait,
+    // which is over.
     if (pastWithin) {
-      return Struct.omit(item, ["held"]);
+      return item;
     }
 
-    // One its source holds already, as one whose wait it can't take up yet.
-    if (Predicate.isString(work.held)) {
+    // One its source holds already, as one whose wait it can't take up yet,
+    // or leaves for another persona, whose source reads it there.
+    if (Predicate.isString(work.held) || Predicate.isString(work.elsewhere)) {
       return item;
     }
 
@@ -490,7 +494,44 @@ export type Parked = {
   readonly key: Option.Option<string>;
   readonly persona: Option.Option<string>;
   readonly expired: boolean;
+  // The phase the record is on, for what a source says of it.
+  readonly phase: string;
+  // Every record, as the source read them, so it reads them once.
+  readonly records: ReadonlyMap<string, PhaseRecord>;
 };
+
+const sameLogin = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
+
+// A park's item as the persona that parked it takes it up: only that persona,
+// while its wait lasts. Past within, or when the persona that parked is none
+// of the repo's any more (gone from its personas, or the flow moved
+// elsewhere), the item goes as `ordinary` routes it, so its expired steps run
+// somewhere and no park is stranded. A park recorded before parks named a
+// persona goes as `ordinary` routes it too.
+export const routeParked = <E, R>(
+  item: WorkItem,
+  parked: Parked,
+  ordinary: Effect.Effect<WorkItem, E, R>,
+) =>
+  Option.match(parked.persona, {
+    onNone: () => ordinary,
+    onSome: (persona) =>
+      Effect.gen(function* () {
+        const repo = yield* Repo;
+
+        if (parked.expired || !repo.personas.some((each) => sameLogin(each, persona))) {
+          return yield* ordinary;
+        }
+
+        const me = yield* GitHub.use((github) => github.login);
+
+        if (sameLogin(persona, me)) {
+          return item;
+        }
+
+        return { ...item, elsewhere: `parked by ${persona}` };
+      }),
+  });
 
 // How a source offers the item a park left on the record `name`: as work,
 // routed, held with why, or none.
@@ -506,7 +547,9 @@ export const parkedOn = (parks: ReadonlyArray<ParkedSite>, offer: OfferParked) =
   Effect.gen(function* () {
     const items: Array<WorkItem> = [];
 
-    for (const [name, found] of yield* Phases.records) {
+    const all = yield* Phases.records;
+
+    for (const [name, found] of all) {
       for (const site of Option.toArray(parkedAs(parks, found.phase))) {
         for (const data of Option.toArray(parkDataOf(site, found))) {
           const pastWithin = yield* Phases.pastSince(
@@ -518,6 +561,8 @@ export const parkedOn = (parks: ReadonlyArray<ParkedSite>, offer: OfferParked) =
             key: Option.fromUndefinedOr(data.key),
             persona: Option.fromUndefinedOr(data.persona),
             expired: pastWithin,
+            phase: found.phase,
+            records: all,
           };
 
           for (const work of Option.toArray(yield* offer(name, parked))) {
@@ -528,7 +573,13 @@ export const parkedOn = (parks: ReadonlyArray<ParkedSite>, offer: OfferParked) =
         // An earlier version's park is held, saying why, so it shows in
         // status rather than being dropped.
         if (fromBefore(found)) {
-          const parked: Parked = { key: Option.none(), persona: Option.none(), expired: false };
+          const parked: Parked = {
+            key: Option.none(),
+            persona: Option.none(),
+            expired: false,
+            phase: found.phase,
+            records: all,
+          };
 
           for (const work of Option.toArray(yield* offer(name, parked))) {
             items.push({ ...work, held: fromBeforeWhy(found.phase) });

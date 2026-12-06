@@ -656,8 +656,16 @@ export const REVIEW_WORK_ITEM = REVIEW_WORK;
 export const reviewAsked = (
   verdict: "approve" | "request-changes",
   labels: ReadonlyArray<string> = [],
+  personas?: ReadonlyArray<string>,
 ) => {
-  const fake = repoFake(verdict);
+  const fake = repoFake(
+    verdict,
+    Option.match(Option.fromUndefinedOr(personas), {
+      onNone: () => ({}),
+      onSome: (logins) => ({ personas: logins }),
+    }),
+  );
+
   fake.people.me = "data-quail";
   fake.people.requested = ["data-quail"];
   fake.setLabels(PULL, [...labels]);
