@@ -513,9 +513,11 @@ const limitOf = (site: ParkedSite) =>
       })),
   );
 
-// The item `work` as a run takes `found`'s park up: past `within` from the
-// first park on the phase, expired; held, with why, while until says it
-// hasn't settled. An until that fails holds the item, saying so.
+// The item `work` as a run takes `found`'s park up: once until says it
+// settled, at the park's resume node, past `within` too; past `within` from
+// the first park on the phase and still waiting, expired; otherwise held,
+// with why. An until that fails holds the item, saying so, or past within
+// lets it expire.
 const offered = (
   site: ParkedSite,
   found: PhaseRecord,
@@ -537,13 +539,6 @@ const offered = (
 
     const item: WorkItem = { ...work, data: { ...data, park: takenAs } };
 
-    // Past within, as its source offers it: a source holds only what must
-    // wait for a person (a park nobody can say whose), never for the wait,
-    // which is over.
-    if (pastWithin) {
-      return item;
-    }
-
     // One its source holds already, as one whose wait it can't take up yet,
     // or leaves for another persona, whose source reads it there.
     if (Predicate.isString(work.held) || Predicate.isString(work.elsewhere)) {
@@ -559,7 +554,18 @@ const offered = (
       ),
     );
 
+    // Settled, it is taken up as any park is, past within too: the world is
+    // read first, as a recipe's wait read it before it timed out, so a merge
+    // whose CI went red, or a plan answered, while the ticks were late isn't
+    // told it waited too long.
     if (settled.settled) {
+      return { ...work, data: { ...data, park: { ...takenAs, expired: false } } };
+    }
+
+    // Past within and still waiting, as its source offers it: a source holds
+    // only what must wait for a person (a park nobody can say whose), never
+    // for the wait, which is over.
+    if (pastWithin) {
       return item;
     }
 
