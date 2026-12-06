@@ -37,6 +37,9 @@ export const PHASES = {
     reviewAskedAgain: "review-asked-again",
     approved: "approved",
     mergeHeld: "merge-held",
+    // A merge whose own checks were still running: the review organisms park
+    // on it until CI settles, and the run that takes it up lands it again.
+    mergePending: "merge-pending",
     readyForPerson: "ready-for-person",
     draft: "draft",
     watched: "watched",

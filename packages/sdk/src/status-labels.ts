@@ -142,7 +142,9 @@ const pullLabel = (phase: string, named: Names): ReadonlyArray<string> => {
       return [named.needsHuman];
     case PHASES.pullRequest.changesAsked:
       return [named.changesRequested];
+    // An approved pull request whose merge waits for its checks is approved still.
     case PHASES.pullRequest.approved:
+    case PHASES.pullRequest.mergePending:
       return [named.approved];
     case PHASES.pullRequest.readyForPerson:
       return [named.readyForPerson];
@@ -210,7 +212,7 @@ const epicLabels = (record: Option.Option<PhaseRecord>, named: Names) =>
 // | pull request | with-person                                           | needsHuman         |
 // | pull request | review-asked, with no reviewer to ask (UNASKED_KEY)   | needsReview        |
 // | pull request | changes-asked                                         | changesRequested   |
-// | pull request | approved                                              | approved           |
+// | pull request | approved, or merge-pending (its checks still running) | approved           |
 // | pull request | ready-for-person                                      | readyForPerson     |
 // | pull request | any phase, adopted (ADOPTED_KEY)                      | auto:adopted       |
 // | epic         | with-person                                           | needsHuman         |

@@ -217,6 +217,12 @@ export const PARKS: ReadonlyArray<ParkSite> = [
     flows: ["review", "re-review"],
   },
   {
+    site: "review, re-review: a merge whose checks are still running (pr.merge's pending, the review organisms' park)",
+    item: "pull-request",
+    phase: PHASES.pullRequest.mergePending,
+    flows: ["review", "re-review"],
+  },
+  {
     site: "epic: the epic between rounds (epic.park)",
     item: "epic",
     phase: PHASES.epic.waiting,
