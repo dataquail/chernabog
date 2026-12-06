@@ -437,11 +437,17 @@ const joining = (
       }
     }
 
-    // Without its `since`, so the park records its own, now.
-    const { since: _began, ...data } = Option.getOrElse(
-      found.value.data,
-      (): { readonly [key: string]: Json } => ({}),
-    );
+    const all = Option.getOrElse(found.value.data, (): { readonly [key: string]: Json } => ({}));
+
+    // Without its `since`, so the park records its own, now, unless this run
+    // wrote the record: a step that records the phase the park joins says
+    // when its wait began, as the epic's waiting record does across looks
+    // again. An earlier run's or version's `since` is never the park's.
+    const { since: _began, ...data } = all;
+
+    if (`${found.value.by}` === `${(yield* Run).runId}`) {
+      return Option.some<Joined>({ data: all, blobs });
+    }
 
     return Option.some<Joined>({ data, blobs });
   }).pipe(
@@ -576,6 +582,16 @@ const parkDataOf = (site: ParkedSite, found: PhaseRecord) =>
   Option.filter(
     Option.flatMap(found.data, Schema.decodeUnknownOption(ParkData)),
     (data) => data.flow === site.flow && data.node === site.node,
+  );
+
+// Whether `found` is a park of this flow's at a node none of `parks` is,
+// renamed or removed since it parked.
+const strayed = (parks: ReadonlyArray<ParkedSite>, found: PhaseRecord) =>
+  Option.exists(
+    Option.flatMap(found.data, Schema.decodeUnknownOption(ParkData)),
+    (data) =>
+      parks.some((site) => site.flow === data.flow) &&
+      !parks.some((site) => site.flow === data.flow && site.node === data.node),
   );
 
 // Why an item parked by an earlier version of the flow is held: this one
@@ -745,7 +761,13 @@ export const parkedOn = (parks: ReadonlyArray<ParkedSite>, offer: OfferParked) =
     const all = yield* Phases.records;
 
     for (const [name, found] of all) {
-      for (const site of Option.toArray(parkedAs(parks, found.phase))) {
+      // The park whose node wrote the record, among those on its phase.
+      const wrote = Arr.findFirst(
+        parks.filter((each) => Option.isSome(parkedAs([each], found.phase))),
+        (each) => Option.isSome(parkDataOf(each, found)),
+      );
+
+      for (const site of Option.toArray(Option.orElse(wrote, () => parkedAs(parks, found.phase)))) {
         for (const data of Option.toArray(parkDataOf(site, found))) {
           const pastWithin = yield* Phases.pastSince(
             Phases.sinceOf(found.data),
@@ -766,8 +788,10 @@ export const parkedOn = (parks: ReadonlyArray<ParkedSite>, offer: OfferParked) =
         }
 
         // An earlier version's park is held, saying why, so it shows in
-        // status rather than being dropped.
-        if (fromBefore(found)) {
+        // status rather than being dropped: one that names no node, or one
+        // at a node this version renamed or removed, which no park here
+        // takes up.
+        if (fromBefore(found) || strayed(parks, found)) {
           const parked: Parked = {
             key: Option.none(),
             persona: Option.none(),

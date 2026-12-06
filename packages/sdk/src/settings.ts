@@ -439,6 +439,15 @@ export const EpicWait = Schema.Struct({
   ),
 });
 
+// How long an epic waits with nothing changing before a person looks: the
+// epic document's within, whose default is `byDefault`.
+export const epicWaitWithin = (byDefault: Duration.Input) =>
+  Effect.map(read(EpicWait), (own) =>
+    Option.getOrElse(Option.flatMap(Option.fromUndefinedOr(own.waitWithin), parseDuration), () =>
+      Duration.fromInputUnsafe(byDefault),
+    ),
+  );
+
 // Whether merges wait while the base branch is red, and for how long at most:
 // none for as long as it stays red.
 export const mergeHold = Effect.map(read(MergeHold), (own) => ({

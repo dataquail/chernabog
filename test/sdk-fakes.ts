@@ -1886,7 +1886,7 @@ export const pollRun = (run: EngineRun) =>
   }).pipe(Effect.orDie);
 
 // A run log that keeps nothing, for a flow's trigger run outside the engine.
-const quietLog = Layer.succeed(
+export const quietLog = Layer.succeed(
   RunLog,
   RunLog.of({
     log: () => Effect.void,

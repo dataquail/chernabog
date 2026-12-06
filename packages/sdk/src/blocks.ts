@@ -1714,7 +1714,7 @@ const parkedItemOf =
     }
 
     // The epic, the last subject.
-    return Epic.parkedEpic(name, parked.key).pipe(reportAs("trigger"));
+    return Epic.parkedEpic(name, parked).pipe(reportAs("trigger"));
   };
 
 // What a document's parks read on its subject's items: each park's phase and
