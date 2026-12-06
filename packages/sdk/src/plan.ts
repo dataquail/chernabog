@@ -511,7 +511,7 @@ const answerTo = (waiting: Waiting) =>
     const github = yield* GitHub;
 
     if (waiting.spec.labels.includes(LABELS.approved)) {
-      return Option.some<Answer>("approved");
+      return Option.some<"approved" | "changes-requested">("approved");
     }
 
     return Option.as(
@@ -713,6 +713,62 @@ const answerIn = (step: string, spec: number, round: number, within: Duration.In
     }),
     Schema.Option(Schema.Literals(["approved", "changes-requested", "timeout"])),
   );
+
+// The spec `spec`'s plan of `round` as it waits on a person's answer, by
+// the spec's record; none once the spec is closed or a person's.
+const waitingOn = (spec: number, round: number) =>
+  Effect.gen(function* () {
+    const found = yield* specWaiting(spec);
+    const record = yield* Progress.use((progress) => progress.read(Phases.issueItem(spec)));
+
+    return Option.map(Option.all({ spec: found, record }), (both): Waiting => ({
+      spec: both.spec,
+      round,
+      since: both.record.at,
+      anchor: anchorOf(both.record.data, both.record.at),
+    }));
+  });
+
+// What the plan organism's run reads of a person's answer to the plan of
+// `round` (ADR 25, decision 11), with no time limit, which its park keeps:
+// approved, changes asked, none yet (pending), or the spec closed or a
+// person's (gone). Journaled as the recipe's reading is, `plan-answer-<round>`.
+export const AnswerRead = Schema.Literals(["approved", "changes-requested", "pending", "gone"]);
+
+export type AnswerRead = typeof AnswerRead.Type;
+
+export const answerRead = (spec: number, round: number) =>
+  activity(
+    `plan-answer-${round}`,
+    Effect.gen(function* () {
+      const waiting = yield* waitingOn(spec, round);
+
+      if (Option.isNone(waiting)) {
+        return "gone" satisfies AnswerRead;
+      }
+
+      return Option.getOrElse(yield* answerTo(waiting.value), (): AnswerRead => "pending");
+    }),
+    AnswerRead,
+  );
+
+// Whether a person has answered the plan of `round`, for the plan
+// organism's park: settled once they have, or once the spec is closed or a
+// person's, which the run that takes it up reads; held, saying why, while
+// neither.
+export const answerSettled = (spec: number, round: number) =>
+  Effect.gen(function* () {
+    const waiting = yield* waitingOn(spec, round);
+
+    if (Option.isNone(waiting) || Option.isSome(yield* answerTo(waiting.value))) {
+      return { settled: true, why: "" };
+    }
+
+    return {
+      settled: false,
+      why: `waits on a person's answer to the plan of round ${round}`,
+    };
+  });
 
 // The answer a flow document's run that took up the plan of `round` acts on,
 // as answerIn reads it; none yet, as for a run started before a person
@@ -1244,3 +1300,24 @@ export const handToHuman = (spec: number, reason: string) =>
     }),
     Schema.String,
   );
+
+// For a plan organism parked on a person's answer (ADR 25, decision 11): the
+// spec its record `name` is kept for, as a work item, routed by its
+// assignees as plan.queued routes a spec, and under the key of the run's
+// work item that parked. None once the spec is closed or a person's.
+export const parkedSpec = (name: string, key: Option.Option<string>) =>
+  Effect.gen(function* () {
+    const number = Option.map(Option.fromNullOr(SPEC_RECORD.exec(name)), (match) =>
+      Number(match[1]),
+    );
+
+    for (const found of Option.toArray(number)) {
+      for (const open of Option.toArray(yield* specWaiting(found))) {
+        const item = yield* routed(open, issueItem(open, Option.some(LABELS.plan)));
+
+        return Option.some<WorkItem>({ ...item, key: Option.getOrElse(key, () => item.key) });
+      }
+    }
+
+    return Option.none<WorkItem>();
+  });

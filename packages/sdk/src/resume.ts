@@ -18,6 +18,7 @@ import {
   Markers,
   NeedsHuman,
   type PhaseRecord,
+  Progress,
   type ReportedError,
   Run,
   Skip,
@@ -346,6 +347,72 @@ export const phaseInRound = (phase: string, inRound: Option.Option<number>) =>
     },
   );
 
+// A record on a park's phase that no organism's park wrote: no `node` names
+// the park it came from. Only an earlier version of the flow writes one, a
+// block's park before #855 (ADR 25, decision 11), since a phase two flows
+// park on is refused at compile.
+const NamesAPark = Schema.Struct({ node: Schema.String, flow: Schema.optionalKey(Schema.String) });
+
+const fromBefore = (found: PhaseRecord) =>
+  !Option.exists(found.data, (data) => Option.isSome(Schema.decodeUnknownOption(NamesAPark)(data)));
+
+// What a park joins: the record its item holds on the park's own phase,
+// which a step of the flow wrote before it parked (plan.propose's proposed,
+// with the plan as a blob), so the park keeps that record's data and blobs
+// beside its own and its phase's labels stay; or this park's own record, on
+// a run that took the park up and parks again, which it keeps as it is.
+// None for any other record, which the park writes over in its round.
+type Joined = {
+  readonly data: { readonly [key: string]: Json };
+  readonly blobs: ReadonlyArray<Uint8Array>;
+};
+
+const NOTHING_JOINED: Joined = { data: {}, blobs: [] };
+
+const isParkOf = (parkStep: { readonly flow: string; readonly node: string }, found: PhaseRecord) =>
+  Option.exists(
+    Option.flatMap(found.data, Schema.decodeUnknownOption(NamesAPark)),
+    (data) => data.node === parkStep.node && data.flow === parkStep.flow,
+  );
+
+const joining = (
+  item: string,
+  parkStep: { readonly flow: string; readonly node: string; readonly phase: string },
+) =>
+  Effect.gen(function* () {
+    const found = Option.filter(
+      yield* Progress.use((progress) => progress.read(item)),
+      (there) => there.phase === parkStep.phase && (fromBefore(there) || isParkOf(parkStep, there)),
+    );
+
+    if (Option.isNone(found)) {
+      return Option.none<Joined>();
+    }
+
+    const blobs: Array<Uint8Array> = [];
+
+    for (const hash of found.value.blobs) {
+      for (const bytes of Option.toArray(
+        yield* Progress.use((progress) => progress.blob(item, hash)),
+      )) {
+        blobs.push(bytes);
+      }
+    }
+
+    return Option.some<Joined>({
+      data: Option.getOrElse(found.value.data, () => ({})),
+      blobs,
+    });
+  }).pipe(
+    Effect.mapError(
+      (error) =>
+        new StepFailed({
+          step: `park-${parkStep.phase}`,
+          message: `the record couldn't be read: ${error.message}`,
+        }),
+    ),
+  );
+
 // Records the park on the run's item, with the flow and the node that parked,
 // the run's work item's key, which its source offers the item again under
 // (a re-review's `pr-7-review-2` on the record `pr-7`), and what it carries,
@@ -373,7 +440,7 @@ export const park = (parkStep: {
       ),
     );
 
-    const data = {
+    const own = {
       flow: parkStep.flow,
       node: parkStep.node,
       key: run.item.key,
@@ -387,13 +454,30 @@ export const park = (parkStep: {
       return yield* new StepFailed({ step, message: "this run has no item to record its park on" });
     }
 
+    const joined = yield* joining(item.value, parkStep);
+    const data = { ...Option.getOrElse(joined, () => NOTHING_JOINED).data, ...own };
+
     if (!Phases.fitsAPark(data)) {
       return yield* new NeedsHuman({
         reason: `what ${phase} carries doesn't fit its record's 4 KB: carry ids and scalars, and read the rest again after the park`,
       });
     }
 
-    yield* Phases.park({ item: item.value, phase, data, step }, [parkStep.phase], step);
+    const parking: Phases.Parking = Option.match(joined, {
+      onNone: () => ({ item: item.value, phase, data, step }),
+      // On the phase it joins, in any round, and kept while it is this
+      // park's own record.
+      onSome: (record) => ({
+        item: item.value,
+        phase: parkStep.phase,
+        data,
+        step,
+        keeps: (there) => isParkOf(parkStep, there),
+        carries: Effect.succeed({ data: {}, blobs: record.blobs }),
+      }),
+    });
+
+    yield* Phases.park(parking, [parkStep.phase], step);
 
     return yield* new StepFailed({
       step,
@@ -452,15 +536,6 @@ const parkDataOf = (site: ParkedSite, found: PhaseRecord) =>
     Option.flatMap(found.data, Schema.decodeUnknownOption(ParkData)),
     (data) => data.flow === site.flow && data.node === site.node,
   );
-
-// A record on a park's phase that no organism's park wrote: no `node` names
-// the park it came from. Only an earlier version of the flow writes one, a
-// block's park before #855 (ADR 25, decision 11), since a phase two flows
-// park on is refused at compile.
-const NamesAPark = Schema.Struct({ node: Schema.String });
-
-const fromBefore = (found: PhaseRecord) =>
-  !Option.exists(found.data, (data) => Option.isSome(Schema.decodeUnknownOption(NamesAPark)(data)));
 
 // Why an item parked by an earlier version of the flow is held: this one
 // can't take its wait up, and a person decides what it needs.

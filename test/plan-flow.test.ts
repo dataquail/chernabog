@@ -19,10 +19,10 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import implement from "../packages/recipes/flows/implement.ts";
-import plan from "../packages/recipes/flows/plan.ts";
 import { mayStart } from "../src/modules/runs/domain/run/work-item.value-object.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { effect } from "./effect-test.ts";
+import { organismFlow } from "./organisms.ts";
 import {
   type EngineRun,
   type Fake,
@@ -38,7 +38,8 @@ import {
   triggered,
 } from "./sdk-fakes.ts";
 
-const planning = flowHandle(repo, "plan", plan);
+// The plan organism (ADR 25), which the recipe ships as.
+const plan = organismFlow("plan");
 const work = item(`issue-${ISSUE}`, { issue: ISSUE, label: Plan.LABELS.plan });
 
 const task = (key: string, kind: string, blockedBy: ReadonlyArray<string> = []) => ({
@@ -84,37 +85,42 @@ const askFor =
 // own trigger then offers, as a tick would; until a run ends otherwise, or
 // no answer is left. The last run, and how each run before it ended.
 const planWith = (fake: Fake, answers: ReadonlyArray<Answer>) =>
-  onEngine(
-    planning,
-    fake,
-    Effect.gen(function* () {
-      let last: EngineRun = yield* follow(planning, work);
-      const statuses = [last.status];
+  Effect.gen(function* () {
+    const flow = yield* plan;
+    const planning = flowHandle(repo, "plan", flow);
 
-      for (const answer of answers) {
-        if (last.status !== "ended-at-park") {
-          break;
+    return yield* onEngine(
+      planning,
+      fake,
+      Effect.gen(function* () {
+        let last: EngineRun = yield* follow(planning, work);
+        const statuses = [last.status];
+
+        for (const answer of answers) {
+          if (last.status !== "ended-at-park") {
+            break;
+          }
+
+          answer(fake);
+
+          const offered = (yield* flowTriggered(fake, flow).pipe(Effect.orDie)).filter(
+            (found) => found.key === work.key,
+          );
+
+          last = yield* Effect.flatMap(
+            takeUp(planning, offered),
+            Option.match({
+              onNone: () => Effect.die(`nothing took the plan up after answer ${statuses.length}`),
+              onSome: Effect.succeed,
+            }),
+          );
+          statuses.push(last.status);
         }
 
-        answer(fake);
-
-        const offered = (yield* flowTriggered(fake, plan).pipe(Effect.orDie)).filter(
-          (found) => found.key === work.key,
-        );
-
-        last = yield* Effect.flatMap(
-          takeUp(planning, offered),
-          Option.match({
-            onNone: () => Effect.die(`nothing took the plan up after answer ${statuses.length}`),
-            onSome: Effect.succeed,
-          }),
-        );
-        statuses.push(last.status);
-      }
-
-      return { run: last, before: statuses.slice(0, -1) };
-    }),
-  );
+        return { run: last, before: statuses.slice(0, -1) };
+      }),
+    );
+  });
 
 // An issue already on GitHub, as an earlier run or a person left it.
 const madeIssue = (
@@ -146,7 +152,7 @@ describe("plan", () => {
     () =>
       Effect.gen(function* () {
         const fake = queuedFake();
-        expect((yield* flowTriggered(fake, plan)).map((found) => found.key)).toEqual([
+        expect((yield* flowTriggered(fake, yield* plan)).map((found) => found.key)).toEqual([
           `issue-${ISSUE}`,
         ]);
 

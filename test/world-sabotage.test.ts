@@ -287,6 +287,7 @@ const PARKS: ReadonlyArray<Park> = [
     flow: "plan",
     recipe: plan,
     document: Option.none(),
+    organism: "plan",
     world: () => {
       const fake = makeFake("approve", { ciJob: true });
       fake.setLabels(ISSUE, [Plan.LABELS.plan]);

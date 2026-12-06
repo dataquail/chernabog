@@ -1,0 +1,107 @@
+# The plan organism (ADR 25): what a team tunes. It turns a spec into a body
+# of work: it claims the oldest issue labelled auto:plan, has the agent read
+# it and the code in a read-only checkout and propose the tasks it splits
+# into and which blocks which, checks the plan, and posts it on the issue.
+# Approved (auto:plan-approved), each task becomes a sub-issue of the spec,
+# linked to the tasks that block it and labelled by its kind, and the spec
+# becomes an epic (auto:epic). A comment asking for changes drafts it again,
+# up to five rounds. The agent may answer with questions instead, which go on
+# the spec for a person.
+#
+# A person may take days to answer, so the run parks on the spec's proposed
+# record, which keeps the plan, and ends; a new run takes the spec up at the
+# answer once a person gives one. Nobody answering within 14 days goes to a
+# person. A repo copies it into .chernabog/documents/.
+flow: plan
+subject: spec
+gate: usage
+concurrency: 1
+trigger:
+  - use: plan.queued
+# What each error the steps raise means for this flow (ADR 25, decision 2):
+# once the spec is claimed, anything that stops the run hands it to a person,
+# rather than leaving it claimed with nobody working on it.
+failure: { NeedsHuman: person, NotFound: skip, PersonTold: told, Skip: skip, StepFailed: person }
+steps:
+  - id: claim
+    use: issue.claim
+    in: { issue: trigger.issue, queued: trigger.queued }
+    failure: { StepFailed: fail }
+  - id: rounds
+    failure: { RoundsSpent: person }
+    repeat:
+      state: { changes: plan.changes }
+      steps:
+        - id: limit
+          use: rounds.within
+          in: { round: round }
+          with: { most: 5 }
+        - id: drafted
+          use: plan.draft
+          in: { issue: trigger.issue, round: round, changes: state.changes }
+          on:
+            needs-clarification:
+              as: questions
+              steps:
+                - exit: questions
+                  with: { draft: questions }
+        - id: proposed
+          use: plan.propose
+          in: { issue: trigger.issue, round: round, draft: drafted.draft }
+        - id: answer
+          use: plan.readAnswer
+          in: { issue: trigger.issue, round: round }
+          on:
+            pending:
+              steps:
+                - park: proposed
+                  until: { use: plan.answerSettled, in: { issue: trigger.issue, round: round } }
+                  within: 14 days
+                  carry: [round, state.changes]
+                  resume: answer
+                  expired:
+                    - id: unanswered
+                      use: plan.unanswered
+                      in: { issue: trigger.issue }
+                    - end: needs-human
+                      reason: unanswered
+            approved:
+              as: approval
+              steps:
+                - exit: approved
+                  with: { plan: approval.plan, approved: approval.approved }
+            changes:
+              steps:
+                - id: asked
+                  use: plan.changesAsked
+                  in: { issue: trigger.issue, round: round }
+                - next: { changes: asked.changes }
+    on:
+      questions:
+        as: asked
+        steps:
+          - id: cleared
+            use: plan.doneDrafting
+            failure: { NeedsHuman: told, StepFailed: fail }
+            in: { issue: trigger.issue }
+          - id: posted
+            use: plan.askClarification
+            failure: { NeedsHuman: told, StepFailed: fail }
+            in: { issue: trigger.issue, draft: asked.draft }
+          - end: needs-human
+            reason: posted
+      approved:
+        as: approval
+        steps:
+          - id: created
+            use: plan.create
+            in: { issue: trigger.issue, plan: approval.plan, approved: approval.approved }
+          - id: epic
+            use: plan.becomeEpic
+            in: { issue: trigger.issue, plan: approval.plan, created: created.created }
+          - id: cleaned
+            use: plan.doneDrafting
+            failure: { NeedsHuman: told, StepFailed: fail }
+            in: { issue: trigger.issue }
+          - end: done
+            summary: epic
