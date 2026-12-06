@@ -364,7 +364,7 @@ export const phaseInRound = (phase: string, inRound: Option.Option<number>) =>
 // park on is refused at compile.
 const NamesAPark = Schema.Struct({ node: Schema.String, flow: Schema.optionalKey(Schema.String) });
 
-const fromBefore = (found: PhaseRecord) =>
+export const fromBefore = (found: PhaseRecord) =>
   !Option.exists(found.data, (data) => Option.isSome(Schema.decodeUnknownOption(NamesAPark)(data)));
 
 // What a park joins: the record its item holds on the park's own phase,

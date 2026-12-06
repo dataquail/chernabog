@@ -17,6 +17,7 @@ import {
   type FlowLabel,
   Git,
   GitHub,
+  GitHubError,
   type Issue,
   type Json,
   Markers,
@@ -2001,9 +2002,14 @@ export const awaitReady = (issue: number, pullRequest: number, timeout: Duration
   );
 };
 
-const DraftState = Schema.Struct({ draft: Schema.Boolean });
+const DraftState = Schema.Struct({
+  draft: Schema.Boolean,
+  state: Schema.optionalKey(Schema.Literals(["open", "closed"])),
+});
 
-// Whether the pull request `pullRequest` is still a draft, read now.
+// Whether the pull request `pullRequest` is still an open draft, read now:
+// one its author closed waits on nobody, and the run that takes it up finds
+// it closed. An answer that won't decode fails, rather than reading as ready.
 const draftNow = (pullRequest: number) =>
   Effect.gen(function* () {
     const github = yield* GitHub;
@@ -2015,7 +2021,13 @@ const draftNow = (pullRequest: number) =>
       Option.none(),
     );
 
-    return Option.exists(Schema.decodeUnknownOption(DraftState)(pull), (state) => state.draft);
+    const read = yield* Schema.decodeUnknownEffect(DraftState)(pull).pipe(
+      Effect.mapError(
+        (issue) => new GitHubError({ message: `#${pullRequest}'s draft state: ${issue.message}` }),
+      ),
+    );
+
+    return read.draft && read.state !== "closed";
   });
 
 // For the implement organism (ADR 25, decision 11): whether the adopted
@@ -2072,6 +2084,11 @@ const openIssue = (number: number) =>
 // its item as (Resume.parkedOn).
 export const parkedIssue = (name: string, parked: Resume.Parked) =>
   Effect.gen(function* () {
+    // An earlier version's wait on an adopted draft is readiedBefore's.
+    if (parked.fromBefore === true && parked.phase === Phases.PHASES.issue.awaitingReady) {
+      return Option.none<WorkItem>();
+    }
+
     for (const number of Option.toArray(issueNamed(name))) {
       for (const issue of Option.toArray(yield* openIssue(number))) {
         const item = issueItem(issue);
@@ -2090,7 +2107,9 @@ export const parkedIssue = (name: string, parked: Resume.Parked) =>
 // One marked ready also signals `ready`, which wakes a daemon's run still
 // parked on it; that run holds the issue, so no second one starts. The
 // record, not AWAITING_READY_LABEL, says which issues wait: the label is for
-// people, and taking it off changes nothing.
+// people, and taking it off changes nothing. Only an earlier version's waits,
+// which no park of the organism wrote (Resume.fromBefore): the organism's own
+// park offers its record itself. Drop it a release after #825.
 export const readied = Effect.gen(function* () {
   const github = yield* GitHub;
   const repo = yield* Repo;
@@ -2100,7 +2119,10 @@ export const readied = Effect.gen(function* () {
   const waiting = Arr.flatMap(Array.from(yield* Phases.records), ([name, record]) =>
     Option.toArray(
       Option.map(
-        Option.filter(issueNamed(name), () => record.phase === Phases.PHASES.issue.awaitingReady),
+        Option.filter(
+          issueNamed(name),
+          () => record.phase === Phases.PHASES.issue.awaitingReady && Resume.fromBefore(record),
+        ),
         (number) => ({ number, record }),
       ),
     ),

@@ -1304,6 +1304,21 @@ export const sources = sourcesElsewhere.and("blocks.ts", {
     { events: [Events.issueLabelled] },
   ),
 
+  // Issues an earlier version of implement left waiting on a draft it
+  // adopted (pr.awaitReady's awaiting-ready, which names no park), once the
+  // draft is marked ready or the wait's time is up: a run starts on the
+  // issue from the top and takes the draft up again, so none is held for
+  // good. Drop it a release after #825.
+  "issues.readiedBefore": defineSource(
+    "issues.readiedBefore",
+    "issue",
+    () => ({
+      trigger: Implement.readied.pipe(reportAs("trigger")),
+      contributes: { settings: Routing.Settings.fields },
+    }),
+    { events: [Events.readyForReview] },
+  ),
+
   // Pull requests that ask this persona for their first review, by their
   // record (Review.requestedFirst), routed by their assignees and reviewers.
   // One whose record GitHub disagrees with is held, for status to show why.
@@ -1406,6 +1421,11 @@ export const sourceDescriptions = {
         "a list of eligible and ship, which name the repo's labels (auto:eligible and auto:ship by default). The first is the normal queue; an issue queued by a later one carries that label to its pull request. To queue a flow's issues by a label of its own, such as docs, set flows.<flow>.settings.labels.eligible to it in .chernabog/config.yaml.",
     },
     choices: { labels: QUEUE_LABELS },
+  },
+  "issues.readiedBefore": {
+    about:
+      "Issues an earlier version of implement left waiting on an adopted draft, once the draft is marked ready or the wait's time is up, for a run to start on from the top. A migration: drop it a release after #825.",
+    with: {},
   },
   "pr.conflicting": {
     about:
@@ -1697,7 +1717,7 @@ const parkedItemOf =
 
 // What a document's parks read on its subject's items: each park's phase and
 // its expired phase, those of them that are the SDK's (Phases.isSdkPhase).
-// Only an issue's runs park for now.
+// Only an issue's runs, and a spec's, whose record is its issue's, for now.
 export const parkReadingsOf = (
   subject: SubjectName,
   parks: ReadonlyArray<Resume.ParkedSite>,
@@ -1705,7 +1725,8 @@ export const parkReadingsOf = (
   parks.flatMap((site) => {
     const phases = [site.phase, Phases.expiredPhase(site.phase)].filter(Phases.isSdkPhase);
 
-    if (subject !== "issue" || phases.length === 0) {
+    // A spec's record is its issue's, as an issue's is.
+    if ((subject !== "issue" && subject !== "spec") || phases.length === 0) {
       return [];
     }
 

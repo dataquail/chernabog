@@ -369,7 +369,7 @@ export const queued = (label: string = DEFAULT_LABELS.eligible, ciJob = false) =
   return fake;
 };
 
-const closing = (overrides: Record<string, string | boolean> = {}) => ({
+export const closing = (overrides: Record<string, string | boolean> = {}) => ({
   number: PULL,
   url: `https://github.com/dataquail/demo/pull/${PULL}`,
   state: "OPEN",
