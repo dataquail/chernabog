@@ -1473,7 +1473,7 @@ const parkedItemOf =
   (subject: SubjectName): Resume.OfferParked =>
   (name, parked) => {
     if (subject === "issue") {
-      return Implement.parkedIssue(name).pipe(reportAs("trigger"));
+      return Implement.parkedIssue(name, parked).pipe(reportAs("trigger"));
     }
 
     if (subject === "pull-request") {

@@ -439,14 +439,24 @@ describe("the review organism's held merge waits as long as the team's mergeHold
 });
 
 describe("the review organism's held merge is taken up only by the persona that parked", () => {
-  // A held merge on a red base, parked by `persona`, offered to data-quail.
-  const offeredOf = (persona: Option.Option<string>, setup: (fake: Fake) => void = () => {}) =>
+  // The repo's personas, as its committed config lists them.
+  const PERSONAS = ["data-quail", "zach"];
+
+  // A held merge on a red base, parked by `persona` `ago` milliseconds ago,
+  // offered to data-quail in a repo of `personas`.
+  const offeredOf = (
+    persona: Option.Option<string>,
+    setup: (fake: Fake) => void = () => {},
+    personas: ReadonlyArray<string> = PERSONAS,
+    ago = 0,
+  ) =>
     Effect.gen(function* () {
       const flow = (yield* organism("review")).default;
-      const fake = reviewAsked("approve", [DEFAULT_LABELS.ship]);
+      const fake = reviewAsked("approve", [DEFAULT_LABELS.ship], personas);
       fake.people.requested = [];
       fake.merge.baseCi = Option.some({ state: "red", failedChecks: ["test"] });
-      heldSince(fake, "review", `pr-${PULL}`, REVIEW_PARK, yield* Clock.currentTimeMillis, persona);
+      const now = yield* Clock.currentTimeMillis;
+      heldSince(fake, "review", `pr-${PULL}`, REVIEW_PARK, now - ago, persona);
       setup(fake);
 
       return yield* parkedItems(fake, flow, { holdMergesOnBrokenBase: true });
@@ -517,6 +527,61 @@ describe("the review organism's held merge is taken up only by the persona that 
 
         expect(item.held).toBe(Review.parkedByNoOneWhy("merge-held"));
         expect(item.elsewhere).toBeUndefined();
+      }),
+    60_000,
+  );
+
+  effect(
+    "parked by a persona the repo no longer has, goes as any item is routed, never stranded",
+    () =>
+      Effect.gen(function* () {
+        const [item] = yield* offeredOf(Option.some("zach"), () => {}, ["data-quail"]);
+
+        expect(item.elsewhere).toBeUndefined();
+        expect(item.held).toBe(`holds the merge of #${PULL}: CI failing on main`);
+      }),
+    60_000,
+  );
+
+  effect(
+    "past its within, goes as any item is routed, so its expired steps run somewhere",
+    () =>
+      Effect.gen(function* () {
+        const [item] = yield* offeredOf(
+          Option.some("zach"),
+          () => {},
+          PERSONAS,
+          3 * 24 * 60 * 60 * 1000,
+        );
+
+        expect(Option.map(Resume.takenUp(item), (park) => park.expired)).toEqual(Option.some(true));
+        expect(item.elsewhere).toBeUndefined();
+      }),
+    60_000,
+  );
+
+  effect(
+    "recorded before parks named their persona, approved by someone no persona here is, is held for a person",
+    () =>
+      Effect.gen(function* () {
+        const [item] = yield* offeredOf(Option.none(), (fake) => {
+          fake.submitted.push({ author: "a-person", state: "APPROVED", commitSha: fake.git.head });
+        });
+
+        expect(item.held).toBe(Review.parkedByNoOneWhy("merge-held"));
+        expect(item.elsewhere).toBeUndefined();
+      }),
+    60_000,
+  );
+
+  effect(
+    "recorded before parks named their persona and held for a person, stays held past its within",
+    () =>
+      Effect.gen(function* () {
+        const [item] = yield* offeredOf(Option.none(), () => {}, PERSONAS, 3 * 24 * 60 * 60 * 1000);
+
+        expect(Option.map(Resume.takenUp(item), (park) => park.expired)).toEqual(Option.some(true));
+        expect(item.held).toBe(Review.parkedByNoOneWhy("merge-held"));
       }),
     60_000,
   );
@@ -802,6 +867,23 @@ describe("the address-review organism's parked fix", () => {
   );
 
   effect(
+    "recorded before parks named their persona, is still offered to its author as routing says",
+    () =>
+      Effect.gen(function* () {
+        const { fake, flow } = yield* parkedFix();
+        fake.merge.ci = { state: "green" };
+        const { persona: _parker, ...data } = recordData(fake);
+        fake.recordPhase(`pr-${PULL}`, "awaiting-fix-ci", { at: yield* DateTime.now, data });
+
+        const [item] = yield* parkedItems(fake, flow);
+
+        expect(item.elsewhere).toBeUndefined();
+        expect(item.held).toBeUndefined();
+      }),
+    60_000,
+  );
+
+  effect(
     "whose review moved on is held, and once its wait's time is up, goes to a person",
     () =>
       Effect.gen(function* () {
@@ -885,6 +967,31 @@ describe("the review organism's merge waiting for its checks", () => {
 
         expect(held.key).toBe(`pr-${PULL}`);
         expect(held.held).toBe(`waits on CI for #${PULL}`);
+      }),
+    60_000,
+  );
+
+  effect(
+    "recorded before parks named their persona, with no persona's approval on the head, is held saying it waited on its checks",
+    () =>
+      Effect.gen(function* () {
+        const flow = (yield* organism("review")).default;
+        const fake = reviewAsked("approve", [DEFAULT_LABELS.ship]);
+        fake.people.requested = [];
+        fake.merge.ci = { state: "pending", waitingOn: ["test"] };
+        heldSince(
+          fake,
+          "review",
+          `pr-${PULL}`,
+          PENDING_PARK,
+          yield* Clock.currentTimeMillis,
+          Option.none(),
+          "merge-pending",
+        );
+
+        const [held] = yield* parkedItems(fake, flow);
+
+        expect(held.held).toBe(Review.parkedByNoOneWhy("merge-pending"));
       }),
     60_000,
   );

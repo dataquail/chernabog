@@ -34,6 +34,7 @@ import {
 } from "@chernabog/core";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -44,7 +45,7 @@ import type { Observed } from "./ledger-check.ts";
 import * as Phases from "./phases.ts";
 import { renderPrompt, renderPromptOr } from "./prompt.ts";
 import * as PullRequestSteps from "./pull-request.ts";
-import type * as Resume from "./resume.ts";
+import * as Resume from "./resume.ts";
 import * as Routing from "./routing.ts";
 import * as Settings from "./settings.ts";
 import * as StatusLabels from "./status-labels.ts";
@@ -1099,13 +1100,13 @@ export const authoredByMe = Effect.gen(function* () {
   return (yield* github.openPullRequests).filter((pull) => mine(pull, me, all));
 });
 
-// Whether this persona wrote the pull request, or adopted it, as authoredByMe says.
-const isMine = (pull: PullRequest) =>
-  Effect.gen(function* () {
-    const me = yield* GitHub.use((github) => github.login);
-
-    return mine(pull, me, yield* Phases.records);
-  });
+// Whether this persona wrote the pull request, or adopted it, as authoredByMe
+// says, by the records the caller read.
+const isMine = (pull: PullRequest, all: ReadonlyMap<string, PhaseRecord>) =>
+  Effect.map(
+    GitHub.use((github) => github.login),
+    (me) => mine(pull, me, all),
+  );
 
 // The pull request's approvals and requests for changes, oldest first; comments don't count.
 export const decisiveReviews = (pullRequest: number) =>
@@ -1391,20 +1392,6 @@ const openPullRequestNamed = (name: string) =>
     return Option.none<PullRequest>();
   });
 
-// The item, left for others unless `persona`, the login that parked, is
-// this persona's: nobody else's persona takes another's wait up.
-const parkedBy = (item: WorkItem, persona: string) =>
-  Effect.map(
-    GitHub.use((github) => github.login),
-    (me): WorkItem => {
-      if (sameLogin(persona, me)) {
-        return item;
-      }
-
-      return { ...item, elsewhere: `parked by ${persona}` };
-    },
-  );
-
 // Why a park recorded before parks named their persona, with nothing on the
 // pull request to say whose it is, is held: a person moves it on.
 export const parkedByNoOneWhy = (phase: string) =>
@@ -1414,9 +1401,10 @@ export const parkedByNoOneWhy = (phase: string) =>
 // decision 11): the open pull request its record `name` is kept for, as the
 // work item of the run that parked, by its `key` (a re-review's is
 // `pr-7-review-2`, not the record's). Only the persona that parked takes it
-// up; a park recorded before parks named it goes to the persona whose
-// approval is on the head, which is what parked a held merge, or is held
-// for a person when there is none. None for one closed or gone.
+// up while its wait lasts (Resume.routeParked). A park recorded before parks
+// named it goes to the persona whose approval is on the head, which is what
+// parked a held merge, when that is one of the repo's personas; otherwise it
+// is held for a person, saying why. None for one closed or gone.
 export const parkedPullRequest = (name: string, parked: Resume.Parked) =>
   Effect.gen(function* () {
     for (const open of Option.toArray(yield* openPullRequestNamed(name))) {
@@ -1425,24 +1413,32 @@ export const parkedPullRequest = (name: string, parked: Resume.Parked) =>
         Option.getOrElse(parked.key, () => name),
       );
 
-      const persona = yield* Option.match(parked.persona, {
-        onSome: (login) => Effect.succeedSome(login),
-        onNone: () =>
-          Effect.map(decisiveReviews(open.number), (reviews) =>
-            Option.map(
-              Arr.findLast(
-                reviews,
-                (review) => review.state === "APPROVED" && review.commitSha === open.headSha,
-              ),
-              (review) => review.author,
-            ),
-          ),
-      });
+      if (Option.isSome(parked.persona)) {
+        return Option.some(yield* Resume.routeParked(item, parked, routed(open, item)));
+      }
+
+      const personas = (yield* Repo).personas;
+
+      const approver = Option.map(
+        Arr.findLast(
+          yield* decisiveReviews(open.number),
+          (review) =>
+            review.state === "APPROVED" &&
+            review.commitSha === open.headSha &&
+            personas.some((persona) => sameLogin(persona, review.author)),
+        ),
+        (review) => review.author,
+      );
 
       return Option.some(
-        yield* Option.match(persona, {
-          onSome: (login) => parkedBy(item, login),
-          onNone: () => Effect.succeed<WorkItem>({ ...item, held: parkedByNoOneWhy(P.mergeHeld) }),
+        yield* Option.match(approver, {
+          onSome: (persona) =>
+            Resume.routeParked(
+              item,
+              { ...parked, persona: Option.some(persona) },
+              routed(open, item),
+            ),
+          onNone: () => Effect.succeed<WorkItem>({ ...item, held: parkedByNoOneWhy(parked.phase) }),
         }),
       );
     }
@@ -1502,6 +1498,18 @@ export const parkedFix = (name: string, parked: Resume.Parked) =>
         return Option.none<WorkItem>();
       }
 
+      // Only its author reads it further, its reviews and its CI.
+      if (!(yield* isMine(open, parked.records))) {
+        return Option.some<WorkItem>({
+          ...addressItem(
+            open,
+            lastChangesAsked(open, []),
+            Option.getOrElse(parked.key, () => name),
+          ),
+          elsewhere: "not this persona's pull request",
+        });
+      }
+
       const reviews = yield* decisiveReviews(open.number);
       const waits = fixWaits(open, Arr.last(reviews));
       const key = Option.getOrElse(parked.key, () => name);
@@ -1516,16 +1524,7 @@ export const parkedFix = (name: string, parked: Resume.Parked) =>
 
       const item = fixItem(open, waits, reviews, key, parked.expired);
 
-      if (!(yield* isMine(open))) {
-        return Option.some<WorkItem>({ ...item, elsewhere: "not this persona's pull request" });
-      }
-
-      return Option.some(
-        yield* Option.match(parked.persona, {
-          onSome: (login) => parkedBy(item, login),
-          onNone: () => Effect.succeed(item),
-        }),
-      );
+      return Option.some(yield* Resume.routeParked(item, parked, routed(open, item)));
     }
 
     return Option.none<WorkItem>();
@@ -1564,19 +1563,32 @@ export const resumingCi = (address: AddressItem): Option.Option<ResumingCi> =>
 
 // The author's session, from the issue's handed-off record that names the
 // pull request (Phases.authorOf), not from the comment that tells people; a
-// fresh one for `purpose` if no record names it. Outside an activity, for a
-// block that reads it under a name of its own.
-export const findAuthorSession = (pullRequest: number, purpose: string) =>
+// fresh one for `purpose` if no record names it, keyed by the run, or by its
+// work item for address-review, whose runs across a park share it (a refresh
+// of a stack's layer keeps its run's, so a later run starts its own
+// conversation). Outside an activity, for a block that reads it under a name
+// of its own.
+export const findAuthorSession = (
+  pullRequest: number,
+  purpose: string,
+  keyedBy: "run" | "item" = "run",
+) =>
   Effect.gen(function* () {
     const run = yield* Run;
     const repo = yield* Repo;
     const found = Phases.authorOf(yield* Phases.records, pullRequest);
 
-    // Keyed by the run's work item, which a run that takes a park up shares
-    // with the run that parked, so the two find the same fresh session.
+    // By the run, or by its work item, which a run that takes a park up
+    // shares with the run that parked, so the two find the same fresh session.
+    const keyed = Match.value(keyedBy).pipe(
+      Match.when("item", () => `${repo.slug}#${run.item.key}`),
+      Match.when("run", () => run.runId),
+      Match.exhaustive,
+    );
+
     return Option.getOrElse(found, (): SessionMarker => ({
       adapter: repo.agent,
-      sessionId: sessionIdFor(`${repo.slug}#${run.item.key}`, purpose),
+      sessionId: sessionIdFor(keyed, purpose),
       issue: 0,
       branch: "",
     }));
@@ -1586,7 +1598,7 @@ export const findAuthorSession = (pullRequest: number, purpose: string) =>
 // The author's session, in a step of the caller's naming, as a CI fix finds
 // it again in its round.
 export const authorSessionIn = (pullRequest: number, step: string) =>
-  activity(step, findAuthorSession(pullRequest, "address-review"), SessionMarker);
+  activity(step, findAuthorSession(pullRequest, "address-review", "item"), SessionMarker);
 
 export const authorSession = (pullRequest: number) => authorSessionIn(pullRequest, "find-author");
 
