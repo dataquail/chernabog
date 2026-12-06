@@ -108,6 +108,30 @@ export const humanInitiatedBlocks = {
     contributes: { settings: Settings.Rules.fields },
   }),
 
+  // The person's session, as the blocks that check, push and fix a change
+  // take it (#861): gate.local and ci.fix send their fixes back to it, and
+  // branch.push lets a change made in it touch humanOnlyPaths, since a
+  // person watched it written.
+  "hybrid.session": defineAtom({
+    name: "hybrid.session",
+    about:
+      "Gives the session a person works in with the agent on the issue, for gate.local, branch.push and ci.fix, and the molecules over them, such as change.check: their fixes go back to it, and its change may touch humanOnlyPaths, since a person watched it written.",
+    inputKinds: { issue: "IssueNumber" },
+    outputKinds: {
+      sessionId: "the session the person works in",
+      adapter: "the agent in it",
+      withPerson: "true: a person works in it",
+    },
+    outcomeKinds: {},
+    stepNames: [],
+    inputs: { issue: "required" },
+    run: (input: { readonly issue: IssueNumber }) => Hybrid.personSession(input.issue),
+    raises: [],
+    outcomes: {},
+    mustRoute: [],
+    contributes: {},
+  }),
+
   "hybrid.localGate": defineAtom({
     name: "hybrid.localGate",
     about:

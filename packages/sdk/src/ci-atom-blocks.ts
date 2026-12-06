@@ -63,7 +63,7 @@ export const ciAtomBlocks = {
   "ci.await": defineAtom({
     name: "ci.await",
     about:
-      "Waits for the pull request's CI to settle, in a round of its own, and says whether it is red, with the checks that failed, or clear: green, or conflicting with its base, where CI won't run.",
+      "Waits for the pull request's CI to settle, in a round of its own, and says whether it is red, with the checks that failed, or clear: green, or conflicting with its base, where CI won't run. It waits in its run for ciTimeout, but never past an hour, inside a spoke's phase bound, and then raises CiTimedOut. A flow that can park reads CI with ci.read instead.",
     inputKinds: { pr: "PullRequestNumber", round: "the round of the loop it reads in" },
     outputKinds: { state: "red or clear", failedChecks: "the checks that failed" },
     outcomeKinds: { red: "the checks that failed", clear: "nothing" },
@@ -71,7 +71,9 @@ export const ciAtomBlocks = {
     waits: true,
     inputs: { pr: "required", round: "required" },
     run: (input: { readonly pr: PullRequestNumber; readonly round: number }) =>
-      Implement.awaitCiRound(input.pr, input.round, {}).pipe(Effect.map(readingOf)),
+      Effect.flatMap(Settings.InRunWaitMost, (most) =>
+        Implement.awaitCiRound(input.pr, input.round, { most }),
+      ).pipe(Effect.map(readingOf)),
     raises: ["CiTimedOut", "NeedsHuman", "Skip", "StepFailed"],
     contributes: { settings: Settings.Ci.fields },
     outcomes: {

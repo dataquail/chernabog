@@ -11,13 +11,13 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import epic from "../packages/recipes/flows/epic.ts";
-import humanInitiated from "../packages/recipes/flows/human-initiated.ts";
 import implement from "../packages/recipes/flows/implement.ts";
 import reReview from "../packages/recipes/flows/re-review.ts";
 import review from "../packages/recipes/flows/review.ts";
 import { flowWarnings } from "../src/modules/runs/infrastructure/runtime/diagnostics.ts";
 import { type EffectiveRepo } from "../src/repo-config.ts";
 import { effect } from "./effect-test.ts";
+import { organismFlow } from "./organisms.ts";
 import { asPersona, makeFake, onFake, PULL, repoAs, settings } from "./sdk-fakes.ts";
 
 // The repo as these personas run it here, each running the flows listed for
@@ -48,17 +48,35 @@ const warningsOf = (
 
 describe("doctor's reviewer-pool checks, as the recipes contribute them", () => {
   // This repo's names for the recipes: a repo that renames review keeps its checks.
-  const recipes = new Map<string, Flow>([
-    ["build", implement],
-    ["pair", humanInitiated],
-    ["epics", epic],
-    ["pr-review", review],
-    ["pr-re-review", reReview],
-  ]);
+  // human-initiated is its organism (ADR 25), which the recipe ships as.
+  const recipes = Effect.map(
+    organismFlow("human-initiated"),
+    (pair) =>
+      new Map<string, Flow>([
+        ["build", implement],
+        ["pair", pair],
+        ["epics", epic],
+        ["pr-review", review],
+        ["pr-re-review", reReview],
+      ]),
+  );
 
   effect("warns when the pull requests a persona opens go only to logins this machine isn't", () =>
     Effect.gen(function* () {
-      const said = yield* warningsOf(repoWith(["alice", ["build"]]), recipes, ["alice"]);
+      const said = yield* warningsOf(repoWith(["alice", ["build"]]), yield* recipes, ["alice"]);
+
+      expect(said).toEqual([
+        [
+          "alice",
+          "pull requests authored as alice go to bob, which this machine doesn't act as; they wait until another machine reviews them",
+        ],
+      ]);
+    }),
+  );
+
+  effect("warns of the pull requests a person opens with chernabog start as well", () =>
+    Effect.gen(function* () {
+      const said = yield* warningsOf(repoWith(["alice", ["pair"]]), yield* recipes, ["alice"]);
 
       expect(said).toEqual([
         [
@@ -73,7 +91,7 @@ describe("doctor's reviewer-pool checks, as the recipes contribute them", () => 
     Effect.gen(function* () {
       const said = yield* warningsOf(
         repoWith(["alice", ["build", "pr-review", "pr-re-review"]]),
-        recipes,
+        yield* recipes,
         ["alice", "bob"],
       );
 
@@ -88,7 +106,7 @@ describe("doctor's reviewer-pool checks, as the recipes contribute them", () => 
 
   effect("warns when a persona reviews here without a seat in the pool", () =>
     Effect.gen(function* () {
-      const said = yield* warningsOf(repoWith(["carol", ["pr-review"]]), recipes, ["carol"]);
+      const said = yield* warningsOf(repoWith(["carol", ["pr-review"]]), yield* recipes, ["carol"]);
 
       expect(said).toEqual([
         [
@@ -103,7 +121,7 @@ describe("doctor's reviewer-pool checks, as the recipes contribute them", () => 
     Effect.gen(function* () {
       const said = yield* warningsOf(
         repoWith(["alice", ["build"]], ["bob", ["pr-review", "pr-re-review"]]),
-        recipes,
+        yield* recipes,
         ["alice", "bob"],
       );
 
@@ -186,7 +204,9 @@ describe("review requests no persona here serves", () => {
 
 describe("chernabog start's entry point", () => {
   effect("is the hybrid recipe, by what it declares", () =>
-    Effect.sync(() => {
+    Effect.gen(function* () {
+      const humanInitiated = yield* organismFlow("human-initiated");
+
       expect([humanInitiated, implement, review].map((flow) => flow.start === true)).toEqual([
         true,
         false,

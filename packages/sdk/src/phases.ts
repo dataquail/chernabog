@@ -211,10 +211,10 @@ export const PARKS: ReadonlyArray<ParkSite> = [
     flows: ["post-merge"],
   },
   {
-    site: "review, re-review: a merge held for a red base (PullRequest.holdWhileBaseRed)",
+    site: "review, re-review, land: a merge held for a red base (PullRequest.holdWhileBaseRed)",
     item: "pull-request",
     phase: PHASES.pullRequest.mergeHeld,
-    flows: ["review", "re-review"],
+    flows: ["review", "re-review", "land"],
   },
   {
     site: "epic: the epic between rounds (epic.park)",

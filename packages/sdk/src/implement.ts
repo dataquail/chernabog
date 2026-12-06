@@ -1484,6 +1484,10 @@ export type CiWait = RepeatOptions & {
   // or a poll: for a line of work beside others, as an epic's task, which
   // can't park on its own (waitForCiLeaving).
   readonly leave?: boolean;
+  // The longest the wait may poll in its run, under ciTimeout: an
+  // organism's ci.await waits at most Settings.InRunWaitMost, well inside a
+  // spoke's phase bound, and times out there, for a person (#825).
+  readonly most?: Duration.Duration;
 };
 
 // Records that the item waits on this round of CI, with when the wait began,
@@ -1535,7 +1539,13 @@ const readChecks = (
 // reading still pending parks instead (parkOnCi).
 const awaitChecks = (pullRequest: number, round: number, options: CiWait) =>
   Effect.gen(function* () {
-    const { timeout } = yield* Settings.ci;
+    const { timeout: configured } = yield* Settings.ci;
+
+    const timeout = Option.match(Option.fromUndefinedOr(options.most), {
+      onNone: () => configured,
+      onSome: (most) => Duration.min(configured, most),
+    });
+
     const parking = Option.fromUndefinedOr(options.park);
 
     // A backstop for a wait whose readings say neither when it began nor

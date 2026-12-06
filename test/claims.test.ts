@@ -25,7 +25,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import addressReview from "../packages/recipes/flows/address-review.ts";
-import humanInitiated from "../packages/recipes/flows/human-initiated.ts";
 import implement from "../packages/recipes/flows/implement.ts";
 import reviewFlow from "../packages/recipes/flows/review.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
@@ -53,7 +52,12 @@ import {
 const resolveConflicts = organismFlow("resolve-conflicts");
 
 const implementing = flowHandle(repo, "implement", implement);
-const starting = flowHandle(repo, "human-initiated", humanInitiated);
+
+// The human-initiated organism (ADR 25), which the recipe ships as.
+const starting = Effect.map(organismFlow("human-initiated"), (flow) =>
+  flowHandle(repo, "human-initiated", flow),
+);
+
 const work = item(`issue-${ISSUE}`, { issue: ISSUE });
 const POOL = { reviewers: ["zach", "data-quail"] };
 const ISSUE_REF = Claims.refFor(Claims.issue(ISSUE));
@@ -431,7 +435,7 @@ describe("claiming an issue with a person", () => {
     Effect.gen(function* () {
       const fake = makeFake("approve", POOL);
       fake.author.closes = true;
-      expect((yield* runToEnd(starting, fake, work)).status).toBe("failed");
+      expect((yield* runToEnd(yield* starting, fake, work)).status).toBe("failed");
       expect(claimsMade(fake).map((claim) => claim.withPerson)).toEqual([true]);
       expect(fake.refs.has(ISSUE_REF)).toBe(false);
       // Its in-progress label shows the claim (StatusLabels), so it goes too.
@@ -439,7 +443,7 @@ describe("claiming an issue with a person", () => {
 
       fake.author.closes = false;
       fake.existing.branch = true;
-      expect((yield* runToEnd(starting, fake, work)).status).toBe("done");
+      expect((yield* runToEnd(yield* starting, fake, work)).status).toBe("done");
     }),
   );
 
@@ -447,7 +451,7 @@ describe("claiming an issue with a person", () => {
     Effect.gen(function* () {
       const fake = makeFake("approve", POOL);
       heldBy(fake, ISSUE_REF, { ...OTHER, flow: "human-initiated", withPerson: true });
-      const skipped = yield* runToEnd(starting, fake, work);
+      const skipped = yield* runToEnd(yield* starting, fake, work);
       expect(skipped.status).toBe("skipped");
       expect(summaryOf(skipped)).toContain("`chernabog cancel another-run` to start it here");
       expect(fake.requests).toEqual([]);
