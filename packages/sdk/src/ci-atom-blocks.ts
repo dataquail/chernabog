@@ -12,6 +12,7 @@ import {
   type BaseBranch,
   type BranchName,
   defineAtom,
+  givenScope,
   onBase,
   type PullRequestNumber,
   type StepScope,
@@ -235,13 +236,13 @@ export const ciAtomBlocks = {
         input.worktree,
         {
           ...Option.getOrElse(
-            Option.fromUndefinedOr(input.session),
+            Implement.givenSession(input.session),
             () => Implement.thisRunsSession,
           ),
           branch: input.branch,
           ...onBase(input.base),
         },
-        Option.match(Option.fromUndefinedOr(input.scope), {
+        Option.match(givenScope(input.scope), {
           onNone: () => ({}),
           onSome: (id) => ({ id }),
         }),
