@@ -835,6 +835,7 @@ describe("the review organism's merge waiting for its checks", () => {
           `pr-${PULL}`,
           PENDING_PARK,
           yield* Clock.currentTimeMillis,
+          Option.some("data-quail"),
           "merge-pending",
         );
 
@@ -856,7 +857,15 @@ describe("the review organism's merge waiting for its checks", () => {
         const fake = reviewAsked("approve", [DEFAULT_LABELS.ship]);
         fake.people.requested = [];
         fake.merge.ci = { state: "pending", waitingOn: ["test"] };
-        heldSince(fake, "review", `pr-${PULL}`, PENDING_PARK, 0, "merge-pending");
+        heldSince(
+          fake,
+          "review",
+          `pr-${PULL}`,
+          PENDING_PARK,
+          0,
+          Option.some("data-quail"),
+          "merge-pending",
+        );
 
         const late = yield* Effect.fromOption(Arr.head(yield* parkedItems(fake, flow))).pipe(
           Effect.orDie,
