@@ -519,7 +519,9 @@ export const addressReviewBlocks = {
     },
     outputKinds: "a summary, for `end`'s summary",
     outcomeKinds: {},
-    stepNames: ["ask-again"],
+    // review.askAgain writes ask-again-<round> too, under its own name, so
+    // compose refuses the two on one path.
+    stepNames: ["ask-again", "review.askAgain"],
     inputs: { pr: "required", round: "required", reviewer: "required" },
     run: (input: {
       readonly pr: PullRequestNumber;

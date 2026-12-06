@@ -117,11 +117,13 @@ describe("an organism that parks", () => {
         expect(run.status).toBe("ended-at-park");
         expect(fake.phases()[ISSUE_ITEM]).toBe("checks-pending");
         const data = dataOf(fake);
-        expect(Object.keys(data)).toEqual(["since", "flow", "node", "key", "carried"]);
-        // The run's work item's key, which the item is offered again under.
+        expect(Object.keys(data)).toEqual(["since", "flow", "node", "key", "persona", "carried"]);
+        // The run's work item's key, which the item is offered again under,
+        // and the persona that parked, who alone takes it up.
         expect(data).toMatchObject({
           ...PARKED_BY,
           key: `issue-${ISSUE}`,
+          persona: fake.people.me,
           carried: { "opened.number": PULL, round: 1 },
         });
       }),
