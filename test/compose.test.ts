@@ -623,7 +623,7 @@ describe("Compose.check", () => {
       {
         path: "steps[3].use",
         message:
-          "no block named review.localGate; did you mean conflict.localGate or hybrid.localGate? chernabog recipes blocks lists them all",
+          "no block named review.localGate; did you mean author.localGate, conflict.localGate or hybrid.localGate? chernabog recipes blocks lists them all",
       },
     ]);
 

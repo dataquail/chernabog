@@ -42,6 +42,7 @@ The review loop runs on these records: `implement`, `review`, `re-review`, `addr
 | `approved`           | a review that approves                                                                            | for status                                |
 | `review-asked-again` | asking again (`review.askAgain`, `conflict.askApproverAgain`, an epic layer's refresh)            | `re-review`                               |
 | `merge-held`         | a merge held while the base is red                                                                | for status                                |
+| `merge-pending`      | a merge waiting for its own checks (the review organisms' park on `pr.merge`'s `pending`)          | `review`, `re-review`, once CI settles    |
 | `ready-for-person`   | `pr.readyForPerson`                                                                               | `review`, once a person asks for a review |
 
 An issue records `handed-off` when its pull request is, `asked-questions` when the agent asks, and `awaiting-ready` while a run waits on an adopted draft.
