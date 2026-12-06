@@ -131,6 +131,10 @@ const CATALOGUE: ReadonlyMap<string, ReadonlyArray<ItemKind>> = new Map(
   ]),
 );
 
+// Whether `phase` is one of the SDK's, in any round: a phase a flow's own
+// park names (`checks-pending`) isn't.
+export const isSdkPhase = (phase: string): phase is Phase => CATALOGUE.has(declaredAs(phase));
+
 const ARTICLES = {
   issue: "an",
   "pull-request": "a",

@@ -2,7 +2,7 @@
 // @chernabog/recipes ships in packages/recipes/molecules/, compiles to an ordinary flow file and runs each of
 // the implement recipe's scenarios as the recipe does.
 
-import { Chart, Compose, type Flow, Molecules } from "@chernabog/sdk";
+import { Chart, Compose, type Flow, Implement, Molecules } from "@chernabog/sdk";
 import { describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -233,10 +233,10 @@ const ciNeverSettles = () => {
   return fake;
 };
 
-// The organism tells the issue the pull request's body, which it reads back
-// with pr.read whether or not its run parked, where the recipe tells it the
+// The organism tells the issue the pull request's description, which it
+// reads back with pr.read whether or not its run parked, where the recipe tells it the
 // agent's summary, or, in a run that took the issue up after CI, a summary
-// of its own: the recipe's run with that summary told as the body.
+// of its own: the recipe's run with that summary told as the description.
 const RECIPE_SUMMARIES = [
   "Mentioned the change.",
   "CI passed after the job that opened it ended. The pull request says what changed and how it was tested.",
@@ -771,7 +771,7 @@ steps:
       // CI clear, the run ends without handing the pull request off.
       const handOff = `          - id: handedOff
             use: issue.handOff
-            in: { issue: trigger.issue, pr: opened, summary: opened.body }
+            in: { issue: trigger.issue, pr: opened, summary: opened.description }
           - end: done
             summary: handedOff`;
 
@@ -780,7 +780,7 @@ steps:
       const noHandOff = sources.organism.replace(
         handOff,
         `          - end: done
-            summary: opened.body`,
+            summary: opened.description`,
       );
 
       expect(problemsOf(sources, [], noHandOff)).toContain("with hand-off not done");
@@ -1299,7 +1299,7 @@ steps:
           expect(fromRecipe.status).toBe(ends);
           did(fromRecipe);
 
-          const told = toldTheBody(fromRecipe, fromOrganism.pullBody);
+          const told = toldTheBody(fromRecipe, Implement.descriptionOf(fromOrganism.pullBody));
 
           if (Option.isNone(Option.fromUndefinedOr(wake))) {
             expect(fromOrganism).toEqual(told);

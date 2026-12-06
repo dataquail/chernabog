@@ -4,12 +4,25 @@
 // settles in the run or runs out. One that runs out ends with what it means,
 // named: nobody answered the plan within `within` (NeedsHuman), or CI on the
 // base stayed red past mergeHoldTimeout (MergeRefused), each a person's.
+// Neither waits longer than a run may (Settings.InRunWaitMost), well inside
+// a spoke's phase bound, and each stops once a person has its item, or the
+// spec is closed.
 // Interim: #824 and #825 make the plan and review organisms park instead.
 
-import { type CiState, DEFAULT_LABELS, type Flow, type Json, Plan } from "@chernabog/sdk";
+import {
+  type CiState,
+  DEFAULT_LABELS,
+  type Flow,
+  type Json,
+  Phases,
+  Plan,
+  Settings,
+} from "@chernabog/sdk";
 import { describe, expect } from "bun:test";
 import * as Arr from "effect/Array";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
@@ -33,6 +46,13 @@ const ENGINE_TIMEOUT = 60_000;
 
 const SPEC_ITEM = `issue-${ISSUE}`;
 const PR_ITEM = `pr-${PULL}`;
+
+// The fake, where a block waits in its run for at most `most`, as it waits
+// an hour at most outside a test (Settings.InRunWaitMost).
+const waitingAtMost = (fake: Fake, most: Duration.Duration): Fake => ({
+  ...fake,
+  services: Layer.merge(fake.services, Layer.succeed(Settings.InRunWaitMost, most)),
+});
 
 // Follows a run to its end, making `change` once `ready` says the run waits.
 const changedWhile = (
@@ -141,6 +161,54 @@ describe("the plan document's wait on a person's answer", () => {
       }),
     ENGINE_TIMEOUT,
   );
+
+  // A spoke's phase is bounded (four hours by default), so a run never waits
+  // in place for all of 14 days: it hands the plan to a person once it has
+  // waited as long as it may, saying so, rather than the hub ending it failed.
+  effect(
+    "waits no longer than a run may, then hands the plan to a person, saying so",
+    () =>
+      Effect.gen(function* () {
+        const flow = yield* within("14 days");
+        const fake = waitingAtMost(queued(), Duration.seconds(2));
+
+        const finished = yield* runUntil(planned(flow), fake, work, (run) =>
+          Effect.succeed(run.status !== "running"),
+        );
+
+        expect(finished.status).toBe("needs-human");
+        expect(summaryOf(finished)).toContain(
+          `nobody answered the plan while this run waited (2s); answer it, then queue #${ISSUE} again`,
+        );
+        expect(fake.graph.made.size).toBe(0);
+        expect(fake.labelsOf(ISSUE)).toContain(DEFAULT_LABELS.needsHuman);
+      }),
+    ENGINE_TIMEOUT,
+  );
+
+  effect(
+    "stops waiting once the spec is closed, and makes nothing",
+    () =>
+      Effect.gen(function* () {
+        const flow = yield* within("0.0001 days");
+        const fake = queued();
+
+        const finished = yield* changedWhile(
+          planned(flow),
+          fake,
+          work,
+          () => fake.phases()[SPEC_ITEM] === "proposed",
+          () => {
+            fake.states.issue = "closed";
+          },
+        );
+
+        expect(finished.status).toBe("skipped");
+        expect(summaryOf(finished)).toContain("was closed or handed to a person");
+        expect(fake.graph.made.size).toBe(0);
+      }),
+    ENGINE_TIMEOUT,
+  );
 });
 
 describe("pr.land's merge hold on a red base", () => {
@@ -219,6 +287,55 @@ describe("pr.land's merge hold on a red base", () => {
         expect(
           fake.comments.some((comment) => comment.body.includes("CI on main stayed red for 1s")),
         ).toBe(true);
+      }),
+    ENGINE_TIMEOUT,
+  );
+
+  // As the plan's wait: a mergeHoldTimeout longer than a run may wait holds
+  // no longer than it may, then hands the pull request to a person.
+  effect(
+    "holds no longer than a run may, then hands it to a person, saying so",
+    () =>
+      Effect.gen(function* () {
+        const fake = waitingAtMost(onRedBase(), Duration.seconds(2));
+
+        yield* runUntil(holding(yield* loaded, "10 hours"), fake, work, (run) =>
+          Effect.succeed(run.status !== "running"),
+        );
+
+        expect(fake.merge.requests).toEqual([]);
+        expect(fake.labelsOf(PULL)).toContain(DEFAULT_LABELS.needsHuman);
+        expect(
+          fake.comments.some((comment) =>
+            comment.body.includes(
+              "CI on main stayed red for 2s, as long as a run holds a merge in place",
+            ),
+          ),
+        ).toBe(true);
+        expect(holdingComments(fake)).toHaveLength(1);
+      }),
+    ENGINE_TIMEOUT,
+  );
+
+  effect(
+    "stops holding once a person has the pull request, and merges nothing",
+    () =>
+      Effect.gen(function* () {
+        const fake = onRedBase();
+
+        const finished = yield* changedWhile(
+          holding(yield* loaded, "8 seconds"),
+          fake,
+          work,
+          () => holdingComments(fake).length > 0,
+          () => {
+            fake.recordPhase(PR_ITEM, Phases.PHASES.issue.withPerson, { by: "zach" });
+          },
+        );
+
+        expect(finished.status).toBe("skipped");
+        expect(summaryOf(finished)).toContain("was handed to a person while its merge held");
+        expect(fake.merge.requests).toEqual([]);
       }),
     ENGINE_TIMEOUT,
   );

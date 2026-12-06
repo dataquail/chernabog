@@ -558,13 +558,16 @@ export const catalogue = elsewhere.and("blocks.ts", {
   "pr.read": defineAtom({
     name: "pr.read",
     about:
-      "Reads the pull request as GitHub has it now: its number, URL, title and body. A step after a park reads it back by the number the park carried, rather than carry its text, as issue.handOff's summary is its body.",
+      "Reads the pull request as GitHub has it now: its number, URL, title, body and whether it is a draft. A step after a park reads it back by the number the park carried, rather than carry its text, as issue.handOff's summary is its description, and its draft state, which says whether issue.handOff asks for a review.",
     inputKinds: { pr: "PullRequestNumber" },
     outputKinds: {
       number: "PullRequestNumber",
       url: "its URL",
       title: "its title",
-      body: "its body: what changed and how it was tested, for issue.handOff's summary",
+      body: "its whole body, as GitHub has it",
+      description:
+        "what its body says of the change, without the Closes lines and the footer Chernabog wrote: for issue.handOff's summary",
+      draft: "whether it is a draft, which a person marks ready",
     },
     outcomeKinds: {},
     stepNames: [],
@@ -578,6 +581,8 @@ export const catalogue = elsewhere.and("blocks.ts", {
           url: pull.url,
           title: pull.title,
           body: pull.body,
+          description: Implement.descriptionOf(pull.body),
+          draft: yield* PullRequest.isDraft(input.pr),
         };
       }).pipe(reportAs(READ_PR_STEPS)),
     raises: ["NotFound", "StepFailed"],
@@ -1431,6 +1436,23 @@ const parkedItemOf =
     return Effect.succeedNone;
   };
 
+// What a document's parks read on its subject's items: each park's phase and
+// its expired phase, those of them that are the SDK's (Phases.isSdkPhase).
+// Only an issue's runs park for now.
+export const parkReadingsOf = (
+  subject: SubjectName,
+  parks: ReadonlyArray<Resume.ParkedSite>,
+): ReadonlyArray<Phases.Reading> =>
+  parks.flatMap((site) => {
+    const phases = [site.phase, Phases.expiredPhase(site.phase)].filter(Phases.isSdkPhase);
+
+    if (subject !== "issue" || phases.length === 0) {
+      return [];
+    }
+
+    return [{ item: "issue", phases }];
+  });
+
 // How the engine tells whether a subject's run is still wanted, when it can.
 const stillValidOf = (subject: SubjectName): Option.Option<StillValid> =>
   subjects[subject].stillValid;
@@ -1483,12 +1505,18 @@ export const assemble = (flow: {
     ...unique(contributions.flatMap((each) => Option.toArray(Option.fromUndefinedOr(each.wakes)))),
   ];
 
-  // Every record the trigger reads is checked first (ADR 21, decision 5).
-  const reads = readingsOf(
-    flowSources,
-    flow.blocks.map((block) => catalogue[block]),
-    [],
-  );
+  // Every record the trigger reads is checked first (ADR 21, decision 5):
+  // its sources' and wakes', and the SDK's phases its parks record, which
+  // the source of parked items reads, as a recipe declares its own
+  // (Phases.parkReadings), so an anomaly on one is held, saying why.
+  const reads = [
+    ...readingsOf(
+      flowSources,
+      flow.blocks.map((block) => catalogue[block]),
+      [],
+    ),
+    ...parkReadingsOf(flow.subject, flow.parks ?? []),
+  ];
 
   const doctor = unique(contributions.flatMap((each) => each.doctor ?? []));
 
