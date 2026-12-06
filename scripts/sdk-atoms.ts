@@ -2,10 +2,12 @@
 // what each takes (inputs and their kinds), what it gives (output, outcomes),
 // the failures it raises and its step names. Atoms only grow within an SDK
 // major (docs/adr/0025-recipes-are-atoms-molecules-and-organisms.md, decision
-// 8), as core does (ADR 0004): a contract that must break ships as a new atom
-// beside the old (`ci.await@2`), and the old goes at the next major.
-// `bun scripts/gen-sdk-atoms.ts` writes the file; it refuses a change to an
-// atom already recorded, or one that has gone, unless told it is a major.
+// 8), as core does (ADR 0004): a new atom, or an optional input on one, is
+// growth; a contract that must break ships as a new atom beside the old
+// (`ci.await@2`), and the old goes at the next major.
+// `bun scripts/gen-sdk-atoms.ts` writes the file; it refuses a change that
+// breaks an atom already recorded, or one that has gone, unless told it is a
+// major.
 
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -70,8 +72,70 @@ export const renderAtoms = (record: AtomRecord): string =>
     .map(([name, contract]) => `  ${encodeJson(name)}: ${encodeJson(contract)}`)
     .join(",\n")}\n}\n`;
 
+// What a contract says of its inputs: whether each is required, what each
+// takes, and which may be given as a fixed value.
+const InputParts = Schema.Struct({
+  inputs: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  inputKinds: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  fixed: Schema.optionalKey(Schema.Array(Schema.String)),
+  either: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+
+const partsOf = (contract: AtomContract): typeof InputParts.Type =>
+  Option.getOrElse(Schema.decodeOption(InputParts)(contract), () => ({}));
+
+// An input `was` required and `now` takes optionally still has every caller
+// that wires it, so it reads as it was.
+const needAsBefore = (was: Option.Option<string>, need: string) => {
+  if (Option.contains(was, "required") && need === "optional") {
+    return "required";
+  }
+
+  return need;
+};
+
+// `now` as `was` would read it, if `now` only grew it (ADR 25, decision 8, as
+// amended): an input `now` adds that a caller needn't wire, with its kind and
+// where it may be given, is left out, and an input `was` required that `now`
+// takes optionally is read as required. What's left must be `was` exactly.
+const asBefore = (was: AtomContract, now: AtomContract): AtomContract => {
+  const before = partsOf(was).inputs ?? {};
+  const after = partsOf(now);
+  const inputs = after.inputs ?? {};
+
+  const added = Object.keys(inputs).filter(
+    (input) => !Record.has(before, input) && inputs[input] === "optional",
+  );
+
+  const kept = (input: string) => !added.includes(input);
+  const read: Record<string, unknown> = { ...now };
+
+  read.inputs = Record.fromEntries(
+    Object.entries(inputs)
+      .filter(([input]) => kept(input))
+      .map(([input, need]) => [input, needAsBefore(Record.get(before, input), need)]),
+  );
+
+  if ("inputKinds" in now) {
+    read.inputKinds = Record.filter(after.inputKinds ?? {}, (_, input) => kept(input));
+  }
+
+  if ("fixed" in now) {
+    read.fixed = (after.fixed ?? []).filter(kept);
+  }
+
+  if ("either" in now) {
+    read.either = (after.either ?? []).filter(kept);
+  }
+
+  return read;
+};
+
 // Every way `current` breaks `recorded`: an atom gone, or its contract
-// changed. An atom only in `current` is growth.
+// changed other than by growing. An atom only in `current` is growth, and so
+// is an optional input an atom gains, or one it no longer requires; a new
+// required input, an input gone or retyped, and any change to its output,
+// outcomes, failures, step names or claims break it.
 export const brokenAtoms = (recorded: AtomRecord, current: AtomRecord): ReadonlyArray<string> =>
   Object.entries(recorded).flatMap(([name, contract]) =>
     Option.match(Record.get(current, name), {
@@ -79,9 +143,9 @@ export const brokenAtoms = (recorded: AtomRecord, current: AtomRecord): Readonly
       onSome: (now) =>
         Arr.filter(
           [
-            `atom "${name}"'s contract changed; ship the change as a new atom beside it (${name}@2)`,
+            `atom "${name}"'s contract changed other than by an optional input; ship the change as a new atom beside it (${name}@2)`,
           ],
-          () => !isDeepStrictEqual(now, contract),
+          () => !isDeepStrictEqual(asBefore(contract, now), contract),
         ),
     }),
   );

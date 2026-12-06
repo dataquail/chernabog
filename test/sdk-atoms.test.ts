@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import {
+  type AtomContract,
   brokenAtoms,
   currentAtoms,
   parseAtoms,
@@ -13,15 +14,95 @@ import { effect } from "./effect-test.ts";
 
 const recorded = { "ci.await": { inputs: { pr: "required" }, output: "nothing" } };
 
+// gate.local as ATOMS.json records it before it takes a session.
+const gate = {
+  "gate.local": {
+    inputs: { worktree: "required", lane: "optional" },
+    inputKinds: { worktree: "WorktreePath", lane: "LaneId" },
+    fixed: [],
+    either: [],
+    output: "nothing",
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    stepNames: ["local-gate"],
+  },
+};
+
+const BROKEN = (name: string) =>
+  `atom "${name}"'s contract changed other than by an optional input; ship the change as a new atom beside it (${name}@2)`;
+
+// gate.local, with `change` made to its contract.
+const gateWith = (change: (contract: (typeof gate)["gate.local"]) => AtomContract) => ({
+  "gate.local": change(gate["gate.local"]),
+});
+
 describe("atoms only grow within an SDK major", () => {
-  test("changing an atom's input in place is broken", () => {
+  test("a new required input breaks an atom", () => {
     const changed = {
       "ci.await": { inputs: { pr: "required", within: "required" }, output: "nothing" },
     };
 
-    expect(brokenAtoms(recorded, changed)).toEqual([
-      `atom "ci.await"'s contract changed; ship the change as a new atom beside it (ci.await@2)`,
-    ]);
+    expect(brokenAtoms(recorded, changed)).toEqual([BROKEN("ci.await")]);
+  });
+
+  test("a new optional input grows it, with its kind and as a fixed value or either way", () => {
+    const grown = gateWith((was) => ({
+      ...was,
+      inputs: { ...was.inputs, session: "optional", scope: "optional" },
+      inputKinds: { ...was.inputKinds, session: "AgentSession", scope: "a step-name scope" },
+      either: ["scope"],
+    }));
+
+    expect(brokenAtoms(gate, grown)).toEqual([]);
+  });
+
+  test("an input it no longer requires grows it", () => {
+    const grown = gateWith((was) => ({
+      ...was,
+      inputs: { ...was.inputs, worktree: "optional" },
+    }));
+
+    expect(brokenAtoms(gate, grown)).toEqual([]);
+  });
+
+  test("an input it now requires, gone, or retyped breaks it", () => {
+    const required = gateWith((was) => ({
+      ...was,
+      inputs: { ...was.inputs, lane: "required" },
+    }));
+
+    const gone = gateWith((was) => ({
+      ...was,
+      inputs: { worktree: "required" },
+      inputKinds: { worktree: "WorktreePath" },
+    }));
+
+    const retyped = gateWith((was) => ({
+      ...was,
+      inputKinds: { ...was.inputKinds, worktree: "BranchName" },
+    }));
+
+    const fixedNow = gateWith((was) => ({ ...was, fixed: ["worktree"] }));
+
+    for (const changed of [required, gone, retyped, fixedNow]) {
+      expect(brokenAtoms(gate, changed)).toEqual([BROKEN("gate.local")]);
+    }
+  });
+
+  test("an optional input beside a change to its output, failures or step names breaks it", () => {
+    for (const change of [
+      { output: "the gate's result" },
+      { raises: ["NeedsHuman", "StepFailed"] },
+      { stepNames: ["local-gate", "gate"] },
+    ]) {
+      const changed = gateWith((was) => ({
+        ...was,
+        ...change,
+        inputs: { ...was.inputs, session: "optional" },
+        inputKinds: { ...was.inputKinds, session: "AgentSession" },
+      }));
+
+      expect(brokenAtoms(gate, changed)).toEqual([BROKEN("gate.local")]);
+    }
   });
 
   test("an atom that has gone is broken", () => {

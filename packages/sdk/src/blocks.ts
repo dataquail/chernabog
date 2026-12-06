@@ -60,6 +60,7 @@ import {
   runStage,
   settle,
   type Source,
+  type StepScope,
   toldPerson,
   ToPerson,
   WorktreePath,
@@ -99,6 +100,39 @@ import { suited } from "./suits.ts";
 
 const summaryOf = (pullRequest: PullRequestNumber, round: number) =>
   `#${pullRequest}: review ${round} requested changes`;
+
+// What a step scope gives a block's steps: their names carry it, or the
+// lane's, as before scopes.
+const scoped = (scope?: StepScope, lane?: LaneId) =>
+  Option.match(
+    Option.orElse(Option.fromUndefinedOr(scope), () => Option.fromUndefinedOr(lane)),
+    {
+      onNone: () => ({}),
+      onSome: (id) => ({ id }),
+    },
+  );
+
+// The pull request whose description a fix keeps, when there is one.
+const forPullRequest = (pr?: PullRequestNumber) =>
+  Option.match(Option.fromUndefinedOr(pr), {
+    onNone: () => ({}),
+    onSome: (pullRequest) => ({ pullRequest }),
+  });
+
+// A push's step: `push`, or in a scope, `push-review-2`.
+const pushStep = (scope?: StepScope) =>
+  Option.match(Option.fromUndefinedOr(scope), {
+    onNone: () => "push",
+    onSome: (named) => `push-${named}`,
+  });
+
+// Whether a person was in the session that made the change; nothing said
+// for a push given no session, as before sessions.
+const madeWithPerson = (session?: Implement.AuthorSession) =>
+  Option.match(Option.fromUndefinedOr(session), {
+    onNone: () => ({}),
+    onSome: (given) => ({ withPerson: given.withPerson === true }),
+  });
 
 const MergeState = Schema.Struct({ mergeable_state: Schema.String });
 
@@ -504,18 +538,44 @@ export const catalogue = elsewhere.and("blocks.ts", {
 
   "gate.local": defineAtom({
     name: "gate.local",
-    about: "Runs the repo's local gate in the worktree, resuming the agent to fix a failure.",
-    inputKinds: { worktree: "WorktreePath", lane: "LaneId" },
+    about:
+      "Runs the repo's local gate in the worktree, resuming the agent to fix a failure: this run's session, or its lane's, or the session given, such as the author's that answers a review. A scope names its steps (local-gate-1#review-2), and a pull request given has its description kept up to date by a fix.",
+    inputKinds: {
+      worktree: "WorktreePath",
+      lane: "LaneId",
+      session: "AgentSession: the session a fix resumes, such as author.session's",
+      scope: "StepScope: what its step names carry, such as review.scope's",
+      pr: "PullRequestNumber: the pull request whose description a fix keeps",
+    },
     outputKinds: "nothing",
     outcomeKinds: {},
     before: ["branch.push", "pr.open", "stack.publish"],
     stepNames: [LOCAL_GATE_STEPS],
-    inputs: { worktree: "required", lane: "optional" },
-    run: (input: { readonly worktree: WorktreePath; readonly lane?: LaneId }) =>
+    inputs: {
+      worktree: "required",
+      lane: "optional",
+      session: "optional",
+      scope: "optional",
+      pr: "optional",
+    },
+    run: (input: {
+      readonly worktree: WorktreePath;
+      readonly lane?: LaneId;
+      readonly session?: Implement.AuthorSession;
+      readonly scope?: StepScope;
+      readonly pr?: PullRequestNumber;
+    }) =>
       Effect.gen(function* () {
-        const session = yield* laneSession(input.lane);
+        const session = yield* Option.match(Option.fromUndefinedOr(input.session), {
+          onNone: () => laneSession(input.lane),
+          onSome: (given) => Effect.succeed(given),
+        });
 
-        return yield* Implement.localGate(input.worktree, { ...session, ...inLane(input.lane) });
+        return yield* Implement.localGate(input.worktree, {
+          session,
+          ...scoped(input.scope, input.lane),
+          ...forPullRequest(input.pr),
+        });
       }),
     raises: ["NeedsHuman", "Skip", "StepFailed"],
     contributes: { settings: Settings.LocalGate.fields },
@@ -525,30 +585,45 @@ export const catalogue = elsewhere.and("blocks.ts", {
 
   "branch.push": defineAtom({
     name: "branch.push",
-    about: "Pushes the branch.",
+    about:
+      "Pushes the branch. Given the session that made the change, only one a person worked in may touch humanOnlyPaths; a scope names its step (push-review-2).",
     inputKinds: {
       worktree: "WorktreePath",
       branch: "BranchName",
       base: "Option<BaseBranch>",
-      committed: "Committed: from agent.implement",
+      committed: "Committed: from agent.implement or author.address",
+      session: "AgentSession: the session that made the change, such as author.session's",
+      scope: "StepScope: what its step name carries, such as review.scope's",
     },
     outputKinds: { pushed: "Pushed: proof for pr.open" },
     outcomeKinds: {},
     stepNames: [PUSH_STEPS],
-    inputs: { worktree: "required", branch: "required", base: "required", committed: "required" },
+    inputs: {
+      worktree: "required",
+      branch: "required",
+      base: "required",
+      committed: "required",
+      session: "optional",
+      scope: "optional",
+    },
     run: (input: {
       readonly worktree: WorktreePath;
       readonly branch: BranchName;
       readonly base: Option.Option<BaseBranch>;
       readonly committed: Committed;
+      readonly session?: Implement.AuthorSession;
+      readonly scope?: StepScope;
     }) =>
-      Implement.push("push", input.worktree, input.branch, onBase(input.base)).pipe(
-        Effect.as({ pushed: new Pushed({}) }),
-      ),
+      Implement.push(pushStep(input.scope), input.worktree, input.branch, {
+        ...onBase(input.base),
+        ...madeWithPerson(input.session),
+      }).pipe(Effect.as({ pushed: new Pushed({}) })),
     raises: ["NeedsHuman", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
-    contributes: {},
+    // The push reads the integration base it pushes against, and the rules
+    // that keep humanOnlyPaths to a change made in front of a person.
+    contributes: { settings: { ...Settings.Base.fields, ...Settings.Rules.fields } },
   }),
 
   // A pull request as GitHub has it now. A run reads it back rather than

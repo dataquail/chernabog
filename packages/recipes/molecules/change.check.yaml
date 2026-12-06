@@ -1,0 +1,38 @@
+# Checks a change and pushes its branch: the local gate, then the push. In
+# this run's session, or the session given, such as the author's that answers
+# a review: a gate fix resumes it, and only a change made in front of a
+# person may touch humanOnlyPaths. A scope names the steps apart, as an
+# answer to a review carries its round (local-gate-1#review-2, push-review-2).
+# Decides nothing for the flow: a gate the agent can't fix, or a push the
+# token may not make, fails through it as its blocks settled it.
+molecule: change.check
+about: Runs the local gate on the change and pushes the branch, in this run's session or the one given.
+input:
+  worktree: WorktreePath
+  branch: BranchName
+  base: Option<BaseBranch>
+  committed: Committed, from agent.implement or author.address
+  session?: the agent session that made the change, such as author.session's
+  scope?: what its step names carry, such as review.scope's
+  pr?: the pull request whose description a gate fix keeps
+outcomes:
+  pushed: that the branch is pushed
+steps:
+  - id: gate
+    use: gate.local
+    in:
+      worktree: input.worktree
+      session: input.session
+      scope: input.scope
+      pr: input.pr
+  - id: push
+    use: branch.push
+    in:
+      worktree: input.worktree
+      branch: input.branch
+      base: input.base
+      committed: input.committed
+      session: input.session
+      scope: input.scope
+  - return: pushed
+    with: { pushed: push.pushed }

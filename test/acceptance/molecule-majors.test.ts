@@ -127,6 +127,8 @@ describe("molecules at majors, through recipes compile and update", () => {
     expect(
       Object.keys(Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Json))(contracts)),
     ).toEqual([
+      "acme-ci/change.check@2",
+      "acme-ci/change.check@3",
       "acme-ci/change.publish@2",
       "acme-ci/change.publish@3",
       "acme-ci/implement.attempt@2",

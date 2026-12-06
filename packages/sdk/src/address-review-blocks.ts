@@ -24,7 +24,8 @@ import {
   type FailureContext,
   onBase,
   PullRequestNumber,
-  Pushed,
+  type Pushed,
+  StepScope,
   ToPerson,
   WorktreePath,
 } from "./block.ts";
@@ -96,6 +97,26 @@ export const addressReviewBlocks = {
         reviewedSha: input.reviewedSha,
       }).pipe(Effect.map((review): ChangesAsked => ({ review, round: review.round ?? 1 }))),
     raises: ["NeedsHuman", "Skip", "StepFailed"],
+    outcomes: {},
+    mustRoute: [],
+    contributes: {},
+  }),
+
+  // The steps that answer a review carry its round, so a later review's
+  // answer, in a run of its own on the same pull request, names its steps
+  // apart: local-gate-1#review-2, push-review-2, fix-ci-1#review-2.
+  "review.scope": defineAtom({
+    name: "review.scope",
+    about:
+      "Gives the scope the steps that answer a review carry, review-N by its round: for gate.local, branch.push and ci.fix, and the molecules over them, such as change.check.",
+    inputKinds: { review: "the review, from review.changesAsked" },
+    outputKinds: "StepScope: review-N",
+    outcomeKinds: {},
+    stepNames: [],
+    inputs: { review: "required" },
+    run: (input: { readonly review: ChangesAsked }) =>
+      Effect.succeed(StepScope(`review-${input.review.round}`)),
+    raises: [],
     outcomes: {},
     mustRoute: [],
     contributes: {},
@@ -174,74 +195,6 @@ export const addressReviewBlocks = {
     contributes: { settings: Settings.Rules.fields },
   }),
 
-  // It finds the author's session itself, in the round, so a run that takes
-  // the pull request up after a park on CI carries none.
-  "author.fixCi": defineAtom({
-    name: "author.fixCi",
-    about:
-      "Has the author's session fix red CI in the worktree, and pushes the fix, in steps of the round's own that carry the review's round (fix-ci-1#review-2): ci.fix, in the session author.session finds, read again in the round so nothing is carried across a park.",
-    inputKinds: {
-      pr: "PullRequestNumber",
-      round: "the round of the loop",
-      failedChecks: "from ci.read's red",
-      worktree: "WorktreePath",
-      branch: "BranchName: the pull request's, trigger.branch",
-      base: "Option<BaseBranch>: trigger.base",
-      reviewRound: "the review's round, from review.changesAsked, which its steps carry",
-    },
-    outputKinds: "nothing",
-    outcomeKinds: {},
-    stepNames: ["fix-ci"],
-    // It waits on the agent's fix and pushes it, which CI then reads again,
-    // so a loop through it doesn't spin.
-    waits: true,
-    inputs: {
-      pr: "required",
-      round: "required",
-      failedChecks: "required",
-      worktree: "required",
-      branch: "required",
-      base: "required",
-      reviewRound: "required",
-    },
-    run: (input: {
-      readonly pr: PullRequestNumber;
-      readonly round: number;
-      readonly failedChecks: ReadonlyArray<string>;
-      readonly worktree: WorktreePath;
-      readonly branch: BranchName;
-      readonly base: Option.Option<BaseBranch>;
-      readonly reviewRound: number;
-    }) =>
-      Effect.gen(function* () {
-        const review = `review-${input.reviewRound}`;
-
-        const author = yield* Review.authorSessionIn(
-          input.pr,
-          `find-author-ci-${input.round}#${review}`,
-        );
-
-        return yield* Implement.fixCi(
-          input.pr,
-          input.round,
-          input.failedChecks,
-          input.worktree,
-          {
-            sessionId: Option.some(author.sessionId),
-            adapter: Option.some(author.adapter),
-            withPerson: author.withPerson === true,
-            branch: input.branch,
-            ...onBase(input.base),
-          },
-          { id: review },
-        );
-      }),
-    raises: ["NeedsHuman", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
-    contributes: {},
-    outcomes: {},
-    mustRoute: [],
-  }),
-
   "author.dispute": defineAtom({
     name: "author.dispute",
     about:
@@ -282,13 +235,13 @@ export const addressReviewBlocks = {
       outcome: "what the agent said: status, summary, title, body, questions",
       summary: "what changed, for review.askAgain",
       round: "the review's round",
-      committed: "Committed: proof for author.push",
+      committed: "Committed: proof for branch.push, or change.check",
     },
     outcomeKinds: {
       "needs-clarification":
         "an object: with as: questions, questions.reason is the agent's questions, for pr.handToPerson",
     },
-    before: ["author.checkChanged", "author.localGate", "author.push"],
+    before: ["author.checkChanged", "gate.local", "branch.push"],
     inputs: { pr: "required", review: "required", session: "required" },
     run: (input: {
       readonly pr: PullRequestNumber;
@@ -345,80 +298,6 @@ export const addressReviewBlocks = {
     contributes: {},
   }),
 
-  "author.localGate": defineAtom({
-    name: "author.localGate",
-    about:
-      "Runs the repo's local gate in the author's worktree, resuming the author's session to fix a failure, up to localGateRounds. Its steps carry the review's round: local-gate-1#review-2.",
-    inputKinds: {
-      pr: "PullRequestNumber",
-      review: "the review, from review.changesAsked",
-      worktree: "WorktreePath: from author.worktree",
-      session: "the author's session, from author.session",
-    },
-    outputKinds: "nothing",
-    outcomeKinds: {},
-    before: ["author.push"],
-    inputs: { pr: "required", review: "required", worktree: "required", session: "required" },
-    run: (input: {
-      readonly pr: PullRequestNumber;
-      readonly review: ChangesAsked;
-      readonly worktree: WorktreePath;
-      readonly session: AuthorSession;
-    }) =>
-      Implement.localGate(input.worktree, {
-        id: `review-${input.review.round}`,
-        session: input.session,
-        pullRequest: input.pr,
-      }),
-    raises: ["NeedsHuman", "Skip", "StepFailed"],
-    outcomes: {},
-    mustRoute: [],
-    contributes: { settings: Settings.LocalGate.fields },
-  }),
-
-  "author.push": defineAtom({
-    name: "author.push",
-    about:
-      "Pushes the author's fix to the pull request's branch. A layer of a stack is checked against the layer below, so only its own commits count. Only a fix made in front of a person may touch humanOnlyPaths; on any other it goes to a person.",
-    inputKinds: {
-      worktree: "WorktreePath: from author.worktree",
-      branch: "BranchName: the pull request's, trigger.branch",
-      base: "Option<BaseBranch>: the pull request's, trigger.base",
-      review: "the review, from review.changesAsked",
-      session: "the author's session, from author.session",
-      committed: "Committed: from author.address",
-    },
-    outputKinds: { pushed: "Pushed: proof for review.askAgain" },
-    outcomeKinds: {},
-    before: ["author.waitForCi", "review.askAgain"],
-    inputs: {
-      worktree: "required",
-      branch: "required",
-      base: "required",
-      review: "required",
-      session: "required",
-      committed: "required",
-    },
-    run: (input: {
-      readonly worktree: WorktreePath;
-      readonly branch: BranchName;
-      readonly base: Option.Option<BaseBranch>;
-      readonly review: ChangesAsked;
-      readonly session: AuthorSession;
-      readonly committed: Committed;
-    }) =>
-      committedNothing(
-        Implement.push(`push-review-${input.review.round}`, input.worktree, input.branch, {
-          ...onBase(input.base),
-          withPerson: input.session.withPerson,
-        }),
-      ).pipe(Effect.as({ pushed: new Pushed({}) })),
-    raises: ["NeedsHuman", "PushRejected", "Skip", "StepFailed"],
-    outcomes: {},
-    mustRoute: [],
-    contributes: { settings: { ...Settings.Base.fields, ...Settings.Rules.fields } },
-  }),
-
   "author.waitForCi": defineAtom({
     name: "author.waitForCi",
     about:
@@ -431,7 +310,7 @@ export const addressReviewBlocks = {
       review: "the review, from review.changesAsked",
       session: "the author's session, from author.session",
       summary: "what changed, from author.address",
-      pushed: "Pushed: from author.push",
+      pushed: "Pushed: from branch.push, as change.check gives it",
     },
     outputKinds: {
       review: "the review, for review.askAgain",
@@ -484,7 +363,7 @@ export const addressReviewBlocks = {
       pr: "PullRequestNumber",
       round: "the review's round, from review.changesAsked",
       summary: "what changed, from author.address",
-      pushed: "Pushed: from author.push",
+      pushed: "Pushed: from branch.push, as change.check gives it",
     },
     outputKinds: "nothing",
     outcomeKinds: {},
@@ -549,7 +428,7 @@ export const addressReviewBlocks = {
       review: "the review, from review.changesAsked",
       reviewer: "the login that requested the changes, trigger.reviewer",
       summary: "what changed, from author.address",
-      pushed: "Pushed: from author.push",
+      pushed: "Pushed: from branch.push, as change.check gives it",
     },
     outputKinds: "a summary, for `end`'s summary",
     outcomeKinds: {},

@@ -40,6 +40,8 @@ const ATTEMPT = "@chernabog/recipes/implement.attempt@0";
 
 const PUBLISH = "@chernabog/recipes/change.publish@0";
 
+const CHECK = "@chernabog/recipes/change.check@0";
+
 // A molecule of that package.
 const moleculeOf = (source: string) => ({
   document: Schema.decodeUnknownSync(Molecules.MoleculeDocument)(
@@ -446,6 +448,7 @@ steps:
 
       // The broken molecule no step reaches is never compiled.
       expect(reached.modules.map((each) => each.module)).toEqual([
+        "@chernabog+recipes+change.check@0.ts",
         "@chernabog+recipes+change.publish@0.ts",
         "@chernabog+recipes+implement.attempt@0.ts",
       ]);
@@ -672,15 +675,15 @@ steps:
     Effect.gen(function* () {
       const { plan } = yield* loaded;
 
-      expect(Object.keys(plan.molecules ?? {})).toEqual([PUBLISH, ATTEMPT]);
+      expect(Object.keys(plan.molecules ?? {})).toEqual([CHECK, PUBLISH, ATTEMPT]);
       expect(plan.molecules?.[PUBLISH]?.version).toBe("0.8.0");
 
       const open = Chart.mermaid(plan);
       const shut = Chart.mermaid(plan, { collapsed: ["attempt/published"] });
       const all = Chart.mermaid(plan, { collapsed: "all" });
 
-      expect(open.nodes.has("attempt/published/gate")).toBe(true);
-      expect(shut.nodes.has("attempt/published/gate")).toBe(false);
+      expect(open.nodes.has("attempt/published/check/gate")).toBe(true);
+      expect(shut.nodes.has("attempt/published/check/gate")).toBe(false);
       expect(shut.nodes.has("attempt/published")).toBe(true);
       expect(shut.nodes.has("attempt/worktree")).toBe(true);
       expect(shut.text).toContain(`attempt_published_box[["${PUBLISH} · published"]]`);
@@ -688,9 +691,11 @@ steps:
       expect(all.text).toContain("attempt_box -->|questions|");
       expect(all.text).toContain("attempt_box -->|opened|");
       // A node a run records inside a collapsed molecule is drawn at its call.
-      expect(Chart.shownAt(all.nodes, "attempt/published/gate")).toEqual(Option.some("attempt"));
-      expect(Chart.shownAt(open.nodes, "attempt/published/gate")).toEqual(
-        Option.some("attempt/published/gate"),
+      expect(Chart.shownAt(all.nodes, "attempt/published/check/gate")).toEqual(
+        Option.some("attempt"),
+      );
+      expect(Chart.shownAt(open.nodes, "attempt/published/check/gate")).toEqual(
+        Option.some("attempt/published/check/gate"),
       );
     }),
   );
@@ -1203,7 +1208,7 @@ steps:
 
         expect(run.status).toBe("failed");
         expect(run.summary).toContain(
-          "@chernabog/recipes/implement.attempt@0/@chernabog/recipes/change.publish@0/branch.push",
+          "@chernabog/recipes/implement.attempt@0/@chernabog/recipes/change.publish@0/@chernabog/recipes/change.check@0/branch.push",
         );
       }),
     60_000,
@@ -1264,8 +1269,9 @@ steps:
         }
 
         expect([...recorded].filter((id) => !chart.nodes.has(id))).toEqual([]);
-        // Inside the molecules too, nested: the gate inside change.publish inside attempt.
-        expect(recorded.has("attempt/published/gate")).toBe(true);
+        // Inside the molecules too, nested: the gate inside change.check inside
+        // change.publish inside attempt.
+        expect(recorded.has("attempt/published/check/gate")).toBe(true);
       }),
     120_000,
   );
@@ -1394,8 +1400,10 @@ describe("molecules at majors (ADR 25, decision 7)", () => {
         const flow = Result.getOrThrow(compiled(both));
 
         expect(flow.modules.map((each) => each.module)).toEqual([
+          "acme-ci+change.check@2.ts",
           "acme-ci+change.publish@2.ts",
           "acme-ci+implement.attempt@2.ts",
+          "acme-ci+change.check@3.ts",
           "acme-ci+change.publish@3.ts",
           "acme-ci+implement.attempt@3.ts",
         ]);
@@ -1409,6 +1417,8 @@ describe("molecules at majors (ADR 25, decision 7)", () => {
         expect(
           Object.entries(plan.molecules ?? {}).map(([name, each]) => [name, each.version]),
         ).toEqual([
+          ["acme-ci/change.check@2", "2.4.0"],
+          ["acme-ci/change.check@3", "3.0.1"],
           ["acme-ci/change.publish@2", "2.4.0"],
           ["acme-ci/change.publish@3", "3.0.1"],
           ["acme-ci/implement.attempt@2", "2.4.0"],
@@ -1418,8 +1428,8 @@ describe("molecules at majors (ADR 25, decision 7)", () => {
         // Each branch's call opens into its own major's steps.
         const chart = Chart.mermaid(plan);
 
-        expect(chart.nodes.has("attempt/published/gate")).toBe(true);
-        expect(chart.nodes.has("earlier/published/gate")).toBe(true);
+        expect(chart.nodes.has("attempt/published/check/gate")).toBe(true);
+        expect(chart.nodes.has("earlier/published/check/gate")).toBe(true);
 
         const visited: Array<string> = [];
 
@@ -1442,7 +1452,7 @@ describe("molecules at majors (ADR 25, decision 7)", () => {
         );
 
         expect(run.status).toBe("done");
-        expect(visited).toContain("attempt/published/gate");
+        expect(visited).toContain("attempt/published/check/gate");
       }),
     120_000,
   );
@@ -1535,6 +1545,7 @@ describe("molecules at majors (ADR 25, decision 7)", () => {
       );
 
       expect(Object.keys(first.contracts)).toEqual([
+        "acme-ci/change.check@2",
         "acme-ci/change.publish@2",
         "acme-ci/implement.attempt@2",
       ]);
@@ -1566,7 +1577,7 @@ describe("molecules at majors (ADR 25, decision 7)", () => {
       expect(Result.getFailure(broken)).toEqual(
         Option.some([
           {
-            origin: "acme-ci@2/molecules/0.yaml",
+            origin: "acme-ci@2/molecules/1.yaml",
             path: "molecule",
             message:
               "acme-ci/change.publish@2 changed its contract within major 2, from 2.0.0 to 2.1.0: outcome closed removed; it raises PushRejected, which its callers must say the meaning of. A change like this is released as major 3",

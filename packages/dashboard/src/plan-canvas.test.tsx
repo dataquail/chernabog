@@ -431,7 +431,7 @@ describe("a step that uses a molecule", () => {
   test("its steps and its nested molecule's are found by the ids a run records", () => {
     expect(
       Option.map(
-        nodeById(ORGANISM.steps, "attempt/published/push", molecules),
+        nodeById(ORGANISM.steps, "attempt/published/check/push", molecules),
         (node) => node.kind,
       ),
     ).toEqual(Option.some("use"));
