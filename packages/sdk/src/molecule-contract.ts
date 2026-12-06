@@ -89,6 +89,15 @@ const sortedTable = (table: { readonly [key: string]: ReadonlyArray<string> }) =
 
 // The contract a molecule's body adds up to, as plain data: `types` is each
 // input's type in its module.
+// An input's recorded type as the set of block inputs it must fit, `In<"gate.local">["worktree"]`
+// and the like, in any order: two records of it are the same type when they
+// name the same set, however a body wires them.
+const typeParts = (type: string) =>
+  [...new Set(type.split(" & ").map((part) => part.trim()))].toSorted();
+
+const sameType = (before: string, after: string) =>
+  typeParts(before).join(" & ") === typeParts(after).join(" & ");
+
 export const recordOf = (
   contract: Contract,
   types: { readonly [input: string]: string },
@@ -227,7 +236,7 @@ const inputChanges = (
             }),
           onSome: ([before, after]) => ({
             breaking: [
-              ...when(before.type !== after.type, `input ${input}'s type changed`),
+              ...when(!sameType(before.type, after.type), `input ${input}'s type changed`),
               ...when(isOptional(before) && !isOptional(after), `input ${input} is now required`),
             ],
             growth: [

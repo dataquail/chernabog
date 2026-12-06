@@ -916,20 +916,24 @@ export const baseSettled = (pullRequest: number) =>
     });
   });
 
-// What one merge came to: merged, or held for the base, which turned red
-// after the last look at it.
+// What one merge came to: merged; held for the base, which turned red after
+// the last look at it; or pending, its own checks still running.
 export type MergedOnce =
   | { readonly state: "merged"; readonly summary: string }
-  | { readonly state: "held"; readonly base: string };
+  | { readonly state: "held"; readonly base: string }
+  | { readonly state: "pending" };
 
-// One merge with every check of merge's (specGuard included), once the pull
-// request's checks have stopped pending (waitWhilePending), with the step
-// names mergeHolding's first attempt takes. A refusal for a red base says
-// held, with the base, for the organism to hold the merge; any other fails
-// with MergeRefused.
+// One merge with every check of merge's (specGuard included), with the step
+// names mergeHolding's first attempt takes, for a flow document's pr.merge.
+// It reads the pull request's checks once and waits for none: while they
+// pend it says pending, for the organism to park until they settle (#859),
+// and merges nothing. A refusal for a red base says held, with the base, for
+// the organism to hold the merge; any other fails with MergeRefused.
 export const mergeOnce = (pullRequest: number, method: MergeMethod) =>
   Effect.gen(function* () {
-    yield* waitWhilePending(pullRequest, "1");
+    if (yield* stillPending(pullRequest, `merge-ci-pr-${pullRequest}-1-1`)) {
+      return { state: "pending" } satisfies MergedOnce;
+    }
 
     return yield* merge(pullRequest, { method }).pipe(
       Effect.map((summary): MergedOnce => ({ state: "merged", summary })),
