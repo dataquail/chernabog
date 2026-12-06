@@ -47,6 +47,7 @@ import {
   defineSource,
   type FailureContext,
   gather,
+  givenScope,
   inLane,
   IssueNumber,
   type LaneId,
@@ -60,6 +61,7 @@ import {
   runStage,
   settle,
   type Source,
+  stepIdOf,
   type StepScope,
   toldPerson,
   ToPerson,
@@ -107,16 +109,12 @@ import { suited } from "./suits.ts";
 const summaryOf = (pullRequest: PullRequestNumber, round: number) =>
   `#${pullRequest}: review ${round} requested changes`;
 
-// What a step scope gives a block's steps: their names carry it, or the
-// lane's, as before scopes.
+// What a step scope gives a block's steps.
 const scoped = (scope?: StepScope, lane?: LaneId) =>
-  Option.match(
-    Option.orElse(Option.fromUndefinedOr(scope), () => Option.fromUndefinedOr(lane)),
-    {
-      onNone: () => ({}),
-      onSome: (id) => ({ id }),
-    },
-  );
+  Option.match(stepIdOf(scope, lane), {
+    onNone: () => ({}),
+    onSome: (id) => ({ id }),
+  });
 
 // The pull request whose description a fix keeps, when there is one.
 const forPullRequest = (pr?: PullRequestNumber) =>
@@ -127,7 +125,7 @@ const forPullRequest = (pr?: PullRequestNumber) =>
 
 // A push's step: `push`, or in a scope, `push-review-2`.
 const pushStep = (scope?: StepScope) =>
-  Option.match(Option.fromUndefinedOr(scope), {
+  Option.match(givenScope(scope), {
     onNone: () => "push",
     onSome: (named) => `push-${named}`,
   });
@@ -135,7 +133,7 @@ const pushStep = (scope?: StepScope) =>
 // Whether a person was in the session that made the change; nothing said
 // for a push given no session, as before sessions.
 const madeWithPerson = (session?: Implement.AuthorSession) =>
-  Option.match(Option.fromUndefinedOr(session), {
+  Option.match(Implement.givenSession(session), {
     onNone: () => ({}),
     onSome: (given) => ({ withPerson: given.withPerson === true }),
   });
@@ -213,12 +211,13 @@ const land = (pr: PullRequestNumber, method: MergeMethod) =>
   });
 
 type Merging = {
-  readonly state: "merged" | "held" | "conflicts";
+  readonly state: "merged" | "held" | "conflicts" | "pending";
   readonly summary: string;
   readonly base: string;
 };
 
-// One merge, for pr.merge: merged, held for a base that turned red, or, for a
+// One merge, for pr.merge: merged, pending while its checks run, held for a
+// base that turned red, or, for a
 // refusal because it conflicts with its base, left to resolve-conflicts. Any
 // other refusal hands it to a person, as land does.
 const mergeOnce = (pr: PullRequestNumber, method: MergeMethod) =>
@@ -226,6 +225,14 @@ const mergeOnce = (pr: PullRequestNumber, method: MergeMethod) =>
     Effect.map((merged): Merging => {
       if (merged.state === "held") {
         return { state: "held", summary: "", base: merged.base };
+      }
+
+      if (merged.state === "pending") {
+        return {
+          state: "pending",
+          summary: `#${pr} approved; its checks are still running, so it merges once they settle`,
+          base: "",
+        };
       }
 
       return { state: "merged", summary: merged.summary, base: "" };
@@ -572,7 +579,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
       readonly pr?: PullRequestNumber;
     }) =>
       Effect.gen(function* () {
-        const session = yield* Option.match(Option.fromUndefinedOr(input.session), {
+        const session = yield* Option.match(Implement.givenSession(input.session), {
           onNone: () => laneSession(input.lane),
           onSome: (given) => Effect.succeed(given),
         });
@@ -1100,16 +1107,17 @@ export const catalogue = elsewhere.and("blocks.ts", {
     name: "pr.merge",
     fixed: ["method"],
     about:
-      "Merges the pull request once its checks stop pending, with every one of merge's checks: its spec guard, its checks green, the review its record keeps on its head, no humanOnlyPaths, and GitHub's rules. Merge only what pr.ships says ships. A base that turned red since pr.baseRed looked is its outcome held; one that conflicts with its base is its outcome conflicts, left to resolve-conflicts; any other refusal hands it to a person, saying why.",
+      "Merges the pull request with every one of merge's checks: its spec guard, its checks green, the review its record keeps on its head, no humanOnlyPaths, and GitHub's rules. Merge only what pr.ships says ships. It waits for nothing: checks still running are its outcome pending, which an organism parks on until ci.settled, then merges again from the start. A base that turned red since pr.baseRed looked is its outcome held; one that conflicts with its base is its outcome conflicts, left to resolve-conflicts; any other refusal hands it to a person, saying why.",
     inputKinds: { pr: "PullRequestNumber", method: "squash, merge or rebase" },
     outputKinds: {
-      state: "merged, held or conflicts",
+      state: "merged, pending, held or conflicts",
       summary: "a summary, for `end`'s summary",
       base: "the base branch, while the merge holds",
     },
     outcomeKinds: {
       held: "an object: base, the branch whose CI turned red",
       conflicts: "an object: summary, that resolve-conflicts takes it",
+      pending: "an object: summary, that it merges once its checks settle",
     },
     // The families of the steps it writes (merge-pr-7, merge-ci-pr-7-1-1,
     // spec-guard-merge-pr-7, conflicts-pr-7), and pr.land's, which merges in
@@ -1125,8 +1133,10 @@ export const catalogue = elsewhere.and("blocks.ts", {
         Option.liftPredicate({ base: merged.base }, () => merged.state === "held"),
       conflicts: (merged: { readonly state: string; readonly summary: string }) =>
         Option.liftPredicate({ summary: merged.summary }, () => merged.state === "conflicts"),
+      pending: (merged: { readonly state: string; readonly summary: string }) =>
+        Option.liftPredicate({ summary: merged.summary }, () => merged.state === "pending"),
     },
-    mustRoute: ["held", "conflicts"],
+    mustRoute: ["held", "conflicts", "pending"],
     contributes: { settings: { ...Settings.Base.fields, ...Settings.MergeHold.fields } },
   }),
 
@@ -1286,6 +1296,7 @@ export {
   Committed,
   defineAtom,
   gather,
+  givenScope,
   laneScopes,
   PersonTold,
   Pushed,
@@ -1568,7 +1579,7 @@ const parkedItemOf =
   (subject: SubjectName): Resume.OfferParked =>
   (name, parked) => {
     if (subject === "issue") {
-      return Implement.parkedIssue(name).pipe(reportAs("trigger"));
+      return Implement.parkedIssue(name, parked).pipe(reportAs("trigger"));
     }
 
     if (subject === "pull-request") {
