@@ -217,8 +217,16 @@ add --import`, or a `flows.<name>.from` that names it, is refused with
      address-review organism share, and the address-review organism's CI
      loop uses `ci.fix` with the author's session, which its park carries:
      a park may now carry a record of ids and scalars, such as a session.
-     The `author.localGate`, `author.push` and `author.fixCi` twins went
-     without a major: no SDK release had shipped them.
+     `author.fixCi`, which no SDK release shipped, went. `author.localGate`
+     and `author.push`, which sdk 0.15.0 shipped, stay, deprecated, beside
+     the atoms that replace them, until the SDK's next major removes them,
+     as this decision says. A molecule's contract records each input's
+     type as the block inputs it reaches through the molecules it is wired
+     into, compared as a set, so a body that moves its blocks into a
+     molecule of its own, as `change.publish` did into `change.check`,
+     keeps its contract. Steps given both a scope and a lane carry both
+     (`local-gate-1#review-2-task-1`), and a scope or session a park
+     didn't carry, from a document that carried less, is none.
 
 9. **The layers are checked, not conventions.** The compiler refuses an
    organism-only construct (`park`, `end`, a hand-off to a person, a

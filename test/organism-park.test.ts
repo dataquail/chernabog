@@ -8,6 +8,7 @@
 import { Compose, DEFAULT_LABELS, type Flow, type Json, Phases, Resume } from "@chernabog/sdk";
 import { describe, expect, test } from "bun:test";
 import * as Arr from "effect/Array";
+import * as Brand from "effect/Brand";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -192,6 +193,39 @@ describe("an organism that parks", () => {
   );
 
   effect(
+    "is left for the persona that parked it, while that persona is one of the repo's",
+    () =>
+      Effect.gen(function* () {
+        const flow = yield* loaded;
+        const now = yield* DateTime.now;
+
+        const offeredTo = (personas: ReadonlyArray<string>) => {
+          const fake = makeFake("approve", { ...POOL, personas });
+          fake.setLabels(ISSUE, [DEFAULT_LABELS.inProgress]);
+          fake.merge.ci = { state: "green" };
+          fake.recordPhase(ISSUE_ITEM, "checks-pending", {
+            at: now,
+            data: {
+              since: DateTime.formatIso(now),
+              ...PARKED_BY,
+              persona: "zach",
+              carried: { "opened.number": PULL, round: 1 },
+            },
+          });
+
+          return takenUp(fake, flow);
+        };
+
+        const [theirs] = yield* offeredTo(["chernabog-bot", "zach"]);
+        const [gone] = yield* offeredTo(["chernabog-bot"]);
+
+        expect(theirs.elsewhere).toBe("parked by zach");
+        expect(gone.elsewhere).toBeUndefined();
+      }),
+    ENGINE_TIMEOUT,
+  );
+
+  effect(
     "a new run takes the claim again and starts at the reading: it implements, pushes and opens nothing again",
     () =>
       Effect.gen(function* () {
@@ -347,6 +381,16 @@ describe("what a park may carry", () => {
       withPerson: false,
     });
     expect(Resume.restore(taken, "round")).toBe(2);
+  });
+
+  test("but no record with a field local to the run, such as a worktree", () => {
+    // A worktree's path, branded as the SDK brands one.
+    const worktree = Brand.nominal<string & Brand.Brand<"WorktreePath">>()("/tmp/worktree");
+
+    // @ts-expect-error -- the type under test: a worktree is the run's own, in a record as alone.
+    expect(Resume.carry({ attempt: { worktree, round: 1 } })).toBeDefined();
+    // @ts-expect-error -- the type under test, as alone.
+    expect(Resume.carry({ worktree })).toBeDefined();
   });
 
   effect(

@@ -24,7 +24,7 @@ import {
   type FailureContext,
   onBase,
   PullRequestNumber,
-  type Pushed,
+  Pushed,
   StepScope,
   ToPerson,
   WorktreePath,
@@ -241,7 +241,7 @@ export const addressReviewBlocks = {
       "needs-clarification":
         "an object: with as: questions, questions.reason is the agent's questions, for pr.handToPerson",
     },
-    before: ["author.checkChanged", "gate.local", "branch.push"],
+    before: ["author.checkChanged", "gate.local", "branch.push", "author.localGate", "author.push"],
     inputs: { pr: "required", review: "required", session: "required" },
     run: (input: {
       readonly pr: PullRequestNumber;
@@ -296,6 +296,83 @@ export const addressReviewBlocks = {
     outcomes: {},
     mustRoute: [],
     contributes: {},
+  }),
+
+  // The author's own gate and push, which sdk 0.15.0 shipped: kept beside
+  // gate.local and branch.push, which now take the author's session, until
+  // the SDK's next major (ADR 25, decision 8).
+  "author.localGate": defineAtom({
+    name: "author.localGate",
+    about:
+      "Deprecated, until the SDK's next major: use gate.local, or change.check, with author.session's session and review.scope's scope, which name the same steps. Runs the repo's local gate in the author's worktree, resuming the author's session to fix a failure, up to localGateRounds. Its steps carry the review's round: local-gate-1#review-2.",
+    inputKinds: {
+      pr: "PullRequestNumber",
+      review: "the review, from review.changesAsked",
+      worktree: "WorktreePath: from author.worktree",
+      session: "the author's session, from author.session",
+    },
+    outputKinds: "nothing",
+    outcomeKinds: {},
+    before: ["author.push"],
+    inputs: { pr: "required", review: "required", worktree: "required", session: "required" },
+    run: (input: {
+      readonly pr: PullRequestNumber;
+      readonly review: ChangesAsked;
+      readonly worktree: WorktreePath;
+      readonly session: AuthorSession;
+    }) =>
+      Implement.localGate(input.worktree, {
+        id: `review-${input.review.round}`,
+        session: input.session,
+        pullRequest: input.pr,
+      }),
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    outcomes: {},
+    mustRoute: [],
+    contributes: { settings: Settings.LocalGate.fields },
+  }),
+
+  "author.push": defineAtom({
+    name: "author.push",
+    about:
+      "Deprecated, until the SDK's next major: use branch.push, or change.check, with author.session's session and review.scope's scope, which name the same step. Pushes the author's fix to the pull request's branch. A layer of a stack is checked against the layer below, so only its own commits count. Only a fix made in front of a person may touch humanOnlyPaths; on any other it goes to a person.",
+    inputKinds: {
+      worktree: "WorktreePath: from author.worktree",
+      branch: "BranchName: the pull request's, trigger.branch",
+      base: "Option<BaseBranch>: the pull request's, trigger.base",
+      review: "the review, from review.changesAsked",
+      session: "the author's session, from author.session",
+      committed: "Committed: from author.address",
+    },
+    outputKinds: { pushed: "Pushed: proof for review.askAgain" },
+    outcomeKinds: {},
+    before: ["author.waitForCi", "review.askAgain"],
+    inputs: {
+      worktree: "required",
+      branch: "required",
+      base: "required",
+      review: "required",
+      session: "required",
+      committed: "required",
+    },
+    run: (input: {
+      readonly worktree: WorktreePath;
+      readonly branch: BranchName;
+      readonly base: Option.Option<BaseBranch>;
+      readonly review: ChangesAsked;
+      readonly session: AuthorSession;
+      readonly committed: Committed;
+    }) =>
+      committedNothing(
+        Implement.push(`push-review-${input.review.round}`, input.worktree, input.branch, {
+          ...onBase(input.base),
+          withPerson: input.session.withPerson,
+        }),
+      ).pipe(Effect.as({ pushed: new Pushed({}) })),
+    raises: ["NeedsHuman", "PushRejected", "Skip", "StepFailed"],
+    outcomes: {},
+    mustRoute: [],
+    contributes: { settings: { ...Settings.Base.fields, ...Settings.Rules.fields } },
   }),
 
   "author.waitForCi": defineAtom({
