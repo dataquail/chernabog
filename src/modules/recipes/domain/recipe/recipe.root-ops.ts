@@ -39,6 +39,14 @@ const flowFileOf = (recipe: RecipeRoot) => recipe.flow;
 // into .chernabog/documents/ and compiles, and never imports.
 const isDocument = (recipe: RecipeRoot) => recipe.flow.startsWith(DOCUMENTS);
 
+// The flow file a repo runs it from: its own, or the one its document
+// compiles to, which takes the document's file name, whatever the recipe's.
+const runsFrom = (recipe: RecipeRoot) =>
+  Option.match(Option.liftPredicate(recipe, isDocument), {
+    onNone: () => recipe.flow,
+    onSome: (document) => document.flow.replace(/^documents\/(.+)\.ya?ml$/, "flows/$1.ts"),
+  });
+
 // The official package first, then the rest by name, so where two packages
 // bring the same file the official one is matched.
 const byOfficialThenName = Order.combine(
@@ -153,6 +161,7 @@ export const RecipeRootOps = {
   filesOf,
   flowFileOf,
   isDocument,
+  runsFrom,
   recipesOf,
   named,
   allNamed,

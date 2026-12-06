@@ -2,16 +2,18 @@
 # `chernabog start <issue>` hands an issue over, and a person plans and
 # implements it with the agent in a session in front of them. `chernabog
 # open-pr`, run from that session, ends it; then the local gate checks the
-# change and a push sends it, through change.check, in the person's session,
-# so a gate fix goes back to them and the change may touch humanOnlyPaths.
+# change and a push sends it, in the person's session, so a gate fix goes
+# back to them and the change may touch humanOnlyPaths.
 # It opens the pull request (labelled hybrid), waits for CI, sending red back
 # to the person's session for a few rounds, and asks a reviewer from the
 # pool. review, address-review and re-review take it from there, and a
 # person merges.
 #
 # A person starts each run, so nothing would take a park up: the run waits
-# for CI in itself, as long as the team's ciTimeout but never past an hour,
-# well inside a spoke's phase bound, and then goes to a person. It has no
+# for CI in itself, each round as long as the team's ciTimeout, but all its
+# rounds together never past an hour from the pull request's opening
+# (ci.deadline), well inside a spoke's phase bound, and then goes to a
+# person. It has no
 # trigger, so nothing starts it on a schedule. A repo copies it into
 # .chernabog/documents/.
 flow: human-initiated
@@ -50,16 +52,18 @@ steps:
   - id: session
     use: hybrid.session
     in: { issue: trigger.issue }
-  # The gate and the push implement checks its change with, in the person's
-  # session.
+  # The local gate, in the person's session, then the push, which tells a
+  # person a branch with nothing committed before open-pr in those words.
+  - id: gate
+    use: hybrid.localGate
+    in: { issue: trigger.issue, worktree: worktree }
   - id: checked
-    use: "@chernabog/recipes/change.check@0"
+    use: hybrid.push
     in:
       worktree: worktree
       branch: claim.branch
       base: claim.base
       committed: worked.committed
-      session: session
   - id: opened
     use: hybrid.openPullRequest
     in:
@@ -67,16 +71,19 @@ steps:
       finished: worked.finished
       base: claim.base
       pushed: checked.pushed
-  # Each round waits for CI in the run; red goes back to the person's
-  # session, in a worktree made again for the fix, until red has had every
-  # round the settings allow, which goes to a person.
+  # The time its rounds of CI stop waiting, together.
+  - id: ciDue
+    use: ci.deadline
+  # Each round waits for CI in the run, until ciDue at the latest; red goes
+  # back to the person's session, in a worktree made again for the fix,
+  # until red has had every round the settings allow, which goes to a person.
   - id: ci
     repeat:
       state: {}
       steps:
         - id: checks
           use: ci.await
-          in: { pr: opened.number, round: round }
+          in: { pr: opened.number, round: round, until: ciDue.at }
           on:
             clear:
               steps:
