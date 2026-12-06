@@ -247,13 +247,14 @@ describe("importing flows from a recipe package", () => {
     Effect.gen(function* () {
       const refused = yield* Effect.flip(
         Effect.flatMap(
-          withPackage('flows:\n  tuned:\n    from: "@acme/recipes/tuned"\n'),
+          withPackage('flows:\n  deploying:\n    from: "@acme/recipes/tuned"\n'),
           loadFlows,
         ),
       );
 
+      // The from to remove is the flow's, which needn't be the recipe's name.
       expect(refused.message).toContain(
-        "@acme/recipes's tuned is a flow document, which a repo copies rather than imports: remove flows.tuned.from, then chernabog recipes add @acme/recipes/tuned",
+        "@acme/recipes's tuned is a flow document, which a repo copies rather than imports: remove flows.deploying.from, then chernabog recipes add @acme/recipes/tuned",
       );
     }),
   );

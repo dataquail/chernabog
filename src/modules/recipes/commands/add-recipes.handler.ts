@@ -32,12 +32,28 @@ export const addRecipesHandler = Effect.fn("addRecipesHandler")(
 
     for (const recipe of recipes) {
       const ref = RecipeRootOps.refOf(recipe);
+      const runsFrom = `.chernabog/${RecipeRootOps.runsFrom(recipe)}`;
+
+      // A flow file the repo has is its own: the organism isn't copied
+      // beside it, neither its document, which would compile over it, nor
+      // anything else of it, so nothing says the repo copied it.
+      const hasOwnFlow =
+        RecipeRootOps.isDocument(recipe) &&
+        Option.isSome(yield* dir.read(root, runsFrom)) &&
+        Option.isNone(yield* dir.read(root, `.chernabog/${RecipeRootOps.flowFileOf(recipe)}`));
+
+      if (hasOwnFlow) {
+        files.push({ file: runsFrom, recipe: ref, version: recipe.version, outcome: "kept" });
+
+        continue;
+      }
 
       for (const file of RecipeRootOps.filesOf(recipe)) {
         const path = `.chernabog/${file}`;
+        const isFlow = file === RecipeRootOps.flowFileOf(recipe);
 
         if (Option.isSome(yield* dir.read(root, path))) {
-          if (file === RecipeRootOps.flowFileOf(recipe)) {
+          if (isFlow) {
             files.push({ file: path, recipe: ref, version: recipe.version, outcome: "kept" });
           }
 

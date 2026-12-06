@@ -44,6 +44,46 @@ describe("addRecipesHandler", () => {
       }).pipe(Effect.provide([repo.layer, PassThroughUnitOfWork])),
   );
 
+  const owning = recipeRepo({
+    ".chernabog/package.json": manifestWith({ "@acme/recipes": "1.0.0" }),
+    ".chernabog/flows/tuned.ts": "ours\n",
+  });
+
+  effect(
+    "keeps the repo's own flow over an organism's, copying no document to compile over it",
+    () =>
+      Effect.gen(function* () {
+        const added = yield* addRecipesHandler({ root: "/repo", names: ["@acme/recipes/tuned"] });
+
+        expect(added.files.map((file) => [file.outcome, file.file])).toEqual([
+          ["kept", ".chernabog/flows/tuned.ts"],
+        ]);
+        expect(owning.stored["/repo/.chernabog/documents/tuned.yaml"]).toBeUndefined();
+        expect(owning.stored["/repo/.chernabog/flows/tuned.ts"]).toBe("ours\n");
+      }).pipe(Effect.provide([owning.layer, PassThroughUnitOfWork])),
+  );
+
+  const renamed = recipeRepo({
+    ".chernabog/package.json": manifestWith({ "@acme/organisms": "1.0.0" }),
+    ".chernabog/flows/acme-tuned.ts": "ours\n",
+  });
+
+  effect(
+    "keeps the repo's own flow of the name an organism's document compiles to, whatever the recipe's name, and copies nothing of it",
+    () =>
+      Effect.gen(function* () {
+        const added = yield* addRecipesHandler({ root: "/repo", names: ["@acme/organisms/tuned"] });
+
+        expect(added.files.map((file) => [file.outcome, file.file])).toEqual([
+          ["kept", ".chernabog/flows/acme-tuned.ts"],
+        ]);
+        expect(renamed.stored["/repo/.chernabog/documents/acme-tuned.yaml"]).toBeUndefined();
+        expect(renamed.stored["/repo/.chernabog/prompts/acme-tuned.md"]).toBeUndefined();
+        expect(renamed.stored["/repo/.chernabog/package.json"]).not.toContain("copied");
+        expect(renamed.stored["/repo/.chernabog/flows/acme-tuned.ts"]).toBe("ours\n");
+      }).pipe(Effect.provide([renamed.layer, PassThroughUnitOfWork])),
+  );
+
   const fresh = recipeRepo({});
 
   effect(

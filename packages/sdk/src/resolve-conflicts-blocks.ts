@@ -508,11 +508,11 @@ export const resolveConflictsBlocks = {
     outputKinds: "a summary, for `end`'s summary",
     outcomeKinds: {},
     stepNames: ["ask-approver-again"],
-    inputs: { pr: "required", base: "required", pushed: "optional" },
+    inputs: { pr: "required", base: "required", pushed: "required" },
     run: (input: {
       readonly pr: PullRequestNumber;
       readonly base: BaseBranch;
-      readonly pushed?: Pushed;
+      readonly pushed: Pushed;
     }) =>
       Review.askApproverAgain(input.pr).pipe(
         Effect.map((approver) =>
