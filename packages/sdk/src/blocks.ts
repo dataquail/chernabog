@@ -1598,8 +1598,15 @@ const parkedItemOf =
       return parkedMerge(name, parked).pipe(reportAs("trigger"));
     }
 
+    // A spec's proposed record with no park's node is plan.propose's, which
+    // plan.queued offers, not an earlier version's park: none here, so the
+    // spec is offered once, and never held for a person.
     if (subject === "spec") {
-      return parkedSpec(name, parked.key).pipe(reportAs("trigger"));
+      if (parked.fromBefore === true) {
+        return Effect.succeedNone;
+      }
+
+      return parkedSpec(name, parked).pipe(reportAs("trigger"));
     }
 
     return Effect.succeedNone;

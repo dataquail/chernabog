@@ -370,9 +370,12 @@ const fromBefore = (found: PhaseRecord) =>
 // What a park joins: the record its item holds on the park's own phase,
 // which a step of the flow wrote before it parked (plan.propose's proposed,
 // with the plan as a blob), so the park keeps that record's data and blobs
-// beside its own and its phase's labels stay; or this park's own record, on
-// a run that took the park up and parks again, which it keeps as it is.
-// None for any other record, which the park writes over in its round.
+// beside its own and its phase's labels stay, but not when it began, since
+// the park's wait begins now; or this park's own record in the same round,
+// on a run that took the park up and parks again, which it keeps as it is.
+// None for any other record, which the park writes over in its round: its
+// own from an earlier round included, so a repeat that parks again in a
+// later round records that round, and its rounds run out.
 type Joined = {
   readonly data: { readonly [key: string]: Json };
   readonly blobs: ReadonlyArray<Uint8Array>;
@@ -386,14 +389,38 @@ const isParkOf = (parkStep: { readonly flow: string; readonly node: string }, fo
     (data) => data.node === parkStep.node && data.flow === parkStep.flow,
   );
 
+// The round a park's record was written in, as it carried it: the first
+// for one that carried none.
+const CarriedRound = Schema.Struct({
+  carried: Schema.Struct({ round: Schema.Finite }),
+});
+
+const roundRecorded = (found: PhaseRecord) =>
+  Option.getOrElse(
+    Option.map(
+      Option.flatMap(found.data, Schema.decodeUnknownOption(CarriedRound)),
+      (data) => data.carried.round,
+    ),
+    () => 1,
+  );
+
 const joining = (
   item: string,
-  parkStep: { readonly flow: string; readonly node: string; readonly phase: string },
+  parkStep: {
+    readonly flow: string;
+    readonly node: string;
+    readonly phase: string;
+    readonly round: Option.Option<number>;
+  },
 ) =>
   Effect.gen(function* () {
+    const inRound = Option.getOrElse(parkStep.round, () => 1);
+
     const found = Option.filter(
       yield* Progress.use((progress) => progress.read(item)),
-      (there) => there.phase === parkStep.phase && (fromBefore(there) || isParkOf(parkStep, there)),
+      (there) =>
+        there.phase === parkStep.phase &&
+        (fromBefore(there) || (isParkOf(parkStep, there) && roundRecorded(there) === inRound)),
     );
 
     if (Option.isNone(found)) {
@@ -410,10 +437,13 @@ const joining = (
       }
     }
 
-    return Option.some<Joined>({
-      data: Option.getOrElse(found.value.data, () => ({})),
-      blobs,
-    });
+    // Without its `since`, so the park records its own, now.
+    const { since: _began, ...data } = Option.getOrElse(
+      found.value.data,
+      (): { readonly [key: string]: Json } => ({}),
+    );
+
+    return Option.some<Joined>({ data, blobs });
   }).pipe(
     Effect.mapError(
       (error) =>
@@ -657,6 +687,10 @@ export type Parked = {
   readonly expired: boolean;
   // The phase the record is on, for what a source says of it.
   readonly phase: string;
+  // Whether no park of this flow wrote the record (fromBefore): an earlier
+  // version's park, which the item is held for, or a step's record on the
+  // park's phase that a source of the subject offers itself.
+  readonly fromBefore?: boolean;
   // Every record, as the source read them, so it reads them once.
   readonly records: ReadonlyMap<string, PhaseRecord>;
 };
@@ -740,6 +774,7 @@ export const parkedOn = (parks: ReadonlyArray<ParkedSite>, offer: OfferParked) =
             expired: false,
             phase: found.phase,
             records: all,
+            fromBefore: true,
           };
 
           for (const work of Option.toArray(yield* offer(name, parked))) {
