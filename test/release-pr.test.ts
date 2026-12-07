@@ -60,11 +60,11 @@ describe("the release PR's body", () => {
     expect(
       unreleased(body("`chernabog cancel <run>` deletes the claim ref"), CONFIG, BEFORE, AFTER),
     ).toEqual([
-      "sdk 0.7.0: release-please finds no section for it in the release PR's body, so merging it would release no sdk 0.7.0. The body has text HTML reads as a tag (<run>): write it as &lt;…&gt; in the body, then check again.",
+      "sdk 0.7.0: release-please finds no section for it in the release PR's body, so merging it would release no sdk 0.7.0. The body has text HTML reads as a tag (<run>): rephrase it without angle brackets (chernabog cancel RUN, flows.NAME.from), never escape them, then check again.",
     ]);
   });
 
-  test("reads the text written as &lt;run&gt; as text", () => {
+  test("names a part whose section text escaped as &lt;run&gt; swallows after release-please's round trip", () => {
     expect(
       unreleased(
         body("`chernabog cancel &lt;run&gt;` deletes the claim ref"),
@@ -72,7 +72,9 @@ describe("the release PR's body", () => {
         BEFORE,
         AFTER,
       ),
-    ).toEqual([]);
+    ).toEqual([
+      "sdk 0.7.0: release-please finds no section for it in the release PR's body, so merging it would release no sdk 0.7.0. The body has text HTML reads as a tag (<run>): rephrase it without angle brackets (chernabog cancel RUN, flows.NAME.from), never escape them, then check again.",
+    ]);
   });
 
   test("asks nothing of a part whose version the PR leaves", () => {

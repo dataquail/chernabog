@@ -21,6 +21,17 @@ export type Manifest = Readonly<Record<string, string>>;
 // What HTML reads as a tag, apart from the details and summary release-please writes.
 const TAG_LIKE = /<(?!\/?(?:details|summary)>)\/?[a-z][^\s<>]*>/gi;
 
+const unescaped = (text: string) => text.replaceAll("&lt;", "<").replaceAll("&gt;", ">");
+
+const roundTrip = (body: string) => {
+  const once = PullRequestBody.parse(body);
+
+  return Option.match(Option.fromNullishOr(once), {
+    onNone: () => once,
+    onSome: (parsed) => PullRequestBody.parse(parsed.toString()),
+  });
+};
+
 // The component release-please looks for a part's section under: none for a
 // part whose tags leave it out, as the binary's do.
 const componentOf = (config: ReleaseConfig, path: string) =>
@@ -41,13 +52,15 @@ export const unreleased = (
   before: Manifest,
   after: Manifest,
 ): ReadonlyArray<string> => {
-  const sections = PullRequestBody.parse(body)?.releaseData ?? [];
-  const tags = Arr.dedupe(body.match(TAG_LIKE) ?? []);
+  // release-please parses the merged body, writes it out and parses that
+  // again, and the first parse turns &lt;run&gt; back into <run>.
+  const sections = roundTrip(body)?.releaseData ?? [];
+  const tags = Arr.dedupe(unescaped(body).match(TAG_LIKE) ?? []);
 
   const hint = Arr.match(tags, {
     onEmpty: () => "",
     onNonEmpty: (found) =>
-      ` The body has text HTML reads as a tag (${found.join(", ")}): write it as &lt;…&gt; in the body, then check again.`,
+      ` The body has text HTML reads as a tag (${found.join(", ")}): rephrase it without angle brackets (chernabog cancel RUN, flows.NAME.from), never escape them, then check again.`,
   });
 
   return Record.toEntries(after)
