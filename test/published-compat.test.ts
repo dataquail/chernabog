@@ -1,7 +1,8 @@
 // Old blocks on a new binary: the oldest and the newest @chernabog/sdk on npm
 // that need a core this binary provides, each with the newest
 // @chernabog/recipes for it, installed from the registry and loaded under this
-// checkout's core, every recipe imported. A change to core that breaks a
+// checkout's core, every recipe taken up as a repo takes it: a flow imported,
+// a flow document copied and compiled by that SDK. A change to core that breaks a
 // published SDK, such as a port's signature or an export gone, fails here
 // before it ships (docs/adr/0004-core-abi.md). It reads npm, so it runs only
 // where CHERNABOG_PUBLISHED=true: CI's compat job.
@@ -20,6 +21,8 @@ import * as Schema from "effect/Schema";
 import { printJson } from "../packages/core/src/json.ts";
 import { coreSupport } from "../src/kernel/core-support.value-object.ts";
 import { RecipePackageManifest } from "../src/kernel/recipe-package.value-object.ts";
+import { FlowCompilerClient } from "../src/modules/recipes/domain/ports/clients/flow-compiler.client.ts";
+import { FlowCompilerClientLive } from "../src/modules/recipes/infrastructure/clients/flow-compiler.client-live.ts";
 import { Exec, execOk } from "../src/platform/exec.ts";
 import { checkInstalled } from "../src/platform/flow-deps.ts";
 import { loadFlows } from "../src/platform/flow-loader.ts";
@@ -83,12 +86,72 @@ const recipesFor = (sdk: string) =>
     return Option.none<string>();
   });
 
-// A .chernabog/ on `sdk`, importing every recipe of `recipes`, installed and loaded.
+// A recipe of the package as a repo takes it up: a flow it imports, or a
+// flow document (an organism) it copies and compiles, which it never imports.
+// What each one is comes from the package's own manifest, so a release that
+// moves a recipe from one to the other needs nothing here.
+type PublishedRecipe = {
+  readonly name: string;
+  readonly document: Option.Option<string>;
+  readonly prompts: ReadonlyArray<string>;
+};
+
+const recipesOf = (manifest: RecipePackageManifest): ReadonlyArray<PublishedRecipe> =>
+  Object.entries(manifest.chernabog.recipes).map(([name, recipe]) => ({
+    name,
+    document: Option.fromUndefinedOr(recipe.document),
+    prompts: recipe.prompts ?? [],
+  }));
+
+// The alias a repo installs a package's molecules by (ADR 25, decision 7),
+// held to this version: `"@chernabog/recipes@0": "npm:@chernabog/recipes@^0.9.0"`.
+const moleculeAlias = (version: string) => ({
+  [`@chernabog/recipes@${version.split(".", 1).join("")}`]: `npm:@chernabog/recipes@^${version}`,
+});
+
+// Copies a recipe's document and prompts into the repo's .chernabog/, and
+// writes the flow file and molecule modules the repo's SDK compiles it to.
+const copyAndCompile = (root: string, recipe: PublishedRecipe, document: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const compiler = yield* FlowCompilerClient;
+    const chernabog = `${root}/.chernabog`;
+    const installed = `${chernabog}/node_modules/@chernabog/recipes`;
+
+    yield* fs.makeDirectory(`${chernabog}/documents`, { recursive: true });
+    yield* fs.copyFile(`${installed}/${document}`, `${chernabog}/documents/${recipe.name}.yaml`);
+
+    for (const prompt of recipe.prompts) {
+      yield* fs.makeDirectory(`${chernabog}/prompts`, { recursive: true });
+      yield* fs.copyFile(`${installed}/${prompt}`, `${chernabog}/${prompt}`);
+    }
+
+    const compiled = yield* compiler.compile(root, recipe.name, {});
+
+    expect({ flow: recipe.name, problems: compiled.problems.map((each) => each.message) }).toEqual({
+      flow: recipe.name,
+      problems: [],
+    });
+
+    for (const { module, source } of compiled.modules) {
+      yield* compiler.writeModule(root, module, source);
+    }
+
+    yield* Option.match(compiled.source, {
+      onNone: () => Effect.void,
+      onSome: (source) => compiler.write(root, recipe.name, source),
+    });
+  });
+
+// A .chernabog/ on `sdk` with every recipe of `recipes`, installed and loaded:
+// each flow imported, and each flow document copied and compiled.
 const loadPublished = (sdk: string, recipes: Option.Option<string>) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "chernabog-published-" });
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "chernabog-published-" });
+    const dir = `${root}/.chernabog`;
 
+    yield* fs.makeDirectory(dir);
     yield* fs.writeFileString(
       `${dir}/package.json`,
       printJson({
@@ -97,7 +160,7 @@ const loadPublished = (sdk: string, recipes: Option.Option<string>) =>
           "@chernabog/sdk": sdk,
           ...Option.match(recipes, {
             onNone: () => ({}),
-            onSome: (version) => ({ "@chernabog/recipes": version }),
+            onSome: (version) => ({ "@chernabog/recipes": version, ...moleculeAlias(version) }),
           }),
         },
       }),
@@ -105,25 +168,36 @@ const loadPublished = (sdk: string, recipes: Option.Option<string>) =>
 
     yield* bun(["install", "--ignore-scripts"], dir);
 
-    const names = yield* Option.match(recipes, {
-      onNone: () => Effect.succeed<ReadonlyArray<string>>([]),
+    const all = yield* Option.match(recipes, {
+      onNone: () => Effect.succeed<ReadonlyArray<PublishedRecipe>>([]),
       onSome: () =>
-        fs.readFileString(`${dir}/node_modules/@chernabog/recipes/package.json`).pipe(
-          Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(RecipePackageManifest))),
-          Effect.map((manifest) => Object.keys(manifest.chernabog.recipes)),
-        ),
+        fs
+          .readFileString(`${dir}/node_modules/@chernabog/recipes/package.json`)
+          .pipe(
+            Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(RecipePackageManifest))),
+            Effect.map(recipesOf),
+          ),
     });
+
+    const imported = all.filter((recipe) => Option.isNone(recipe.document));
 
     yield* fs.writeFileString(
       `${dir}/config.yaml`,
-      `flows:\n${names.map((name) => `  ${name}:\n    from: "@chernabog/recipes/${name}"\n`).join("")}`,
+      `flows:\n${imported.map(({ name }) => `  ${name}:\n    from: "@chernabog/recipes/${name}"\n`).join("")}`,
     );
+
+    for (const recipe of all) {
+      yield* Option.match(recipe.document, {
+        onNone: () => Effect.void,
+        onSome: (document) => copyAndCompile(root, recipe, document),
+      });
+    }
 
     yield* checkInstalled(dir);
     const flows = yield* loadFlows(dir);
 
-    expect([...flows.keys()].toSorted()).toEqual([...names].toSorted());
-  });
+    expect([...flows.keys()].toSorted()).toEqual(all.map(({ name }) => name).toSorted());
+  }).pipe(Effect.provide(Layer.fresh(FlowCompilerClientLive)));
 
 describe("the published SDKs this binary claims to run", () => {
   effect(
