@@ -978,9 +978,10 @@ describe("a document's sources find what its recipe's trigger does", () => {
         };
 
         // An answered plan is work a run may start again, from the spec's
-        // record (ADR 0021): the recipe's wakes its run with the answer, and
-        // the document's park takes the spec up at the answer, so the two
-        // agree on which spec, not on how a run hears the answer.
+        // record (ADR 0021): the recipe takes the spec up at the answer, and
+        // the organism, to which the recipe's wait is an earlier version's,
+        // holds it for a person. The two agree on which spec, not on what a
+        // run does with it.
         const answering = (offered: ReadonlyArray<WorkItem>) => offered.map((one) => one.key);
 
         const fromRecipe = yield* found(plan, spec);
