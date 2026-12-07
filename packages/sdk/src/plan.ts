@@ -1303,6 +1303,29 @@ export const handToHuman = (spec: number, reason: string) =>
     Schema.String,
   );
 
+// Whether the spec its record `name` is kept for is queued again: open and
+// labelled auto:plan, which plan.queued offers. A run that stopped between
+// plan.propose's record and its park ends interrupted, which puts the label
+// back (Markers.requeue).
+export const queuedAgain = (name: string) =>
+  Effect.gen(function* () {
+    const github = yield* GitHub;
+
+    for (const match of Option.toArray(Option.fromNullOr(SPEC_RECORD.exec(name)))) {
+      const spec = yield* github.issue(Number(match[1])).pipe(
+        Effect.asSome,
+        Effect.catchTag("NotFound", () => Effect.succeedNone),
+      );
+
+      return Option.exists(
+        spec,
+        (issue) => issue.state !== "closed" && issue.labels.includes(LABELS.plan),
+      );
+    }
+
+    return false;
+  });
+
 // For a plan organism parked on a person's answer (ADR 25, decision 11): the
 // spec its record `name` is kept for, as a work item under the key of the
 // run's work item that parked. Only the persona that parked takes it up
