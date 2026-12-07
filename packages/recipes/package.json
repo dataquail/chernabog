@@ -1,6 +1,6 @@
 {
   "name": "@chernabog/recipes",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "license": "MIT",
   "description": "Chernabog's recipes: flow documents a repo copies in and compiles, written from @chernabog/sdk's atoms and this package's molecules",
   "repository": {
@@ -17,7 +17,7 @@
   ],
   "peerDependencies": {
     "@chernabog/core": "^2.0.0",
-    "@chernabog/sdk": ">=0.15.0 <0.16.0"
+    "@chernabog/sdk": ">=0.16.0 <0.17.0"
   },
   "chernabog": {
     "recipes": {
