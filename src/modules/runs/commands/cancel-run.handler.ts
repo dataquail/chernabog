@@ -1,10 +1,12 @@
 import { EventBus } from "@effect-server-utils/cqrs";
 import { withUnitOfWork } from "@effect-server-utils/unit-of-work";
+import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 
 import { RunId, runLabel, shortRunId } from "../../../kernel/run-id.id.ts";
 import { Spec } from "../../../kernel/specification.ts";
@@ -36,6 +38,7 @@ import { RunSpecifications } from "../domain/run/run.specification.ts";
 import { RunView } from "../domain/run/run-view.value-object.ts";
 import { RunsRepository } from "../domain/run/runs.repository.ts";
 import { claimOf, itemTarget } from "../domain/run/work-item.value-object.ts";
+import { type RunMarkerRoot } from "../domain/run-marker/run-marker.root.ts";
 import { RunMarkerRootOps } from "../domain/run-marker/run-marker.root-ops.ts";
 import { RunMarkerSpecifications } from "../domain/run-marker/run-marker.specification.ts";
 import { RunMarkersRepository } from "../domain/run-marker/run-markers.repository.ts";
@@ -145,20 +148,45 @@ const stopping = (run: RunRoot, executionId: string) =>
     workflows.poll({ repo: run.repo, flow: run.flow, persona: run.persona }, executionId),
   ).pipe(Effect.repeat({ ...STOPPING, until: Option.isSome }), Effect.map(Option.isSome));
 
-// Deletes the claim ref on the run's issue or pull request when it names the
-// run: the refs it deleted, and what it couldn't, for a person.
+// The claim-ref marker's name, as core's Claims.refMarker defines it, and the
+// item its arguments name (`issue-<n>`, `pr-<n>`, `epic-<n>`).
+const CLAIM_REF_MARKER = "chernabog/claim-ref";
+
+const ClaimArgs = Schema.Struct({ item: Schema.String });
+
+const claimItemOf = (marker: RunMarkerRoot) =>
+  Option.map(Schema.decodeUnknownOption(ClaimArgs)(marker.args), (args) => args.item);
+
+// The claims a run held: each claim-ref marker's item, whatever its status
+// (an epic's claim isn't its work item's), and the one its item derives, for
+// a run from before claims were markers.
+const claimsOf = (run: RunRoot) =>
+  Effect.gen(function* () {
+    const markers = yield* RunMarkersRepository;
+
+    const held = yield* markers.findMany(RunMarkerSpecifications.forRun(run.id)).pipe(inUnitOfWork);
+
+    const fromMarkers = held
+      .filter((marker) => marker.name === CLAIM_REF_MARKER)
+      .flatMap((marker) => Option.toArray(claimItemOf(marker)));
+
+    const derived = Option.toArray(Option.map(itemTarget(run.itemKey), claimOf));
+
+    return Arr.dedupe([...fromMarkers, ...derived]);
+  });
+
+// Deletes the claim refs the run held while they name it: the refs it
+// deleted, and what it couldn't, for a person.
 const releaseClaimRefs = (run: RunRoot, leftForPerson: Array<string>) =>
   Effect.gen(function* () {
     const cleanup = yield* RunCleanupClient;
     const released: Array<string> = [];
 
-    for (const target of Option.toArray(itemTarget(run.itemKey))) {
-      const release = yield* cleanup.releaseClaimRef(run, claimOf(target)).pipe(Effect.result);
+    for (const claim of yield* claimsOf(run)) {
+      const release = yield* cleanup.releaseClaimRef(run, claim).pipe(Effect.result);
 
       if (Result.isFailure(release)) {
-        leftForPerson.push(
-          `deleting its claim ref on ${claimOf(target)} failed: ${release.failure.message}`,
-        );
+        leftForPerson.push(`deleting its claim ref on ${claim} failed: ${release.failure.message}`);
       }
 
       for (const ref of Option.toArray(Option.flatten(Result.getSuccess(release)))) {
