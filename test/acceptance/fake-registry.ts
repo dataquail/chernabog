@@ -132,6 +132,10 @@ const acmeCi = (version: string, change: (text: string) => string = (text) => te
           description: "Checks, pushes and opens the change",
           file: "molecules/change.publish.yaml",
         },
+        "change.check": {
+          description: "Checks and pushes the change",
+          file: "molecules/change.check.yaml",
+        },
       },
     },
   },
@@ -163,9 +167,12 @@ const PACKAGES = {
         .replace("as: asked", "as: questioned")
         .replace("outcome: asked }", "outcome: questioned }"),
     ),
-    // The local gate dropped, whose step names its callers' journals keep.
+    // The local gate dropped, whose step names its callers' journals keep,
+    // and the input only it took.
     "2.2.0": acmeCi("2.2.0", (text) =>
-      text.replace("  - id: gate\n    use: gate.local\n    in: { worktree: input.worktree }\n", ""),
+      text
+        .replace(/ {2}- id: gate\n {4}use: gate\.local\n {4}in:\n( {6}.*\n)+/, "")
+        .replace(/ {2}pr\?: .*\n/, ""),
     ),
     "3.0.0": acmeCi("3.0.0"),
   },

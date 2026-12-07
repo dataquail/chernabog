@@ -294,6 +294,7 @@ failure:
   CiTimedOut: person
   NeedsHuman: person
   NotFound: skip
+  NothingCommitted: person
   PersonTold: told
   PullRequestClosed: skip
   PushRejected: person
@@ -345,18 +346,21 @@ steps:
   - id: changed
     use: author.checkChanged
     in: { pr: trigger.pr, review: asked, reviewedSha: trigger.reviewedSha, worktree: worktree }
+  - id: scope
+    use: review.scope
+    in: { review: asked }
   - id: gate
-    use: author.localGate
-    in: { pr: trigger.pr, review: asked, worktree: worktree, session: author }
+    use: gate.local
+    in: { worktree: worktree, session: author, scope: scope, pr: trigger.pr }
   - id: pushed
-    use: author.push
+    use: branch.push
     in:
       worktree: worktree
       branch: trigger.branch
       base: trigger.base
-      review: asked
-      session: author
       committed: addressed.committed
+      session: author
+      scope: scope
   - id: ci
     use: author.waitForCi
     in:

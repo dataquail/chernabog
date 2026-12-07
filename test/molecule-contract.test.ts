@@ -72,6 +72,33 @@ describe("a molecule's contract within a major", () => {
     ).toEqual(["what it claims changed, from issue to issue keeps on failed"]);
   });
 
+  test("grows by an input a caller needn't wire, or one it no longer must", () => {
+    const session = {
+      kind: "AgentSession",
+      type: 'In<"gate.local">["session"]',
+      optional: true,
+    } as const;
+
+    expect(changes({ inputs: { ...CONTRACT.inputs, session } })).toEqual({
+      breaking: [],
+      growth: ["optional input session added"],
+    });
+    expect(
+      changes({ inputs: { worktree: { ...CONTRACT.inputs.worktree, optional: true } } }),
+    ).toEqual({ breaking: [], growth: ["input worktree is now optional"] });
+  });
+
+  test("breaks a caller by an input it must now wire", () => {
+    const was: Molecules.RecordedContract = {
+      ...CONTRACT,
+      inputs: { worktree: { ...CONTRACT.inputs.worktree, optional: true } },
+    };
+
+    expect(Molecules.contractChanges(was, CONTRACT).breaking).toEqual([
+      "input worktree is now required",
+    ]);
+  });
+
   test("breaks a caller by an input of another type", () => {
     expect(
       changes({

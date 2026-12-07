@@ -12,8 +12,10 @@ import {
   type BaseBranch,
   type BranchName,
   defineAtom,
+  givenScope,
   onBase,
   type PullRequestNumber,
+  type StepScope,
   type WorktreePath,
 } from "./block.ts";
 import * as Ci from "./ci.ts";
@@ -188,7 +190,7 @@ export const ciAtomBlocks = {
   "ci.fix": defineAtom({
     name: "ci.fix",
     about:
-      "Has the agent fix red CI in this run's session, in the worktree, and pushes the fix, in steps of the round's own.",
+      "Has the agent fix red CI in the worktree, and pushes the fix, in steps of the round's own: in this run's session, or the session given, such as the author's that answers a review, whose steps a scope names (fix-ci-1#review-2).",
     inputKinds: {
       pr: "PullRequestNumber",
       round: "the round of the loop",
@@ -196,6 +198,8 @@ export const ciAtomBlocks = {
       worktree: "WorktreePath",
       branch: "BranchName",
       base: "Option<BaseBranch>",
+      session: "AgentSession: the session the fix resumes, such as author.session's",
+      scope: "StepScope: what its step names carry, such as review.scope's",
     },
     outputKinds: "nothing",
     outcomeKinds: {},
@@ -210,6 +214,8 @@ export const ciAtomBlocks = {
       worktree: "required",
       branch: "required",
       base: "required",
+      session: "optional",
+      scope: "optional",
     },
     run: (input: {
       readonly pr: PullRequestNumber;
@@ -218,14 +224,26 @@ export const ciAtomBlocks = {
       readonly worktree: WorktreePath;
       readonly branch: BranchName;
       readonly base: Option.Option<BaseBranch>;
+      readonly session?: Implement.AuthorSession;
+      readonly scope?: StepScope;
     }) =>
       Implement.fixCi(
         input.pr,
         input.round,
         input.failedChecks,
         input.worktree,
-        { ...Implement.thisRunsSession, branch: input.branch, ...onBase(input.base) },
-        {},
+        {
+          ...Option.getOrElse(
+            Implement.givenSession(input.session),
+            () => Implement.thisRunsSession,
+          ),
+          branch: input.branch,
+          ...onBase(input.base),
+        },
+        Option.match(givenScope(input.scope), {
+          onNone: () => ({}),
+          onSome: (id) => ({ id }),
+        }),
       ),
     raises: ["NeedsHuman", "NothingCommitted", "PushRejected", "Skip", "StepFailed"],
     contributes: {},

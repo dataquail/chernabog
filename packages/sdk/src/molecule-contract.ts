@@ -18,8 +18,16 @@ import type { PlanNode } from "./compose.ts";
 export type RecordedContract = {
   readonly about: string;
   // Each input: what it takes, in words, and its type, as the molecule's
-  // module declares it from the blocks it is wired into.
-  readonly inputs: { readonly [input: string]: { readonly kind: string; readonly type: string } };
+  // module declares it from the blocks it is wired into; `optional` for one
+  // a caller needn't wire, absent for one it must, so a record from before
+  // molecules had optional inputs, and its hash, are as they were.
+  readonly inputs: {
+    readonly [input: string]: {
+      readonly kind: string;
+      readonly type: string;
+      readonly optional?: true;
+    };
+  };
   // Each outcome, and what it binds, in words.
   readonly outcomes: { readonly [outcome: string]: string };
   readonly mustRoute: ReadonlyArray<string>;
@@ -41,6 +49,18 @@ export type RecordedContract = {
 };
 
 const sorted = (names: ReadonlyArray<string>) => [...new Set(names)].toSorted();
+
+// An input a caller needn't wire says so; one it must says nothing.
+const optionalOf = (need: Option.Option<string>): { readonly optional?: true } =>
+  Option.match(
+    Option.filter(need, (each) => each === "optional"),
+    {
+      onNone: () => ({}),
+      onSome: () => ({ optional: true as const }),
+    },
+  );
+
+const isOptional = (input: RecordedContract["inputs"][string]) => input.optional === true;
 
 // A claim as a record writes it: the item, and the endings its markers are
 // kept on; nothing for a molecule that claims nothing, so its record and its
@@ -69,6 +89,15 @@ const sortedTable = (table: { readonly [key: string]: ReadonlyArray<string> }) =
 
 // The contract a molecule's body adds up to, as plain data: `types` is each
 // input's type in its module.
+// An input's recorded type as the set of block inputs it must fit, `In<"gate.local">["worktree"]`
+// and the like, in any order: two records of it are the same type when they
+// name the same set, however a body wires them.
+const typeParts = (type: string) =>
+  [...new Set(type.split(" & ").map((part) => part.trim()))].toSorted();
+
+const sameType = (before: string, after: string) =>
+  typeParts(before).join(" & ") === typeParts(after).join(" & ");
+
 export const recordOf = (
   contract: Contract,
   types: { readonly [input: string]: string },
@@ -79,7 +108,11 @@ export const recordOf = (
       .toSorted()
       .map((input) => [
         input,
-        { kind: contract.inputKinds[input] ?? "", type: types[input] ?? "" },
+        {
+          kind: contract.inputKinds[input] ?? "",
+          type: types[input] ?? "",
+          ...optionalOf(Record.get(contract.inputs, input)),
+        },
       ]),
   ),
   outcomes: Record.fromEntries(
@@ -181,6 +214,8 @@ const tableChanges = (
     ),
   );
 
+// An input a caller needn't wire grows a contract, and so does one it no
+// longer must; one it must now wire, one gone or one retyped breaks it.
 const inputChanges = (
   was: RecordedContract["inputs"],
   now: RecordedContract["inputs"],
@@ -192,12 +227,22 @@ const inputChanges = (
         {
           onNone: () =>
             Option.match(Record.get(was, input), {
-              onNone: () => ({ breaking: [`input ${input} added`], growth: [] }),
+              onNone: () =>
+                Option.match(Option.filter(Record.get(now, input), isOptional), {
+                  onNone: () => ({ breaking: [`input ${input} added`], growth: [] }),
+                  onSome: () => ({ breaking: [], growth: [`optional input ${input} added`] }),
+                }),
               onSome: () => ({ breaking: [`input ${input} removed`], growth: [] }),
             }),
           onSome: ([before, after]) => ({
-            breaking: when(before.type !== after.type, `input ${input}'s type changed`),
-            growth: when(before.kind !== after.kind, `input ${input} is described differently`),
+            breaking: [
+              ...when(!sameType(before.type, after.type), `input ${input}'s type changed`),
+              ...when(isOptional(before) && !isOptional(after), `input ${input} is now required`),
+            ],
+            growth: [
+              ...when(before.kind !== after.kind, `input ${input} is described differently`),
+              ...when(!isOptional(before) && isOptional(after), `input ${input} is now optional`),
+            ],
           }),
         },
       ),

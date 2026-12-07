@@ -92,6 +92,10 @@
       }
     },
     "molecules": {
+      "change.check": {
+        "description": "Runs the local gate on the change and pushes the branch, in this run's session or the one given",
+        "file": "molecules/change.check.yaml"
+      },
       "change.publish": {
         "description": "Runs the local gate on the agent's change, pushes the branch and opens the pull request",
         "file": "molecules/change.publish.yaml"

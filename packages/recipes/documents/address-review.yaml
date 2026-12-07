@@ -6,9 +6,11 @@
 # pull request. While CI runs the run parks, and ends; a new run takes the
 # pull request up at the reading once CI settles. Red CI the author fixes for
 # a few rounds before a person is asked, and once CI is through the reviewer
-# is asked again. The CI loop is copied from the implement organism, not a
-# molecule, until the organisms that have one agree on it (decision 5); here
-# the author's session fixes, in the pull request's own branch. A run owns
+# is asked again. The change is checked and pushed by change.check, the
+# molecule implement's change.publish checks with, in the author's session.
+# The CI loop is copied from the implement organism, over the same atoms,
+# since a park may only sit in an organism (decision 5); here the author's
+# session fixes, in the pull request's own branch. A run owns
 # the pull request throughout, by its subject, and a run that takes it up
 # owns it again. A repo copies it into .chernabog/documents/; it becomes the
 # address-review recipe in #825.
@@ -79,25 +81,28 @@ steps:
   - id: changed
     use: author.checkChanged
     in: { pr: trigger.pr, review: asked, reviewedSha: trigger.reviewedSha, worktree: worktree }
-  # In the author's session: only a fix made in front of a person may touch
-  # humanOnlyPaths.
-  - id: gate
-    use: author.localGate
-    in: { pr: trigger.pr, review: asked, worktree: worktree, session: author }
-  - id: push
-    use: author.push
+  # The steps that answer this review carry its round: local-gate-1#review-2.
+  - id: scope
+    use: review.scope
+    in: { review: asked }
+  # The gate and the push implement checks its change with, in the author's
+  # session: a gate fix resumes it, and only a fix made in front of a person
+  # may touch humanOnlyPaths.
+  - id: checked
+    use: "@chernabog/recipes/change.check@0"
     in:
       worktree: worktree
       branch: trigger.branch
       base: trigger.base
-      review: asked
-      session: author
       committed: addressed.committed
+      session: author
+      scope: scope
+      pr: trigger.pr
   # What the author said goes on the pull request while the run has it: a
   # run that takes the pull request up after CI has only what the park carries.
   - id: said
     use: review.sayAddressed
-    in: { pr: trigger.pr, round: asked.round, summary: addressed.summary, pushed: push.pushed }
+    in: { pr: trigger.pr, round: asked.round, summary: addressed.summary, pushed: checked.pushed }
   # Each round reads CI once. Pending parks the run until CI settles, and the
   # run that takes the pull request up reads it again; red has the author fix
   # it, in its own session and a worktree made again for the fix, until red
@@ -119,7 +124,7 @@ steps:
                 - park: awaiting-fix-ci
                   until: { use: ci.settled, in: { pr: trigger.pr } }
                   within: 2 hours
-                  carry: [round, asked.round]
+                  carry: [round, asked.round, scope, author]
                   resume: checks
                   expired:
                     - id: late
@@ -138,10 +143,10 @@ steps:
                 - id: tree
                   use: worktree.prepare
                   in: { branch: trigger.branch, base: trigger.base, round: round }
-                # The author's session fixes, found again in the round, so a
-                # run that takes the pull request up carries none.
+                # The author's session fixes, as implement's does its own,
+                # the session carried across the park.
                 - id: fixed
-                  use: author.fixCi
+                  use: ci.fix
                   in:
                     pr: trigger.pr
                     round: round
@@ -149,7 +154,8 @@ steps:
                     worktree: tree
                     branch: trigger.branch
                     base: trigger.base
-                    reviewRound: asked.round
+                    session: author
+                    scope: scope
                 - next: {}
     on:
       clear:

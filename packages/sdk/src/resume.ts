@@ -119,21 +119,36 @@ export const claimAgainKeeping = (keepOn: ReadonlyArray<Markers.Ending>) =>
 // (`restore`).
 
 // What a value a park carries may be: ids and scalars, which encode to JSON
-// and mean the same in another run, lists of them, and options of those.
+// and mean the same in another run, lists of them, options of those, and a
+// record of those, such as an agent session (its id, its adapter, whether a
+// person is in it), which a fix after the park resumes.
 type Scalar = string | number | boolean;
 
 type Plain = Scalar | ReadonlyArray<Scalar>;
 
-export type Carryable = Plain | Option.Option<Plain>;
+type Field = Plain | Option.Option<Plain>;
+
+export type Carryable = Field | { readonly [field: string]: Field };
 
 // A value local to the run that made it, which another run can't use: it
 // makes its own again. A worktree's path (block.ts's WorktreePath), by its brand.
 type LocalToRun = Brand.Brand<"WorktreePath">;
 
-export type Carried<V> = V extends LocalToRun ? never : V extends Carryable ? V : never;
+// Whether a value is local to the run, or a record with a field that is.
+type HoldsLocal<V> = V extends LocalToRun
+  ? true
+  : V extends Option.Option<unknown> | ReadonlyArray<unknown>
+    ? false
+    : V extends object
+      ? true extends { [K in keyof V]: V[K] extends LocalToRun ? true : false }[keyof V]
+        ? true
+        : false
+      : false;
 
-// A carried value as JSON: an option tagged, so it reads back as one.
-const encodeCarried = (value: Carryable): Json => {
+export type Carried<V> = HoldsLocal<V> extends true ? never : V extends Carryable ? V : never;
+
+// A carried field as JSON: an option tagged, so it reads back as one.
+const encodeField = (value: Field): Json => {
   if (Option.isOption(value)) {
     return Option.match(value, {
       onNone: (): Json => ({ $option: "none" }),
@@ -144,10 +159,29 @@ const encodeCarried = (value: Carryable): Json => {
   return value;
 };
 
+const isRecord = (value: Carryable): value is { readonly [field: string]: Field } =>
+  Predicate.isObject(value) && !Option.isOption(value) && !Array.isArray(value);
+
+// A carried value as JSON: a record field by field, under `$record`, so it
+// reads back as one.
+const encodeCarried = (value: Carryable): Json => {
+  if (isRecord(value)) {
+    return {
+      $record: Object.fromEntries(
+        Object.entries(value).map(([field, inner]) => [field, encodeField(inner)]),
+      ),
+    };
+  }
+
+  return encodeField(value);
+};
+
 const CarriedOption = Schema.Union([
   Schema.Struct({ $option: Schema.Literal("none") }),
   Schema.Struct({ $option: Schema.Literal("some"), value: Schema.Json }),
 ]);
+
+const CarriedRecord = Schema.Struct({ $record: Schema.Record(Schema.String, Schema.Json) });
 
 // What a run that passed a step has of it: a carried value, an option it
 // carried, or an object of the fields it carried.
@@ -155,7 +189,7 @@ export type Restored = Json | Option.Option<Json> | RestoredObject;
 
 export type RestoredObject = { readonly [field: string]: Restored };
 
-const decodeCarried = (json: Json): Restored =>
+const decodeField = (json: Json): Restored =>
   Option.match(Schema.decodeUnknownOption(CarriedOption)(json), {
     onNone: () => json,
     onSome: (tagged) => {
@@ -165,6 +199,15 @@ const decodeCarried = (json: Json): Restored =>
 
       return Option.some(tagged.value);
     },
+  });
+
+const decodeCarried = (json: Json): Restored =>
+  Option.match(Schema.decodeUnknownOption(CarriedRecord)(json), {
+    onNone: () => decodeField(json),
+    onSome: (carried) =>
+      Object.fromEntries(
+        Object.entries(carried.$record).map(([field, inner]) => [field, decodeField(inner)]),
+      ),
   });
 
 // What a park carries, each value by the reference it carries, as JSON: the

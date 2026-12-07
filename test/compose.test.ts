@@ -326,7 +326,7 @@ describe("Compose.check", () => {
     ]);
 
     expect(messages(wiring(implement, "gate", "colour", "claim.branch"))).toEqual([
-      "gate.local has no input colour; it takes worktree, lane under in",
+      "gate.local has no input colour; it takes worktree, lane, session, scope, pr under in",
     ]);
   });
 
@@ -899,7 +899,7 @@ describe("Compose.check", () => {
 
   test("refuses the push of a fix before the author made it", () => {
     expect(messages(moved(addressReview, "pushed", "addressed")).join("\n")).toContain(
-      "author.address must run before author.push, and this runs after it",
+      "author.address must run before branch.push, and this runs after it",
     );
   });
 

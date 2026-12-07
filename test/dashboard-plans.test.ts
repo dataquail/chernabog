@@ -40,7 +40,11 @@ const shipped = Effect.gen(function* () {
   return {
     organism: yield* read("documents/implement.yaml"),
     molecules: yield* Effect.forEach(
-      ["molecules/implement.attempt.yaml", "molecules/change.publish.yaml"],
+      [
+        "molecules/implement.attempt.yaml",
+        "molecules/change.publish.yaml",
+        "molecules/change.check.yaml",
+      ],
       read,
     ),
   };

@@ -12,7 +12,8 @@ The spike (#816) answered most of the open problems below, and this record
 is amended with what it found ([its
 findings](https://github.com/dataquail/chernabog/issues/816#issuecomment-7425031156)).
 Amended by #823 with decisions 11 to 13: an organism's park, a way out of a
-loop, and a claim across a park.
+loop, and a claim across a park. Amended by #861: a new optional input is
+growth, for an atom and a molecule alike (decisions 7 and 8).
 
 ## Context
 
@@ -184,6 +185,43 @@ all three are in the same files.
    atoms, still compile against the one SDK a repo pins. A recorded list
    of atoms and their contracts, reviewed in its diff as `API.md` is,
    may only gain entries.
+   - **Amended (#861): an optional input is growth.** A caller that wires
+     none of an atom's or a molecule's new optional inputs compiles and
+     runs as before, so adding one breaks nothing, and the guard and the
+     compiler accept it within a major, as they do a new outcome. So does
+     an input that was required becoming optional. Everything else about
+     an input still breaks: a new required input, one gone, one retyped,
+     one fixed or one of an `either` changed, and one that was optional
+     becoming required. The rest of the contract is compared whole, as
+     before: an optional input added beside a changed output, failure or
+     step name is still a break. A molecule declares an optional input as
+     `name?:` in its `input:`, and may pass it only to an input of a block
+     that is optional too.
+   - **As shipped (#861).** `scripts/sdk-atoms.ts` compares an atom's
+     contract with its new optional inputs taken out, and requires its
+     other inputs as they were or made optional;
+     `Molecules.contractChanges` (`molecule-contract.ts`) says
+     `optional input X added` and `input X is now optional` as growth and
+     `input X is now required` as a break. `gate.local`, `branch.push` and
+     `ci.fix` gained an optional `session`, the agent session the change
+     was made in, and `scope`, which names their steps apart
+     (`local-gate-1#review-2`, `push-review-2`, `fix-ci-1#review-2`);
+     `gate.local` gained `pr`, whose description a gate fix keeps. With
+     neither, their step names are as before. The `change.check` molecule
+     (the gate, then the push) is what `change.publish` and the
+     address-review organism share, and the address-review organism's CI
+     loop uses `ci.fix` with the author's session, which its park carries:
+     a park may now carry a record of ids and scalars, such as a session.
+     `author.fixCi`, which no SDK release shipped, went. `author.localGate`
+     and `author.push`, which sdk 0.15.0 shipped, stay, deprecated, beside
+     the atoms that replace them, until the SDK's next major removes them,
+     as this decision says. A molecule's contract records each input's
+     type as the block inputs it reaches through the molecules it is wired
+     into, compared as a set, so a body that moves its blocks into a
+     molecule of its own, as `change.publish` did into `change.check`,
+     keeps its contract. Steps given both a scope and a lane carry both
+     (`local-gate-1#review-2-task-1`), and a scope or session a park
+     didn't carry, from a document that carried less, is none.
 
 9. **The layers are checked, not conventions.** The compiler refuses an
    organism-only construct (`park`, `end`, a hand-off to a person, a

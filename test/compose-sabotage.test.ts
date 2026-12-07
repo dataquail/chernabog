@@ -428,8 +428,8 @@ describe("the comparison sees an address-review flow that", () => {
     "when a person worked on the pull request with the agent, and the fix touches humanOnlyPaths",
     (source) =>
       source.replaceAll(
-        '"session": author, "committed"',
-        '"session": { ...author, withPerson: false }, "committed"',
+        '"committed": addressed.committed, "session": author',
+        '"committed": addressed.committed, "session": { ...author, withPerson: false }',
       ),
   );
 
@@ -439,8 +439,8 @@ describe("the comparison sees an address-review flow that", () => {
     "when a layer of a stack is addressed",
     (source) =>
       source.replaceAll(
-        '"base": trigger.base, "review": asked, "session": author, "committed"',
-        '"base": Option.none(), "review": asked, "session": author, "committed"',
+        '"base": trigger.base, "committed": addressed.committed, "session": author',
+        '"base": Option.none(), "committed": addressed.committed, "session": author',
       ),
   );
 });
