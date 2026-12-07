@@ -1,12 +1,18 @@
 import { withUnitOfWork } from "@effect-server-utils/unit-of-work";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Record from "effect/Record";
 
 import { ChernabogDirClient } from "../domain/ports/clients/chernabog-dir.client.ts";
 import { RecipePackagesClient } from "../domain/ports/clients/recipe-packages.client.ts";
 import { RecipeFilesFailed } from "../domain/recipe/recipe.errors.ts";
 import { RecipeRootOps } from "../domain/recipe/recipe.root-ops.ts";
-import { type CopiedRecord, withCopied } from "../domain/recipe/repo-manifest.value-object.ts";
+import {
+  copiedOf,
+  type CopiedRecord,
+  decodeRepoManifest,
+  withCopied,
+} from "../domain/recipe/repo-manifest.value-object.ts";
 import { type AddRecipesPayload, RecipesAdded } from "./add-recipes.command.ts";
 
 const MANIFEST = ".chernabog/package.json";
@@ -27,6 +33,9 @@ export const addRecipesHandler = Effect.fn("addRecipesHandler")(
       RecipeRootOps.allNamed(yield* packages.installed(root), names),
     );
 
+    const manifest = Option.getOrElse(yield* dir.read(root, MANIFEST), () => "{}\n");
+    const copied = copiedOf(yield* Effect.fromResult(decodeRepoManifest(manifest)));
+
     const files: Array<(typeof RecipesAdded.Type.files)[number]> = [];
     const records: Record<string, Option.Option<CopiedRecord>> = {};
 
@@ -46,6 +55,14 @@ export const addRecipesHandler = Effect.fn("addRecipesHandler")(
         files.push({ file: runsFrom, recipe: ref, version: recipe.version, outcome: "kept" });
 
         continue;
+      }
+
+      // The flow its document compiles to is generated from now on: a record
+      // of it as a copy, such as the TypeScript recipe it replaces, goes.
+      for (const compiled of Option.toArray(RecipeRootOps.compiledFlowOf(recipe.flow)).filter(
+        (file) => Record.has(copied, file),
+      )) {
+        records[compiled] = Option.none();
       }
 
       for (const file of RecipeRootOps.filesOf(recipe)) {
@@ -81,7 +98,6 @@ export const addRecipesHandler = Effect.fn("addRecipesHandler")(
     }
 
     if (Object.keys(records).length > 0) {
-      const manifest = Option.getOrElse(yield* dir.read(root, MANIFEST), () => "{}\n");
       yield* dir.write(root, MANIFEST, yield* Effect.fromResult(withCopied(manifest, records)));
     }
 

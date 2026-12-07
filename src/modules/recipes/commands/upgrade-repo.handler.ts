@@ -53,9 +53,7 @@ export const upgradeRepoHandler = Effect.fn("upgradeRepoHandler")(
       .filter((file) => DOCUMENT.test(file))
       .map((file) => `documents/${file}`);
 
-    const compiled = new Set(
-      documents.map((file) => file.replace(DOCUMENT, ".ts").replace(/^documents\//, "flows/")),
-    );
+    const compiled = RecipeRootOps.compiledFlowsOf(documents);
 
     const flows = (yield* dir.list(root, ".chernabog/flows"))
       .filter((file) => MODULE.test(file))
