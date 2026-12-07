@@ -187,6 +187,10 @@ const TakenUpItem = Schema.Struct({
     phase: Schema.String,
     carried: Schema.Record(Schema.String, Schema.Json),
     expired: Schema.Boolean,
+    // How long the park waits, in words, as its source read it, the team's
+    // setting included: for the expired steps to say. Absent from an item
+    // offered before parks said it.
+    within: Schema.optionalKey(Schema.String),
   }),
 });
 
@@ -386,7 +390,11 @@ export type ParkedSite = {
   readonly flow: string;
   readonly node: string;
   readonly phase: string;
+  // How long it waits, or how long when the team sets none of withinSetting.
   readonly within: Duration.Input;
+  // The flow's duration setting that says how long it waits, when the team
+  // sets it (#860).
+  readonly withinSetting?: string;
   readonly until: (
     item: WorkItem,
     taken: Option.Option<TakenUp>,
@@ -438,6 +446,30 @@ const parkedAs = (parks: ReadonlyArray<ParkedSite>, recorded: string) =>
       (recorded.startsWith(`${site.phase}-`) && ROUND.test(recorded.slice(site.phase.length + 1))),
   );
 
+// A limit in words, as a document writes one, such as `1 day`.
+const limitText = (limit: Duration.Input) => {
+  if (Predicate.isString(limit)) {
+    return limit;
+  }
+
+  return Duration.format(Duration.fromInputUnsafe(limit));
+};
+
+// How long `site` waits, and in words: the team's setting it names, else its
+// within.
+const limitOf = (site: ParkedSite) =>
+  Effect.map(
+    Option.match(Option.fromUndefinedOr(site.withinSetting), {
+      onNone: () => Effect.succeedNone,
+      onSome: (setting) => Settings.durationNamed(setting),
+    }),
+    (set) =>
+      Option.getOrElse(set, () => ({
+        duration: Duration.fromInputUnsafe(site.within),
+        text: limitText(site.within),
+      })),
+  );
+
 // The item `work` as a run takes `found`'s park up: past `within` from the
 // first park on the phase, expired; held, with why, while until says it
 // hasn't settled. An until that fails holds the item, saying so.
@@ -448,13 +480,18 @@ const offered = (
   work: WorkItem,
 ) =>
   Effect.gen(function* () {
-    const pastWithin = yield* Phases.pastSince(
-      Phases.sinceOf(found.data),
-      Duration.fromInputUnsafe(site.within),
-    );
+    const limit = yield* limitOf(site);
+    const pastWithin = yield* Phases.pastSince(Phases.sinceOf(found.data), limit.duration);
 
     const data = Option.getOrElse(Schema.decodeUnknownOption(JsonObject)(work.data), () => ({}));
-    const takenAs: TakenUp = { phase: site.phase, carried, expired: pastWithin };
+
+    const takenAs: TakenUp = {
+      phase: site.phase,
+      carried,
+      expired: pastWithin,
+      within: limit.text,
+    };
+
     const item: WorkItem = { ...work, data: { ...data, park: takenAs } };
 
     // Past within, as its source offers it: a source holds only what must
@@ -554,7 +591,7 @@ export const parkedOn = (parks: ReadonlyArray<ParkedSite>, offer: OfferParked) =
         for (const data of Option.toArray(parkDataOf(site, found))) {
           const pastWithin = yield* Phases.pastSince(
             Phases.sinceOf(found.data),
-            Duration.fromInputUnsafe(site.within),
+            (yield* limitOf(site)).duration,
           );
 
           const parked: Parked = {

@@ -21,6 +21,7 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -426,7 +427,7 @@ export const MergeHold = Schema.Struct({
     }),
   ),
   mergeHoldTimeout: DurationText(
-    'How long a merge may wait on a red base branch before a person takes over, such as "1 day". Default: no limit.',
+    'How long a merge may wait on a red base branch before a person takes over, such as "1 day". Default: ciTimeout in a flow document; no limit in a TypeScript recipe that parks the hold.',
   ),
 });
 
@@ -436,6 +437,81 @@ export const mergeHold = Effect.map(read(MergeHold), (own) => ({
   enabled: own.holdMergesOnBrokenBase ?? false,
   timeout: Option.flatMap(Option.fromUndefinedOr(own.mergeHoldTimeout), parseDuration),
 }));
+
+// A duration in words, in the largest unit it is a whole number of, as a
+// team writes one: "2 hours", "1 day", "90 seconds".
+const UNITS: ReadonlyArray<readonly [string, number]> = [
+  ["day", 86_400_000],
+  ["hour", 3_600_000],
+  ["minute", 60_000],
+  ["second", 1000],
+];
+
+const inWords = (duration: Duration.Duration) => {
+  const millis = Duration.toMillis(duration);
+  const [unit, size] = UNITS.find(([, each]) => millis % each === 0) ?? ["millisecond", 1];
+  const count = millis / size;
+
+  if (count === 1) {
+    return `1 ${unit}`;
+  }
+
+  return `${count} ${unit}s`;
+};
+
+type NamedDuration = { readonly duration: Duration.Duration; readonly text: string };
+
+// The duration the team sets as `setting` itself, and its words.
+const ownDuration = (setting: string) =>
+  Effect.map(read(Schema.Struct({ [setting]: Schema.optionalKey(Schema.Unknown) })), (own) =>
+    Option.flatMap(
+      Option.filter(Option.fromUndefinedOr(own[setting]), Predicate.isString),
+      (text) => Option.map(parseDuration(text), (duration): NamedDuration => ({ duration, text })),
+    ),
+  );
+
+// ciTimeout as Settings.ci reads it: the flow's, else config.yaml's
+// deprecated limits.ciTimeout, key by key.
+const ciTimeoutNamed = Effect.flatMap(ownDuration("ciTimeout"), (own) =>
+  Option.match(own, {
+    onNone: () =>
+      Effect.map(Repo.use(Effect.succeed), (repo) =>
+        Option.some<NamedDuration>({
+          duration: repo.limits.ciTimeout,
+          text: inWords(repo.limits.ciTimeout),
+        }),
+      ),
+    onSome: () => Effect.succeed(own),
+  }),
+);
+
+// What a duration setting reads when the team sets none of it, as the blocks
+// that declare it read it: ciTimeout its deprecated limit, mergeHoldTimeout
+// ciTimeout, as pr.land's hold does.
+const durationFallbacks = {
+  ciTimeout: ciTimeoutNamed,
+  mergeHoldTimeout: ciTimeoutNamed,
+};
+
+// The duration a flow's setting comes to (a park's within, #860), and its
+// words, as the blocks that declare the setting read it, fallbacks included;
+// none when neither the team nor a fallback gives one.
+export const durationNamed = (setting: string) =>
+  Effect.flatMap(ownDuration(setting), (own) =>
+    Option.match(own, {
+      onNone: () =>
+        Option.match(
+          Option.fromUndefinedOr(
+            Object.entries(durationFallbacks).find(([named]) => named === setting),
+          ),
+          {
+            onNone: () => Effect.succeedNone,
+            onSome: ([, fallback]) => fallback,
+          },
+        ),
+      onSome: () => Effect.succeed(own),
+    }),
+  );
 
 // How long a flow document's block waits inside its run at most (ADR 25,
 // decision 11): plan.awaitAnswer for an answer, pr.land holding a merge.

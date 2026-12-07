@@ -135,8 +135,10 @@ steps:
               - end: needs-human
                 reason: stillRunning
       # While CI on the base is red, the run says so, parks and ends. A run
-      # that takes the pull request up lands it again; one held for a day
-      # hands it to a person, who decides whether it lands.
+      # that takes the pull request up lands it again; one held past the
+      # team's mergeHoldTimeout, or its ciTimeout when it sets none, as
+      # pr.land's hold reads them, hands it to a person, who decides whether
+      # it lands.
       held:
         as: holding
         steps:
@@ -145,17 +147,16 @@ steps:
             in: { pr: trigger.pr, base: holding.base }
           - park: merge-held
             until: { use: pr.baseSettled, in: { pr: trigger.pr } }
-            within: 1 day
+            within: { setting: mergeHoldTimeout, default: 1 day }
             carry: []
             resume: land
             expired:
+              - id: heldFor
+                use: pr.heldTooLong
+                in: { pr: trigger.pr }
               - id: stayedRed
                 use: pr.handToPerson
-                in: { pr: trigger.pr }
-                with:
-                  {
-                    reason: "The merge held for a day while CI on its base was red, and didn't go on: a person decides whether it lands.",
-                  }
+                in: { pr: trigger.pr, reason: heldFor }
               - end: needs-human
                 reason: stayedRed
   - end: done
