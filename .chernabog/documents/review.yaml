@@ -1,0 +1,125 @@
+# The review organism (ADR 25): what a team tunes. A fresh session reviews
+# the pull request whose review is asked of the persona; changes asked go
+# back to its author, whose address-review takes them up. An approval lands
+# it through pr.landing: an auto:ship pull request merges when that's safe,
+# and any other is a person's to merge. While CI on its base is red, or its
+# own checks are still running, the merge waits: the run parks, and ends; a
+# new run takes the pull request up at the landing once the base is green or
+# the checks settle, and pr.landing decides again, whether it still ships
+# included. It is the review recipe: a repo copies it into
+# .chernabog/documents/ and compiles it, and its molecules come from this
+# package.
+flow: review
+subject: pull-request
+concurrency: 1
+trigger:
+  - use: review.requested
+  - use: review.waitingElsewhere
+# What each error the steps raise means for this flow (ADR 25, decision 2):
+# a pull request closed or gone while it ran leaves nothing to do, and one a
+# step already handed to a person ends there.
+failure:
+  NeedsHuman: told
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  Skip: skip
+  StepFailed: fail
+steps:
+  # One that changes a behavior spec no person approved goes to a person, unreviewed.
+  - id: spec
+    use: pr.specGuard
+    in: { pr: trigger.pr }
+  - id: review
+    use: review.round
+    in: { pr: trigger.pr }
+    with: { round: 1, role: reviewer }
+    on:
+      # An approval goes on to land.
+      approve:
+        steps: []
+      changes:
+        steps:
+          - end: done
+            summary: review.changesAsked
+  # Only what pr.landing says ships merges, on every way here, a run that
+  # takes a held merge up included. Where it doesn't merge, the record goes
+  # back to approved, which a first run's review left it on already, so a
+  # held merge taken up leaves merge-held and isn't offered again.
+  - id: land
+    use: "@chernabog/recipes/pr.landing@0"
+    in: { pr: trigger.pr }
+    on:
+      unshipped:
+        as: person
+        steps:
+          - id: unshippedApproved
+            use: progress.advance
+            with: { phase: approved }
+          - end: done
+            summary: person.summary
+      stacked:
+        as: below
+        steps:
+          - id: stackedApproved
+            use: progress.advance
+            with: { phase: approved }
+          - end: done
+            summary: below.summary
+      conflicts:
+        as: conflicting
+        steps:
+          - id: conflictsApproved
+            use: progress.advance
+            with: { phase: approved }
+          - end: done
+            summary: conflicting.summary
+      # While its own checks run, the run parks and ends, waiting for none
+      # (#859). A run that takes the pull request up once they settle lands
+      # it again from the start, whether it still ships included; one whose
+      # checks ran for two hours hands it to a person.
+      pending:
+        as: running
+        steps:
+          - park: merge-pending
+            until: { use: ci.settled, in: { pr: trigger.pr } }
+            within: 2 hours
+            carry: []
+            resume: land
+            expired:
+              - id: stillRunning
+                use: pr.handToPerson
+                in: { pr: trigger.pr }
+                with:
+                  {
+                    reason: "Its checks were still running two hours after it was approved, so the merge didn't go on.",
+                  }
+              - end: needs-human
+                reason: stillRunning
+      # While CI on the base is red, the run says so, parks and ends. A run
+      # that takes the pull request up lands it again; one held past the
+      # team's mergeHoldTimeout, or its ciTimeout when it sets none, as
+      # pr.land's hold reads them, hands it to a person, who decides whether
+      # it lands.
+      held:
+        as: holding
+        steps:
+          - id: holdSaid
+            use: pr.sayHeld
+            in: { pr: trigger.pr, base: holding.base }
+          - park: merge-held
+            until: { use: pr.baseSettled, in: { pr: trigger.pr } }
+            within: { setting: mergeHoldTimeout, default: 1 day }
+            carry: []
+            resume: land
+            expired:
+              - id: heldFor
+                use: pr.heldTooLong
+                in: { pr: trigger.pr }
+              - id: stayedRed
+                use: pr.handToPerson
+                in: { pr: trigger.pr, reason: heldFor }
+              - end: needs-human
+                reason: stayedRed
+  - end: done
+    summary: land.summary

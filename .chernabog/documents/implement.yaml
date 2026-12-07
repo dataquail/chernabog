@@ -1,0 +1,201 @@
+# The implement organism (ADR 25): what a team tunes. It claims the issue,
+# has implement.attempt make and open the change, and decides what each
+# outcome means: questions go to the issue's author, and an opened pull
+# request waits on CI, which the agent fixes for a few rounds before a
+# person is asked. While CI runs the run parks, and ends; a new run takes the
+# issue up at the reading once CI settles (decision 11). The CI loop is
+# copied in, not a molecule, until the organisms that have one agree on it
+# (decision 5). It is the implement recipe: a repo copies it into
+# .chernabog/documents/ and compiles it, and its molecules come from this
+# package.
+flow: implement
+subject: issue
+gate: usage
+concurrency: 1
+trigger:
+  - use: issues.queued
+    with: { labels: [eligible, ship] }
+  # An adopted draft an earlier version waited on, once it is ready.
+  - use: issues.readiedBefore
+failureContext:
+  pr: [adopted.number, attempt.pr.number]
+# What each error the steps raise means for this flow (ADR 25, decision 2): a
+# person is told why, unless a step already told them, and a run with nothing
+# left to do ends skipped. A step or a scope of steps says otherwise where it
+# means otherwise.
+failure:
+  NeedsHuman: person
+  NotFound: skip
+  NothingCommitted: person
+  PersonTold: told
+  PullRequestClosed: person
+  PushRejected: person
+  Skip: skip
+  StepFailed: person
+steps:
+  - id: claim
+    use: issue.claim
+    in: { issue: trigger.issue, queued: trigger.queued }
+    with: { adopt: true }
+    on:
+      adopted:
+        as: adopted
+        steps:
+          # A draft is its author's until they mark it ready: while it is,
+          # the run parks on awaiting-ready, and ends; a new run takes the
+          # issue up at the reading once it is ready.
+          - id: ready
+            use: pr.readDraft
+            in: { adopted: adopted }
+            on:
+              draft:
+                steps:
+                  - park: awaiting-ready
+                    until: { use: pr.markedReady, in: { pr: adopted.number } }
+                    within: 14 days
+                    carry: [adopted, claim.branch, claim.base]
+                    resume: ready
+                    expired:
+                      - id: stillDraft
+                        use: pr.stillDraft
+                        in: { issue: trigger.issue, pr: adopted.number }
+                      - end: needs-human
+                        reason: stillDraft
+          # The adopted pull request's CI, as the opened one's below: read
+          # each round, parked on while it pends, fixed on red in a worktree
+          # made for the fix.
+          - id: adoptedCi
+            repeat:
+              state: {}
+              steps:
+                - id: adoptedChecks
+                  use: ci.read
+                  in: { pr: adopted.number, round: round }
+                  on:
+                    clear:
+                      steps:
+                        - exit: clear
+                    pending:
+                      steps:
+                        - park: awaiting-adopted-ci
+                          until: { use: ci.settled, in: { pr: adopted.number } }
+                          within: 2 hours
+                          carry: [round, adopted.number, claim.branch, claim.base]
+                          resume: adoptedChecks
+                          expired:
+                            - id: adoptedLate
+                              use: pr.handToPerson
+                              in: { pr: adopted.number }
+                              with: { reason: "CI didn't settle within 2 hours." }
+                            - end: needs-human
+                              reason: adoptedLate
+                    red:
+                      as: adoptedFailing
+                      steps:
+                        - id: adoptedLimit
+                          use: ci.withinRounds
+                          in: { round: round, failedChecks: adoptedFailing }
+                          failure: { CiRoundsSpent: person }
+                        - id: adoptedTree
+                          use: worktree.prepare
+                          in: { branch: claim.branch, base: claim.base, round: round }
+                        - id: adoptedFixed
+                          use: ci.fix
+                          in:
+                            pr: adopted.number
+                            round: round
+                            failedChecks: adoptedFailing
+                            worktree: adoptedTree
+                            branch: claim.branch
+                            base: claim.base
+                        - next: {}
+            on:
+              clear:
+                steps:
+                  - id: adoptedRead
+                    use: pr.read
+                    in: { pr: adopted.number }
+                  - id: handedOver
+                    use: issue.handOffAdopted
+                    in: { issue: trigger.issue, adopted: adoptedRead, branch: claim.branch }
+                  - end: done
+                    summary: handedOver
+  # Once questions have gone to the issue's author, which ends the run, the
+  # attempt can only have opened its pull request: the steps after it read
+  # that outcome's fields from attempt itself (#822).
+  - id: attempt
+    use: "@chernabog/recipes/implement.attempt@0"
+    in: { issue: trigger.issue, queued: trigger.queued, branch: claim.branch, base: claim.base }
+    on:
+      questions:
+        as: asked
+        steps:
+          - id: told
+            use: issue.askClarification
+            in: { issue: trigger.issue, outcome: asked.outcome, queued: trigger.queued }
+            failure: { NeedsHuman: told }
+          - end: needs-human
+            reason: told
+  # Each round reads CI once. Pending parks the run until CI settles, and the
+  # run that takes the issue up reads it again; red has the agent fix it, in
+  # a worktree made again for the fix, until red has had every round the
+  # settings allow, which goes to a person; clear leaves the loop.
+  - id: ci
+    repeat:
+      state: {}
+      steps:
+        - id: checks
+          use: ci.read
+          in: { pr: attempt.pr.number, round: round }
+          on:
+            clear:
+              steps:
+                - exit: clear
+            pending:
+              steps:
+                - park: awaiting-ci
+                  until: { use: ci.settled, in: { pr: attempt.pr.number } }
+                  within: 2 hours
+                  carry: [round, attempt.pr.number, claim.branch, claim.base]
+                  resume: checks
+                  expired:
+                    - id: late
+                      use: pr.handToPerson
+                      in: { pr: attempt.pr.number }
+                      with: { reason: "CI didn't settle within 2 hours." }
+                    - end: needs-human
+                      reason: late
+            red:
+              as: failing
+              steps:
+                - id: limit
+                  use: ci.withinRounds
+                  in: { round: round, failedChecks: failing }
+                  failure: { CiRoundsSpent: person }
+                - id: tree
+                  use: worktree.prepare
+                  in: { branch: claim.branch, base: claim.base, round: round }
+                - id: fixed
+                  use: ci.fix
+                  in:
+                    pr: attempt.pr.number
+                    round: round
+                    failedChecks: failing
+                    worktree: tree
+                    branch: claim.branch
+                    base: claim.base
+                - next: {}
+    # The hand-off tells the issue the pull request's description, read
+    # back the same whether or not the run parked, and asks for a review
+    # only of one that isn't a draft.
+    on:
+      clear:
+        steps:
+          - id: opened
+            use: pr.read
+            in: { pr: attempt.pr.number }
+          - id: handedOff
+            use: issue.handOff
+            in: { issue: trigger.issue, pr: opened, summary: opened.description }
+          - end: done
+            summary: handedOff

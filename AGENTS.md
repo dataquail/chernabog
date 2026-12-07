@@ -305,10 +305,10 @@ into `.chernabog/documents/` and compiles, and never imports.
   recipes are kept in `test/copied-recipes/` as the copies repos still run:
   the organisms' parity tests and the recipes' own CI-job park tests use
   them.
-- This repo's own `.chernabog/` imports the TypeScript recipes of
-  `@chernabog/recipes` 0.7.0 (`flows.<name>.from` in its config.yaml), which
-  keep loading at that pin. Moving it to the organisms is a person's
-  (`humanOnlyPaths`).
+- This repo's own `.chernabog/` copies the organisms of `@chernabog/recipes`
+  into `.chernabog/documents/` and compiles them to `.chernabog/flows/`
+  (recorded under `chernabog.copied`); `flows/security.ts` is its own
+  hand-written flow. Changing it is a person's (`humanOnlyPaths`).
 - **Activity names are journal keys**: a run in flight resumes by them, and a
   package version reaches every repo that imports it at once. Keep a recipe's
   step names when you change it, and never rename one in a block.
@@ -1491,8 +1491,9 @@ Decisions that cut across them:
 - No hybrid flow is scaffolded: `init` writes the same four defaults. The
   SDK ships only blocks (`Hybrid.trigger`/`itemFor`/`claim`/`workWithPerson`/
   `personSession`/`openPullRequest`/`handOff`; no `Hybrid.workflow`), and a
-  repo writes its own `human-initiated` flow from them, as this repo's
-  `.chernabog/flows/human-initiated.ts` does (`ownWork: true`, no gate). Its
+  repo's `human-initiated` flow is written from them, as the organism this
+  repo copies is (`.chernabog/documents/human-initiated.yaml`, compiled to
+  `.chernabog/flows/human-initiated.ts`, with no gate). Its
   trigger finds nothing on a schedule; `chernabog start <issue>`
   (`src/interface/cli/start.main.ts`) asks the daemon to run on
   `issue-<n>` the flow that declares `defineFlow({ start: true })`, as its

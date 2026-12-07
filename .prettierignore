@@ -21,3 +21,13 @@ packages/dashboard/src/document-plans.ts
 packages/sdk/ATOMS.json
 # Generated: test/compiled-organisms.test.ts holds it to what the organisms compile to.
 test/compiled-organisms/
+# Generated: chernabog recipes compile writes them from .chernabog/documents/.
+.chernabog/flows/molecules/
+.chernabog/flows/address-review.ts
+.chernabog/flows/epic.ts
+.chernabog/flows/human-initiated.ts
+.chernabog/flows/implement.ts
+.chernabog/flows/plan.ts
+.chernabog/flows/re-review.ts
+.chernabog/flows/resolve-conflicts.ts
+.chernabog/flows/review.ts
