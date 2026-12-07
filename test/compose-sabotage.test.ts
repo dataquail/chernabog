@@ -779,14 +779,14 @@ describe("the comparison sees a human-initiated flow that", () => {
     "stops, rather than telling a person, when nothing was committed",
     target,
     "when nothing was committed before open-pr",
-    overriding("branch.push", "NothingCommitted", "told"),
+    overriding("hybrid.push", "NeedsHuman", "told"),
   );
 
   sabotaged(
     "stops, rather than telling a person, when the push is rejected",
     target,
     "when the remote rejects the push",
-    overriding("branch.push", "PushRejected", "told"),
+    overriding("hybrid.push", "PushRejected", "told"),
   );
 });
 
