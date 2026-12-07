@@ -28,10 +28,10 @@ import * as Option from "effect/Option";
 
 import addressReview from "../packages/recipes/flows/address-review.ts";
 import reReview from "../packages/recipes/flows/re-review.ts";
-import resolveConflicts from "../packages/recipes/flows/resolve-conflicts.ts";
 import review from "../packages/recipes/flows/review.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { effect } from "./effect-test.ts";
+import { organismFlow } from "./organisms.ts";
 import {
   type Fake,
   flowTriggered,
@@ -43,6 +43,9 @@ import {
   runToEnd,
   triggered,
 } from "./sdk-fakes.ts";
+
+// The resolve-conflicts organism (ADR 25), which the recipe ships as.
+const resolveConflicts = organismFlow("resolve-conflicts");
 
 const PR_ITEM = Phases.pullRequestItem(PULL);
 const WITH_PERSON = "with-person";
@@ -198,7 +201,7 @@ describe("a pull request with a person stays with them when a stranger takes the
       yield* withPersonFrom(fake, Option.some("review-asked"));
       removedBy(fake, STRANGER);
 
-      expect(yield* flowTriggered(fake, resolveConflicts)).toEqual([]);
+      expect(yield* flowTriggered(fake, yield* resolveConflicts)).toEqual([]);
       expect(yield* sourceFound(fake, "pr.conflicting")).toEqual([]);
       expect(fake.phases()[PR_ITEM]).toBe(WITH_PERSON);
     }),
@@ -245,7 +248,7 @@ describe("the needs-human label added by hand, with no record, holds nothing", (
       fake.setLabels(PULL, [DEFAULT_LABELS.needsHuman]);
       const key = `pr-${PULL}-${HEAD.slice(0, 7)}`;
 
-      expect(keysOf(yield* flowTriggered(fake, resolveConflicts))).toEqual([key]);
+      expect(keysOf(yield* flowTriggered(fake, yield* resolveConflicts))).toEqual([key]);
       expect(keysOf(yield* sourceFound(fake, "pr.conflicting"))).toEqual([key]);
     }),
   );

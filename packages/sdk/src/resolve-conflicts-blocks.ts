@@ -31,6 +31,7 @@ import {
   type FailureContext,
   PullRequestNumber,
   Pushed,
+  StepScope,
   ToPerson,
   type WorktreePath,
 } from "./block.ts";
@@ -434,6 +435,67 @@ export const resolveConflictsBlocks = {
     contributes: { settings: Settings.Ci.fields },
   }),
 
+  // The steps an organism's change.check and CI fixes take for the merge
+  // carry #resolve, as the recipe's did: local-gate-1#resolve, push-resolve,
+  // fix-ci-1#resolve.
+  "conflict.scope": defineAtom({
+    name: "conflict.scope",
+    about:
+      "Gives the scope the steps that check, push and fix the merge carry, resolve: for gate.local, branch.push and ci.fix, and the molecules over them, such as change.check.",
+    inputKinds: {},
+    outputKinds: "StepScope: resolve",
+    outcomeKinds: {},
+    stepNames: [],
+    inputs: {},
+    run: () => Effect.succeed(StepScope("resolve")),
+    raises: [],
+    outcomes: {},
+    mustRoute: [],
+    contributes: {},
+  }),
+
+  // What an organism's park on the merge's CI carries, to put the review
+  // phase back once CI settles (ADR 25, decision 11): the record it parks
+  // over, which other flows read.
+  "conflict.reviewPhase": defineAtom({
+    name: "conflict.reviewPhase",
+    about:
+      "Reads the pull request's record, its review phase, before the wait for CI on the merge (review-phase#resolve), for the park to carry and conflict.restoreReview to put back. A pull request with no record goes to a person: chernabog progress backfill gives it one.",
+    inputKinds: { pr: "PullRequestNumber" },
+    outputKinds: {
+      phase: "the review phase the wait parks over",
+      data: "that record's data, as JSON text: empty for none",
+    },
+    outcomeKinds: {},
+    stepNames: ["review-phase"],
+    inputs: { pr: "required" },
+    run: (input: { readonly pr: PullRequestNumber }) => Conflict.reviewPhaseOver(input.pr),
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    outcomes: {},
+    mustRoute: [],
+    contributes: {},
+  }),
+
+  "conflict.restoreReview": defineAtom({
+    name: "conflict.restoreReview",
+    about:
+      "Records again the review phase conflict.reviewPhase read, once CI on the merge has settled (review-restored#resolve), while the pull request still holds the wait's phase; nothing for a wait that never parked.",
+    inputKinds: {
+      pr: "PullRequestNumber",
+      over: "the record the wait parked over, from conflict.reviewPhase",
+    },
+    outputKinds: "nothing",
+    outcomeKinds: {},
+    stepNames: ["review-restored"],
+    inputs: { pr: "required", over: "required" },
+    run: (input: { readonly pr: PullRequestNumber; readonly over: Conflict.Over }) =>
+      Conflict.restoreReviewOver(input.pr, input.over),
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    outcomes: {},
+    mustRoute: [],
+    contributes: {},
+  }),
+
   "conflict.askApproverAgain": defineAtom({
     name: "conflict.askApproverAgain",
     about:
@@ -528,8 +590,15 @@ export const resolveConflictsSources = {
 // it go however it ends; one another run owns is skipped. A failure going to
 // a person labels the pull request auto:needs-human and comments why.
 export const conflictSubject = {
-  fields: ["pr", "branch", "base"],
-  kinds: { pr: "PullRequestNumber", branch: "BranchName", base: "BaseBranch" },
+  fields: ["pr", "branch", "base", "checkedAgainst"],
+  kinds: {
+    pr: "PullRequestNumber",
+    branch: "BranchName",
+    base: "BaseBranch",
+    // The base again, as the blocks that check, push and fix a change take
+    // it: worktree.prepare, change.check, ci.fix.
+    checkedAgainst: "Option<BaseBranch>",
+  },
   failureContext: [],
   read: (item: WorkItem) =>
     Schema.decodeUnknownEffect(ConflictItem)(item.data).pipe(
@@ -538,6 +607,7 @@ export const conflictSubject = {
         pr: PullRequestNumber(conflict.pullRequest),
         branch: BranchName(conflict.headRef),
         base: BaseBranch(conflict.baseRef),
+        checkedAgainst: Option.some(BaseBranch(conflict.baseRef)),
       })),
     ),
   scope: <A, E, R>(

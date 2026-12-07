@@ -1541,6 +1541,7 @@ export const parkingSubjects: ReadonlyArray<SubjectName> = [
   "issue",
   "pull-request",
   "changes-asked",
+  "conflict",
 ];
 
 const parkedItemOf =
@@ -1556,6 +1557,10 @@ const parkedItemOf =
 
     if (subject === "changes-asked") {
       return Review.parkedFix(name, parked).pipe(reportAs("trigger"));
+    }
+
+    if (subject === "conflict") {
+      return Review.parkedConflict(name, parked).pipe(reportAs("trigger"));
     }
 
     return Effect.succeedNone;

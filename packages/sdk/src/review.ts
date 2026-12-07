@@ -1446,6 +1446,39 @@ export const parkedPullRequest = (name: string, parked: Resume.Parked) =>
     return Option.none<WorkItem>();
   });
 
+// For a resolve-conflicts organism that parked on its merge's CI (ADR 25,
+// decision 11): the pull request its record `name` is kept for, as the work
+// item of the run that parked, by its `key`, with the branch and base a
+// conflict's run reads. Only its author (authoredByMe) takes it up, and of
+// them the persona that parked. None for one closed, gone, or that another
+// run owns.
+export const parkedConflict = (name: string, parked: Resume.Parked) =>
+  Effect.gen(function* () {
+    for (const open of Option.toArray(yield* openPullRequestNamed(name))) {
+      if (yield* ownedByARun(open)) {
+        return Option.none<WorkItem>();
+      }
+
+      const item: WorkItem = {
+        key: Option.getOrElse(parked.key, () => name),
+        title: open.title,
+        url: open.url,
+        data: { pullRequest: open.number, headRef: open.headRef, baseRef: open.baseRef },
+      };
+
+      if (!(yield* isMine(open, parked.records))) {
+        return Option.some<WorkItem>({ ...item, elsewhere: "not this persona's pull request" });
+      }
+
+      // Its author's, unrouted, as pr.conflicting offers a conflict: routing
+      // by review requests or assignees could leave an expired park for a
+      // persona that never takes it, and its late hand-off would never run.
+      return Option.some(yield* Resume.routeParked(item, parked, Effect.succeed(item)));
+    }
+
+    return Option.none<WorkItem>();
+  });
+
 // The review an address-review item names when the review its fix answers
 // is no longer the latest decisive one: the latest that asked for changes.
 // One with none left (each dismissed) names the head, with no reviewer, which

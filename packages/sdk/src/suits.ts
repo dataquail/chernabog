@@ -82,18 +82,22 @@ export const suited = (
 
   const suitsNow = (block: string, subject: string) => suits.get(block)?.has(subject) === true;
 
-  // Whether a flow on the subject can give an input of this kind.
+  // Whether a flow on the subject can give an input of this kind. A kind of
+  // a type the flow has, such as Committed, is given whichever blocks it
+  // names as giving it, since any block that gives the type does.
   const gives = (subject: string, kind: string) => {
     const from = [...kind.matchAll(BLOCK_NAME)].flatMap((match) =>
       Option.toArray(Option.liftPredicate(match[0], (name) => names.has(name))),
     );
 
+    const type = leadingType(kind);
+    const typed = Option.exists(type, (named) => has.get(subject)?.has(named) === true);
+
     if (from.length > 0) {
-      return from.some((block) => suitsNow(block, subject));
+      return typed || from.some((block) => suitsNow(block, subject));
     }
 
     const fields = [...kind.matchAll(TRIGGER_FIELD)].map((match) => match.slice(1, 2).join(""));
-    const type = leadingType(kind);
     const trigger = triggers[subject] ?? {};
 
     if (fields.length > 0) {

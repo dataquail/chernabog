@@ -6,9 +6,9 @@ import { Claims, DEFAULT_LABELS, Implement, Review } from "@chernabog/sdk";
 import { describe, expect } from "bun:test";
 import * as Effect from "effect/Effect";
 
-import resolveConflicts from "../packages/recipes/flows/resolve-conflicts.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { effect } from "./effect-test.ts";
+import { organismFlow } from "./organisms.ts";
 import {
   flowTriggered,
   HEAD,
@@ -21,7 +21,12 @@ import {
   summaryOf,
 } from "./sdk-fakes.ts";
 
-const resolving = flowHandle(repo, "resolve-conflicts", resolveConflicts);
+// The resolve-conflicts organism (ADR 25), which the recipe ships as.
+const resolveConflicts = organismFlow("resolve-conflicts");
+
+const resolving = Effect.map(resolveConflicts, (flow) =>
+  flowHandle(repo, "resolve-conflicts", flow),
+);
 
 const work = item(`pr-${PULL}-${HEAD.slice(0, 7)}`, {
   pullRequest: PULL,
@@ -60,25 +65,22 @@ const belowSquashed = () => {
 };
 
 const keys = (fake: ReturnType<typeof makeFake>) =>
-  Effect.map(flowTriggered(fake, resolveConflicts), (items) => items.map((found) => found.key));
+  Effect.gen(function* () {
+    const items = yield* flowTriggered(fake, yield* resolveConflicts);
+
+    return items.map((found) => found.key);
+  });
 
 describe("resolve-conflicts' flow", () => {
   effect("is one flow, run once at a time, on the persona's own work, behind the usage gate", () =>
-    Effect.sync(() => {
-      expect(Object.keys(resolveConflicts).toSorted()).toEqual([
-        "concurrency",
-        "gate",
-        "labels",
-        "ownWork",
-        "settings",
-        "stillValid",
-        "trigger",
-        "workflow",
-      ]);
-      expect(resolveConflicts.concurrency).toBe(1);
-      expect(resolveConflicts.stillValid).toBe(Review.stillValid);
-      expect(resolveConflicts.ownWork).toBe(true);
-      expect(resolveConflicts.gate).toBe(Implement.gate);
+    Effect.gen(function* () {
+      const flow = yield* resolveConflicts;
+
+      expect(flow.concurrency).toBe(1);
+      expect(flow.ownWork).toBe(true);
+      // The review loop's stillValid, and the usage gate implement's runs pass.
+      expect(flow.stillValid).toBe(Review.stillValid);
+      expect(flow.gate).toBe(Implement.gate);
     }),
   );
 });
@@ -87,7 +89,7 @@ describe("resolve-conflicts' trigger", () => {
   effect("picks up the persona's own pull request that conflicts with its base", () =>
     Effect.gen(function* () {
       const fake = conflicting();
-      const items = yield* flowTriggered(fake, resolveConflicts);
+      const items = yield* flowTriggered(fake, yield* resolveConflicts);
       expect(items.map((found) => found.key)).toEqual([`pr-${PULL}-abc1234`]);
       expect(items.map((found) => found.data)).toEqual([
         { pullRequest: PULL, headRef: "auto/issue-3", baseRef: "main" },
@@ -150,7 +152,7 @@ describe("resolve-conflicts", () => {
       Effect.gen(function* () {
         const fake = conflicting();
         fake.submitted.push({ author: "data-quail", state: "APPROVED", commitSha: HEAD });
-        const finished = yield* runToEnd(resolving, fake, work);
+        const finished = yield* runToEnd(yield* resolving, fake, work);
         expect(finished.status).toBe("done");
         expect(summaryOf(finished)).toBe(
           `#${PULL}: merged main, resolved its conflicts and asked data-quail to review again`,
@@ -180,14 +182,14 @@ describe("resolve-conflicts", () => {
     Effect.gen(function* () {
       const fake = conflicting();
       fake.stack.base = "auto/issue-2";
-      const [found] = yield* flowTriggered(fake, resolveConflicts);
+      const [found] = yield* flowTriggered(fake, yield* resolveConflicts);
       expect(found.data).toEqual({
         pullRequest: PULL,
         headRef: "auto/issue-3",
         baseRef: "auto/issue-2",
       });
 
-      const finished = yield* runToEnd(resolving, fake, found);
+      const finished = yield* runToEnd(yield* resolving, fake, found);
       expect(summaryOf(finished)).toBe(`#${PULL}: merged auto/issue-2 and resolved its conflicts`);
       expect(fake.requests[0]?.prompt).toContain("git merge --no-ff origin/auto/issue-2");
       expect(fake.based.checkedAgainst).toEqual(["auto/issue-2", "auto/issue-2"]);
@@ -199,7 +201,7 @@ describe("resolve-conflicts", () => {
     () =>
       Effect.gen(function* () {
         const fake = belowSquashed();
-        const finished = yield* runToEnd(resolving, fake, work);
+        const finished = yield* runToEnd(yield* resolving, fake, work);
         expect(finished.status).toBe("done");
         expect(fake.git.ran.filter((command) => command.startsWith("merge "))).toEqual([
           "merge --no-edit squash1~1",
@@ -222,7 +224,7 @@ describe("resolve-conflicts", () => {
       const fake = belowSquashed();
       fake.git.refuses.add("merge --no-edit origin/main");
       fake.git.says.set("diff --name-only --diff-filter=U", "a.txt\n");
-      const finished = yield* runToEnd(resolving, fake, work);
+      const finished = yield* runToEnd(yield* resolving, fake, work);
       expect(finished.status).toBe("done");
       const [request] = fake.requests;
       expect(request.prompt).toContain("The merge is already started");
@@ -243,7 +245,7 @@ describe("resolve-conflicts", () => {
       const fake = belowSquashed();
       fake.git.refuses.add("merge --no-edit squash1~1");
       fake.git.says.set("diff --name-only --diff-filter=U", "a.txt\n");
-      const finished = yield* runToEnd(resolving, fake, work);
+      const finished = yield* runToEnd(yield* resolving, fake, work);
       expect(finished.status).toBe("done");
       // Each of the two merges is left to the agent: git here conflicts the same way twice.
       expect(fake.requests).toHaveLength(2);
@@ -260,7 +262,7 @@ describe("resolve-conflicts", () => {
         { author: "data-quail", state: "APPROVED", commitSha: HEAD },
         { author: "data-quail", state: "CHANGES_REQUESTED", commitSha: HEAD },
       );
-      const finished = yield* runToEnd(resolving, fake, work);
+      const finished = yield* runToEnd(yield* resolving, fake, work);
       expect(summaryOf(finished)).toBe(`#${PULL}: merged main and resolved its conflicts`);
       expect(fake.git.pushes).toBe(1);
       expect(fake.people.requested).toEqual([]);
@@ -270,7 +272,7 @@ describe("resolve-conflicts", () => {
   effect("asks no one on a pull request with no review", () =>
     Effect.gen(function* () {
       const fake = conflicting();
-      const finished = yield* runToEnd(resolving, fake, work);
+      const finished = yield* runToEnd(yield* resolving, fake, work);
       expect(finished.status).toBe("done");
       expect(fake.people.requested).toEqual([]);
     }),
@@ -280,7 +282,7 @@ describe("resolve-conflicts", () => {
     Effect.gen(function* () {
       const fake = conflicting();
       fake.author.resolve = "needs-human";
-      const finished = yield* runToEnd(resolving, fake, work);
+      const finished = yield* runToEnd(yield* resolving, fake, work);
       expect(finished.status).toBe("needs-human");
       expect(summaryOf(finished)).toContain("the merge conflict needs a person");
       expect(fake.git.pushes).toBe(0);
