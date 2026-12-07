@@ -83,9 +83,10 @@ describe("RunMarkerRootOps", () => {
 
       // A run that lost an item still lets go of every claim that names it
       // (releasing deletes only a ref naming the run, so a taker's stays),
-      // and an interrupted one leaves them to the run that repeats its phase.
+      // and so does an interrupted one: the run that repeats its phase has
+      // another id, so a claim naming the dead run would only shut it out.
       expect(RunMarkerRootOps.keptOn(claim, "lost")).toBe(false);
-      expect(RunMarkerRootOps.keptOn(claim, "interrupted")).toBe(true);
+      expect(RunMarkerRootOps.keptOn(claim, "interrupted")).toBe(false);
       expect(RunMarkerRootOps.keptOn(claim, "done")).toBe(false);
     }
   });
