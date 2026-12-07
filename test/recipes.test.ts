@@ -214,8 +214,8 @@ describe("installing recipes", () => {
       const lines = yield* bake(repo, "review", "re-review");
       expect(copied(lines)).toEqual([
         "kept .chernabog/flows/review.ts, which is already there",
-        `wrote .chernabog/prompts/review.md (review recipe, ${V})`,
         `wrote .chernabog/documents/re-review.yaml (re-review recipe, ${V})`,
+        `wrote .chernabog/prompts/review.md (re-review recipe, ${V})`,
       ]);
       expect(yield* fs.readFileString(`${repo}/.chernabog/flows/review.ts`)).toBe("// ours\n");
     }),
