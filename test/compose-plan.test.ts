@@ -115,15 +115,8 @@ describe("a flow document's plan", () => {
           as: "adopted",
           steps: [
             expect.objectContaining({ id: "ready", path: "steps[0].on.adopted.steps[0]" }),
+            // Its CI's loop, which hands the issue off and ends on clear.
             expect.objectContaining({ id: "adoptedCi", path: "steps[0].on.adopted.steps[1]" }),
-            expect.objectContaining({ id: "handedOver", path: "steps[0].on.adopted.steps[2]" }),
-            {
-              id: "steps[0].on.adopted.steps[3]",
-              path: "steps[0].on.adopted.steps[3]",
-              kind: "end",
-              end: "done",
-              summary: "handedOver",
-            },
           ],
         },
       ],
@@ -286,7 +279,7 @@ describe("a flow document's plan", () => {
     const again = Compose.plan(documentOf(EPIC_DOCUMENT));
 
     const changed = Compose.plan(
-      documentOf(EPIC_DOCUMENT.replace("lookAgainAfter: 1 day", "lookAgainAfter: 2 days")),
+      documentOf(EPIC_DOCUMENT.replace("default: 30 days", "default: 31 days")),
     );
 
     expect(first.hash).toMatch(/^[0-9a-f]{64}$/);

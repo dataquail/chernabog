@@ -370,21 +370,23 @@ describe("Compose.check", () => {
       return withSteps(doc, [...doc.steps.slice(0, at), step, ...doc.steps.slice(at)]);
     };
 
-    const ciAgain = {
-      id: "ciAgain",
-      use: "ci.waitPreparing",
-      in: { adopted: "claim.adopted", branch: "claim.branch", base: "claim.base" },
-    };
-
     test("waiting on CI both ways", () => {
+      const ciAgain = { id: "ciAgain", use: "ci.await", in: { pr: "opened.number" } };
+
       expect(messages(before(implement, "ci", ciAgain))).toContain(
-        "ci.waitAndFix runs on one path with ci.waitPreparing, and their step names would collide",
+        "ci.waitAndFix runs on one path with ci.await, and their step names would collide",
       );
     });
 
     test("preparing a worktree and a block that prepares its own", () => {
-      expect(messages(before(implement, "gate", ciAgain))).toContain(
-        "ci.waitPreparing runs on one path with worktree.prepare, and their step names would collide",
+      const worktreeAgain = {
+        id: "worktreeAgain",
+        use: "author.worktree",
+        in: { branch: "claim.branch" },
+      };
+
+      expect(messages(before(implement, "gate", worktreeAgain))).toContain(
+        "author.worktree runs on one path with worktree.prepare, and their step names would collide",
       );
     });
 
@@ -528,7 +530,7 @@ describe("Compose.check", () => {
 
     test("in the flow's name, which the generated flow's header says", () => {
       for (const flow of ["x\nconsole.log('PWN'); //", "x\r\ny", "x y", "*/", ""]) {
-        expect(paths({ ...implement, flow })).toEqual(["flow"]);
+        expect(paths({ ...givenToPerson, flow })).toEqual(["flow"]);
       }
     });
 
@@ -619,11 +621,11 @@ describe("Compose.check", () => {
   });
 
   test("suggests the block under another prefix with the same last segment", () => {
-    expect(using("review.localGate")).toEqual([
+    expect(using("review.resolve")).toEqual([
       {
         path: "steps[3].use",
         message:
-          "no block named review.localGate; did you mean author.localGate, conflict.localGate or hybrid.localGate? chernabog recipes blocks lists them all",
+          "no block named review.resolve; did you mean conflict.resolve? chernabog recipes blocks lists them all",
       },
     ]);
 
@@ -651,6 +653,24 @@ describe("Compose.check", () => {
       {
         path: "steps[3].use",
         message: "no block named deploy.everything; chernabog recipes blocks lists them all",
+      },
+    ]);
+  });
+
+  test("names what replaces a retired block", () => {
+    expect(using("author.localGate")).toEqual([
+      {
+        path: "steps[3].use",
+        message:
+          "author.localGate is retired, since no block waits in a run: use gate.local, or the change.check molecule",
+      },
+    ]);
+
+    expect(using("plan.awaitAnswer")).toEqual([
+      {
+        path: "steps[3].use",
+        message:
+          "plan.awaitAnswer is retired, since no block waits in a run: use plan.readAnswer, then a park on proposed until plan.answerSettled",
       },
     ]);
   });
@@ -903,9 +923,19 @@ describe("Compose.check", () => {
     );
   });
 
+  // The reviewer is asked again only once CI on the fix's push settled.
   test("refuses asking the reviewer again before CI", () => {
-    expect(messages(moved(addressReview, "again", "ci")).join("\n")).toContain(
-      "author.waitForCi must run before review.askAgain, and this runs after it",
+    const early = addressReviewWith(
+      "  - id: ci\n",
+      `  - id: early
+    use: review.askReviewerAgain
+    in: { pr: trigger.pr, round: asked.round, reviewer: trigger.reviewer }
+  - id: ci
+`,
+    );
+
+    expect(messages(early).join("\n")).toContain(
+      "ci.read must run before review.askReviewerAgain, and this runs after it",
     );
   });
 
@@ -954,15 +984,25 @@ describe("Compose.check", () => {
     ]);
   });
 
-  test("refuses the push of a merge before it is resolved", () => {
-    expect(messages(moved(resolveConflicts, "pushed", "resolved")).join("\n")).toContain(
-      "conflict.resolve must run before conflict.push, and this runs after it",
+  // The approver is asked again only once CI on the pushed merge settled.
+  test("refuses asking the approver again before CI", () => {
+    const early = resolveConflictsWith(
+      "  - id: ci\n",
+      `  - id: early
+    use: conflict.askApproverAgain
+    in: { pr: trigger.pr, base: trigger.base, pushed: pushed.pushed }
+  - id: ci
+`,
+    );
+
+    expect(messages(early).join("\n")).toContain(
+      "ci.read must run before conflict.askApproverAgain, and this runs after it",
     );
   });
 
-  test("refuses asking the approver again before CI", () => {
-    expect(messages(moved(resolveConflicts, "again", "ci")).join("\n")).toContain(
-      "conflict.waitForCi must run before conflict.askApproverAgain, and this runs after it",
+  test("refuses the push of a merge before it is resolved", () => {
+    expect(messages(moved(resolveConflicts, "pushed", "resolved")).join("\n")).toContain(
+      "conflict.resolve must run before branch.push, and this runs after it",
     );
   });
 
@@ -971,7 +1011,7 @@ describe("Compose.check", () => {
   });
 
   test("refuses a post-merge that doesn't say what happens when the merge commit's CI is red", () => {
-    const [watching, ci] = postMerge.steps;
+    const [watching, since, ci] = postMerge.steps;
 
     const unrouted = Option.getOrThrow(
       Option.liftPredicate(ci, (step): step is UseStep => Compose.isUse(step)),
@@ -981,10 +1021,10 @@ describe("Compose.check", () => {
       Object.entries(unrouted.on ?? {}).filter(([outcome]) => outcome !== "red"),
     );
 
-    expect(Compose.check({ ...postMerge, steps: [watching, { ...unrouted, on }] })).toEqual([
+    expect(Compose.check({ ...postMerge, steps: [watching, since, { ...unrouted, on }] })).toEqual([
       {
-        path: "steps[1].on",
-        message: "merged.awaitCi can come to red, and this doesn't say what then",
+        path: "steps[2].on",
+        message: "merged.readCi can come to red, and this doesn't say what then",
       },
     ]);
   });
@@ -1004,7 +1044,7 @@ describe("Compose.check", () => {
 
     expect(Compose.check(unsaid)).toEqual([
       {
-        path: "steps[1].on.red.steps[0].on",
+        path: "steps[2].on.red.steps[0].on",
         message: "merged.redBefore can come to already-red, and this doesn't say what then",
       },
     ]);
@@ -1067,26 +1107,6 @@ describe("Compose.check", () => {
     ]);
   });
 
-  test("refuses a flow a person starts that parks in a block only a trigger wakes", () => {
-    const parked = humanInitiatedWith(
-      "  - id: worktree\n",
-      `  - id: ready
-    use: pr.awaitReady
-    in: { issue: trigger.issue, adopted: claim }
-    with: { within: 14 days }
-  - id: worktree
-`,
-    );
-
-    expect(Compose.check(parked)).toEqual([
-      {
-        path: "steps[1].use",
-        message:
-          "pr.awaitReady waits for the flow's trigger to wake it, and a flow a person starts has no trigger",
-      },
-    ]);
-  });
-
   test("generate refuses a document with problems, and says them", () => {
     expect(Result.isSuccess(Compose.generate(without(implement, "gate")))).toBe(true);
     expect(Result.isFailure(Compose.generate({ ...implement, trigger: [] }))).toBe(true);
@@ -1096,11 +1116,11 @@ describe("Compose.check", () => {
 // A park is a phase boundary (ADR 0021, decision 4): a run that takes a park
 // up has the record and the world, and nothing the run before it gave.
 // No block parks (ADR 25, decision 11): an organism parks, on a park step of
-// its own. The documents whose blocks once parked wait in their runs, and
-// generate nothing that takes a run up.
+// its own. A document whose blocks once parked and that has no park step of
+// its own waits in its runs, and generates nothing that takes a run up.
 describe("a document whose blocks once parked", () => {
   test("checks, and starts every run at its first step", () => {
-    for (const doc of [implement, addressReview, resolveConflicts, postMerge, review, reReview]) {
+    for (const doc of [review, reReview]) {
       expect(Compose.check(doc)).toEqual([]);
 
       const flow = generated(doc);
@@ -1192,19 +1212,19 @@ describe("tsc on a document's flow file", () => {
 
   rejected(
     "a push of what the person's session didn't commit",
-    humanInitiatedWith("committed: session.committed", "committed: session.finished"),
+    humanInitiatedWith("committed: worked.committed", "committed: worked.finished"),
     "Committed",
   );
 
   rejected(
     "a hybrid pull request opened without the push",
-    humanInitiatedWith("pushed: push.pushed", "pushed: session.committed"),
+    humanInitiatedWith("pushed: checked.pushed", "pushed: worked.committed"),
     "Pushed",
   );
 
   rejected(
     "a hand-off without what open-pr recorded",
-    humanInitiatedWith("finished: session.finished }", "finished: session.committed }"),
+    humanInitiatedWith("finished: worked.finished", "finished: worked.committed"),
     "title, body, summary",
   );
 
@@ -1236,10 +1256,10 @@ describe("tsc on a document's flow file", () => {
   );
 
   rejected(
-    "asking the approver again about a merge that wasn't pushed",
+    "reporting a merge that wasn't pushed",
     resolveConflictsWith(
-      "in: { pr: trigger.pr, base: trigger.base, pushed: ci.pushed }",
-      "in: { pr: trigger.pr, base: trigger.base, pushed: ci }",
+      "summary: resolved.summary, pushed: pushed.pushed }",
+      "summary: resolved.summary, pushed: resolved.summary }",
     ),
     "Pushed",
   );
@@ -1262,8 +1282,8 @@ describe("tsc on a document's flow file", () => {
   rejected(
     "CI watched on the base branch's name rather than the merge commit",
     postMergeWith(
-      "use: merged.awaitCi\n    in: { pr: trigger.pr, sha: trigger.sha",
-      "use: merged.awaitCi\n    in: { pr: trigger.pr, sha: trigger.base",
+      "use: merged.readCi\n    in: { pr: trigger.pr, sha: trigger.sha",
+      "use: merged.readCi\n    in: { pr: trigger.pr, sha: trigger.base",
     ),
     "CommitSha",
   );
@@ -1374,12 +1394,16 @@ describe("tsc on a document's flow file", () => {
   // A team's to choose: the types don't say otherwise.
   const withoutGate = without(implement, "gate");
 
-  const withoutCi = without(
-    changing(implement, "done", (step) => ({
-      ...step,
-      in: { issue: "trigger.issue", pr: "opened", summary: "agent.outcome.summary" },
-    })),
-    "ci",
+  const withoutCi = unsaying(
+    without(
+      changing(implement, "done", (step) => ({
+        ...step,
+        in: { issue: "trigger.issue", pr: "opened", summary: "agent.outcome.summary" },
+      })),
+      "ci",
+    ),
+    // Only its CI step could time out.
+    ["CiTimedOut"],
   );
 
   willCompile(withoutGate, withoutCi);
@@ -1455,10 +1479,25 @@ describe("a document with a loop and lanes", () => {
   });
 
   test("refuses a loop with no end", () => {
-    const endless = editing("closed", (step) => ({
+    // Neither its finish nor its park, which ends a round's run, ends it.
+    const unfinished = editing("closed", (step) => ({
       ...step,
       on: { finished: { steps: [] } },
     }));
+
+    const endless = {
+      ...unfinished,
+      steps: everywhere(unfinished.steps, (step) => {
+        if (Compose.isUse(step) && step.id === "ready") {
+          return {
+            ...step,
+            on: { none: { as: "waiting", steps: [{ next: { tasks: "waiting" } }] } },
+          };
+        }
+
+        return step;
+      }),
+    };
 
     expect(messages(endless)).toContain("no round ends this loop or leaves it by an exit");
   });
@@ -1569,12 +1608,6 @@ describe("a document with a loop and lanes", () => {
       ];
 
       expect(messages(unsaying(withRound(reading), unsaid))).toEqual([RUNS_OFF]);
-    });
-
-    test("a wait that may not run", () => {
-      const sometimes = editing("parked", (step) => ({ ...step, if: "ships.value" }));
-
-      expect(messages(sometimes)).toEqual([SPINS]);
     });
 
     test("lanes that may be none: nothing started is no change", () => {
@@ -2135,11 +2168,7 @@ describe("the order a document's blocks run in", () => {
         adopted: {
           as: "adopted",
           steps: [
-            {
-              id: "adoptedCi",
-              use: "ci.waitPreparing",
-              in: { adopted: "adopted", branch: "claim.branch", base: "claim.base" },
-            },
+            { id: "adoptedRead", use: "pr.read", in: { pr: "adopted.number" } },
             { end: "done" },
           ],
         },
@@ -2258,12 +2287,16 @@ describe("the order a document's blocks run in", () => {
     expect(Compose.check(without(implement, "gate"))).toEqual([]);
     expect(
       Compose.check(
-        without(
-          changing(implement, "done", (step) => ({
-            ...step,
-            in: { issue: "trigger.issue", pr: "opened", summary: "agent.outcome.summary" },
-          })),
-          "ci",
+        unsaying(
+          without(
+            changing(implement, "done", (step) => ({
+              ...step,
+              in: { issue: "trigger.issue", pr: "opened", summary: "agent.outcome.summary" },
+            })),
+            "ci",
+          ),
+          // Only its CI step could time out.
+          ["CiTimedOut"],
         ),
       ),
     ).toEqual([]);
@@ -2417,9 +2450,9 @@ describe("Compose.describe", () => {
     expect(suits["stack.publish"]).toEqual(["epic"]);
     expect(suits["review.changesAsked"]).toEqual(["changes-asked"]);
     expect(suits["author.worktree"]).toEqual(["changes-asked", "conflict"]);
-    expect(suits["conflict.push"]).toEqual(["conflict"]);
+    expect(suits["conflict.resolve"]).toEqual(["conflict"]);
     expect(suits["merged.closesFollowUp"]).toEqual(["merged"]);
-    expect(suits["plan.awaitAnswer"]).toEqual(["spec"]);
+    expect(suits["plan.readAnswer"]).toEqual(["spec"]);
     expect(suits["issue.claim"]).toEqual(["epic", "issue", "spec"]);
 
     for (const subject of ["epic", "issue", "spec"]) {
@@ -2562,7 +2595,8 @@ describe("generate", () => {
     expect(flow).toStartWith("// Generated from the flow document implement;");
     expect(flow).toContain('from "@chernabog/sdk"');
     expect(flow).toContain("failureContext.pr = Option.some(opened.number);");
-    expect(flow).toContain("failureContext.pr = Option.some(adopted.number);");
+    // A run that takes the issue up after a park may carry no adopted pull request.
+    expect(flow).toContain("failureContext.pr = Option.fromUndefinedOr(adopted.number);");
   });
 
   test("is the same flow for the same document", () => {

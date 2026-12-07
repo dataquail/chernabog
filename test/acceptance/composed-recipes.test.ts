@@ -267,7 +267,7 @@ describe("chernabog recipes blocks", () => {
       "recipes",
       "blocks",
       "review.round",
-      "pr.awaitReady",
+      "pr.stillDraft",
       "progress.advance",
       "review.changesRequested",
     ]);
@@ -276,9 +276,7 @@ describe("chernabog recipes blocks", () => {
     expect(output).toContain(
       "  records: pull-request changes-asked (on changes), pull-request approved (on approve)\n",
     );
-    expect(output).toContain(
-      "  records: issue awaiting-ready, issue ready-timed-out\n  its wakes read: issue awaiting-ready\n",
-    );
+    expect(output).toContain("  records: issue ready-timed-out\n");
     expect(output).toContain("  records: the phase given as phase under with, on the run's item\n");
     expect(output).toContain("  reads: pull-request changes-asked\n");
     expect(output).toContain(

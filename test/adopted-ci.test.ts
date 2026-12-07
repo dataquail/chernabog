@@ -7,8 +7,7 @@
 // start once CI is green or red, or ciTimeout passes, counted from when the
 // wait began. The run that takes it up waits on and hands the pull request
 // off as an adopted one, as a run that never parked would. The recipe parks
-// so; the organism parks on the same phase (layers.test.ts), and a document's
-// ci.waitPreparing waits in its run.
+// so; the organism parks on the same phase (layers.test.ts).
 
 import {
   claimMarker,

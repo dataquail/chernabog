@@ -15,6 +15,7 @@ import {
   Phases,
   Plan,
   planNodeMarker,
+  type Resume,
 } from "@chernabog/sdk";
 import { describe, expect } from "bun:test";
 import * as Effect from "effect/Effect";
@@ -182,24 +183,25 @@ describe("a plan waiting on a person's answer", () => {
     }),
   );
 
-  // The same, parked by a flow document's plan.awaitAnswer, which records how
-  // long a person has.
-  const documentApproved = () => {
-    const fake = approved();
-    fake.recordPhase(SPEC_ITEM, "proposed", { data: { round: 1, within: "3 days" } });
-
-    return fake;
+  // The same, parked by the plan organism, which offers the spec from its
+  // park's record (Plan.parkedSpec).
+  const parked: Resume.Parked = {
+    key: Option.none(),
+    persona: Option.none(),
+    expired: false,
+    phase: "proposed",
+    records: new Map(),
   };
 
   const documentResumes = (fake: Fake) =>
-    onFake(fake, Plan.documentAnswers).pipe(
-      Effect.map((items) => items.map((found) => found.key)),
+    onFake(fake, Plan.parkedSpec(SPEC_ITEM, parked)).pipe(
+      Effect.map((found) => Option.toArray(found).map((one) => one.key)),
       Effect.orDie,
     );
 
-  effect("the document's: a spec whose label a stranger deletes stays with the person", () =>
+  effect("the organism's: a spec whose label a stranger deletes stays with the person", () =>
     Effect.gen(function* () {
-      const fake = documentApproved();
+      const fake = approved();
       handedOver(fake, SPEC_ITEM, ISSUE);
       unlabelledBy(fake, ISSUE, STRANGER);
       yield* handingBack(fake);
@@ -208,9 +210,9 @@ describe("a plan waiting on a person's answer", () => {
     }),
   );
 
-  effect("the document's: the label added by hand hands nothing over", () =>
+  effect("the organism's: the label added by hand hands nothing over", () =>
     Effect.gen(function* () {
-      const fake = documentApproved();
+      const fake = approved();
       fake.setLabels(ISSUE, [...fake.labelsOf(ISSUE), DEFAULT_LABELS.needsHuman]);
 
       expect(yield* documentResumes(fake)).toEqual([SPEC_ITEM]);

@@ -80,6 +80,7 @@ import reReview from "./copied-recipes/re-review.ts";
 import resolveConflicts from "./copied-recipes/resolve-conflicts.ts";
 import review from "./copied-recipes/review.ts";
 import { effect } from "./effect-test.ts";
+import { organismFlow } from "./organisms.ts";
 import { type Fake, flowTriggered, HEAD, ISSUE, makeFake, PULL } from "./sdk-fakes.ts";
 
 const composedImplement = loadFlow(documentOf(IMPLEMENT_DOCUMENT));
@@ -98,12 +99,7 @@ const composedPostMerge = loadFlow(documentOf(POST_MERGE_DOCUMENT));
 
 const composedHumanInitiated = loadFlow(documentOf(HUMAN_INITIATED_DOCUMENT));
 
-// The plan document waits for a person's answer in its run (interim until
-// #825), reading it again an eighth of its within apart: about a second here,
-// where a person answers at once.
-const composedPlan = loadFlow(
-  documentOf(PLAN_DOCUMENT.replace("within: 14 days", "within: 0.0001 days")),
-);
+const composedPlan = loadFlow(documentOf(PLAN_DOCUMENT));
 
 const runsAsTheRecipe = <E, R>(
   name: string,
@@ -125,14 +121,42 @@ const runsAsTheRecipe = <E, R>(
     did(fromRecipe);
   });
 
+// A harness document that is its organism's text, with the organism's
+// molecules written in (#825), runs as the organism does, step for step: the
+// organism's own test holds it to its recipe, but for its parks.
+const runsAsTheOrganism = <E, R>(
+  name: string,
+  loading: Effect.Effect<Flow, E, R>,
+  work: WorkItem,
+  scenario: Scenario,
+) =>
+  Effect.gen(function* () {
+    const composed = yield* loading;
+    const organism = yield* organismFlow(name);
+    const { settings, setup, wake } = scenario;
+
+    const fromOrganism = yield* observe(organism, name, setup, work, wake, settings);
+
+    const fromDocument = yield* observe(composed, name, setup, work, wake, settings);
+
+    expect(fromDocument).toEqual(fromOrganism);
+  });
+
+// The adopted draft parks as the organism does, where the recipe waits in
+// its run for the author to mark it ready.
+const PARKS_AS_THE_ORGANISM = "when the adopted draft is marked ready";
+
+const implementLike = (scenario: Scenario) => {
+  if (scenario.title === PARKS_AS_THE_ORGANISM) {
+    return runsAsTheOrganism("implement", composedImplement, IMPLEMENT_WORK_ITEM, scenario);
+  }
+
+  return runsAsTheRecipe("implement", implement, composedImplement, IMPLEMENT_WORK_ITEM, scenario);
+};
+
 describe("the implement document runs as the recipe does", () => {
   for (const scenario of IMPLEMENT_SCENARIOS) {
-    effect(
-      scenario.title,
-      () =>
-        runsAsTheRecipe("implement", implement, composedImplement, IMPLEMENT_WORK_ITEM, scenario),
-      60_000,
-    );
+    effect(scenario.title, () => implementLike(scenario), 60_000);
   }
 });
 
@@ -156,14 +180,13 @@ describe("the re-review document runs as the recipe does", () => {
   }
 });
 
-describe("the address-review document runs as the recipe does", () => {
+describe("the address-review document runs as the organism does", () => {
   for (const scenario of ADDRESS_REVIEW_SCENARIOS) {
     effect(
       scenario.title,
       () =>
-        runsAsTheRecipe(
+        runsAsTheOrganism(
           "address-review",
-          addressReview,
           composedAddressReview,
           ADDRESS_REVIEW_WORK_ITEM,
           scenario,
@@ -176,9 +199,8 @@ describe("the address-review document runs as the recipe does", () => {
     effect(
       scenario.title,
       () =>
-        runsAsTheRecipe(
+        runsAsTheOrganism(
           "address-review",
-          addressReview,
           composedAddressReview,
           ADDRESS_REVIEW_LAYER_WORK_ITEM,
           scenario,
@@ -188,7 +210,7 @@ describe("the address-review document runs as the recipe does", () => {
   }
 });
 
-describe("the resolve-conflicts document runs as the recipe does", () => {
+describe("the resolve-conflicts document runs as the organism does", () => {
   for (const [scenarios, work] of [
     [RESOLVE_CONFLICTS_SCENARIOS, RESOLVE_CONFLICTS_WORK_ITEM],
     [RESOLVE_CONFLICTS_LAYER_SCENARIOS, RESOLVE_CONFLICTS_LAYER_WORK_ITEM],
@@ -196,39 +218,33 @@ describe("the resolve-conflicts document runs as the recipe does", () => {
     for (const scenario of scenarios) {
       effect(
         scenario.title,
-        () =>
-          runsAsTheRecipe(
-            "resolve-conflicts",
-            resolveConflicts,
-            composedResolveConflicts,
-            work,
-            scenario,
-          ),
+        () => runsAsTheOrganism("resolve-conflicts", composedResolveConflicts, work, scenario),
         60_000,
       );
     }
   }
 });
 
-describe("the post-merge document runs as the recipe does", () => {
+// It parks as the organism does, which journals its reading of the watch
+// (watch-read) where the recipe has none: the post-merge organism's own test
+// holds it to the recipe apart from that.
+describe("the post-merge document runs as the organism does", () => {
   for (const scenario of POST_MERGE_SCENARIOS) {
     effect(
       scenario.title,
-      () =>
-        runsAsTheRecipe("post-merge", postMerge, composedPostMerge, POST_MERGE_WORK_ITEM, scenario),
+      () => runsAsTheOrganism("post-merge", composedPostMerge, POST_MERGE_WORK_ITEM, scenario),
       60_000,
     );
   }
 });
 
-describe("the human-initiated document runs as the recipe does", () => {
+describe("the human-initiated document runs as the organism does", () => {
   for (const scenario of HUMAN_INITIATED_SCENARIOS) {
     effect(
       scenario.title,
       () =>
-        runsAsTheRecipe(
+        runsAsTheOrganism(
           "human-initiated",
-          humanInitiated,
           composedHumanInitiated,
           HUMAN_INITIATED_WORK_ITEM,
           scenario,
@@ -238,21 +254,21 @@ describe("the human-initiated document runs as the recipe does", () => {
   }
 });
 
-describe("the plan document runs as the recipe does", () => {
+describe("the plan document runs as the organism does", () => {
   for (const scenario of PLAN_SCENARIOS) {
     effect(
       scenario.title,
-      () => runsAsTheRecipe("plan", plan, composedPlan, PLAN_WORK_ITEM, scenario),
+      () => runsAsTheOrganism("plan", composedPlan, PLAN_WORK_ITEM, scenario),
       60_000,
     );
   }
 });
 
-describe("the epic document runs as the recipe does", () => {
+describe("the epic document runs as the organism does", () => {
   for (const scenario of EPIC_SCENARIOS) {
     effect(
       scenario.title,
-      () => runsAsTheRecipe("epic", epic, composedEpic, EPIC_WORK_ITEM, scenario),
+      () => runsAsTheOrganism("epic", composedEpic, EPIC_WORK_ITEM, scenario),
       60_000,
     );
   }
@@ -961,12 +977,12 @@ describe("a document's sources find what its recipe's trigger does", () => {
           return fake;
         };
 
-        // An answered plan is work the recipe's run may start again, from the
-        // spec's record (ADR 0021); a document's plan.awaitAnswer can only be
-        // woken, so the two agree on which spec and which answer, not on whether
-        // a run may start for it.
-        const answering = (offered: ReadonlyArray<WorkItem>) =>
-          offered.map((one) => [one.key, one.signals]);
+        // An answered plan is work a run may start again, from the spec's
+        // record (ADR 0021): the recipe takes the spec up at the answer, and
+        // the organism, to which the recipe's wait is an earlier version's,
+        // holds it for a person. The two agree on which spec, not on what a
+        // run does with it.
+        const answering = (offered: ReadonlyArray<WorkItem>) => offered.map((one) => one.key);
 
         const fromRecipe = yield* found(plan, spec);
         expect(fromRecipe).toHaveLength(items);
@@ -1057,7 +1073,11 @@ describe("a document's flow declares what its recipe does", () => {
   effect("epic", () =>
     Effect.gen(function* () {
       const composed = yield* composedEpic;
-      expect(declared(composed)).toEqual(declared(epic));
+      // The organism's park between rounds lasts as long as the team's waitWithin.
+      expect(declared(composed)).toEqual({
+        ...declared(epic),
+        settings: [...declared(epic).settings, "waitWithin"].toSorted(),
+      });
       expect(yield* labelled(composed)).toEqual(yield* labelled(epic));
     }),
   );

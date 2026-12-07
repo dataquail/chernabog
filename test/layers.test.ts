@@ -318,13 +318,13 @@ steps:
       const parks = `
 molecule: bad.parks
 about: parks
-input: { issue: IssueNumber, adopted: adopted }
+input: { pr: PullRequestNumber, approved: Approved }
 outcomes: { done: nothing }
 steps:
-  - id: ready
-    use: pr.awaitReady
-    in: { issue: input.issue, adopted: input.adopted }
-    with: { within: 14 days }
+  - id: landed
+    use: pr.land
+    in: { pr: input.pr, approved: input.approved }
+    with: { method: squash }
   - return: done
 `;
 
@@ -354,7 +354,7 @@ steps:
         "a molecule never ends its run: it returns, and its caller decides",
       );
       expect(problemsOf(sources, [parks])).toContain(
-        "pr.awaitReady parks, and only an organism parks",
+        "pr.land waits for the flow's trigger to wake it, which only an organism does: park there instead",
       );
       expect(problemsOf(sources, loops.split("---"))).toContain(
         "molecules can't use themselves: @chernabog/recipes/bad.a@0 → @chernabog/recipes/bad.b@0 → @chernabog/recipes/bad.a@0",

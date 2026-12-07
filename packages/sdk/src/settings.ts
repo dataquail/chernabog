@@ -531,7 +531,7 @@ export const durationNamed = (setting: string) =>
   );
 
 // How long a flow document's block waits inside its run at most (ADR 25,
-// decision 11): plan.awaitAnswer for an answer, pr.land holding a merge.
+// decision 11): ci.await for CI, pr.land holding a merge.
 // Well inside the hub's bound on a spoke's phase (four hours by default, ADR
 // 23 decision 4), which the run has already spent some of, so the hub never
 // ends the run failed while it waits. Not a setting: a test shortens it.

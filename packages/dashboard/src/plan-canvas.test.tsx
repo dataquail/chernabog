@@ -89,14 +89,16 @@ describe("the canvas draws a document's plan", () => {
     const markup = canvas(IMPLEMENT);
     const nodes = nodesIn(markup);
 
-    expect(nodes.slice(0, 7)).toEqual([
+    // An adopted draft parks until it is ready, then its CI's loop.
+    expect(nodes.slice(0, 8)).toEqual([
       "claim",
       outcomeNode("claim", "adopted"),
       "ready",
+      outcomeNode("ready", "draft"),
+      "steps[0].on.adopted.steps[0].on.draft.steps[0]",
+      "stillDraft",
+      "steps[0].on.adopted.steps[0].on.draft.steps[0].expired[1]",
       "adoptedCi",
-      "handedOver",
-      "steps[0].on.adopted.steps[3]",
-      "worktree",
     ]);
     expect(nodes).toContain(outcomeNode("agent", "needs-clarification"));
     expect(markup).toContain(">needs-clarification</span>");
@@ -233,7 +235,6 @@ describe("the arrows, worked out by walking the plan", () => {
       edge("steps[3].repeat.steps[5].on.moved.steps[0]", "rounds", "loop"),
       edge("steps[3].repeat.steps[6].on.moved.steps[0]", "rounds", "loop"),
       edge("steps[3].repeat.steps[8].on.moved.steps[0]", "rounds", "loop"),
-      edge("steps[3].repeat.steps[9].on.none.steps[1]", "rounds", "loop"),
       edge("steps[3].repeat.steps[12]", "rounds", "loop"),
       edge("rounds", "rounds", "loop"),
     ]);

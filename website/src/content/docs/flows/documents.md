@@ -178,22 +178,67 @@ A flow's `subject` is what each run works on. It decides what `trigger` gives th
 
 Each block suits only some subjects, and `chernabog recipes blocks` lists them after `suits:`. A flow may use only the blocks that suit its subject: compile refuses any other, naming the subjects it does suit, as in `epic.claim suits a flow on epic, and this is a flow on pull-request`. What a block suits comes from what it needs. A block that needs an epic's number suits only `epic`, whose trigger gives one, and one that needs `trigger.reviewer` suits only `changes-asked`. A block that needs a pull request's number suits `issue` too, since `pr.open` gives one there. A few blocks lean on what only one subject's scope does, such as the `plan.*` blocks on `spec`'s, and say so themselves.
 
-On `changes-asked`, the `author.*` blocks answer the review in the session that wrote the code. `author.session` finds it from the session marker the run that opened the pull request left: on a layer of an epic's stack, that is the task's own session, and on one a person worked on with the agent, theirs, reopened in front of them. `review.askAgain` asks `trigger.reviewer` to review again, not a reviewer from the pool. It comes after `author.waitForCi`, which [waits](#waits) for CI in the run, and reads the review, what changed and the push from the wait's output:
+On `changes-asked`, the `author.*` blocks answer the review in the session that wrote the code. `author.session` finds it from the session marker the run that opened the pull request left: on a layer of an epic's stack, that is the task's own session, and on one a person worked on with the agent, theirs, reopened in front of them. Once the fix is pushed, the organism reads CI once a round with `ci.read` and parks on `awaiting-fix-ci` while it pends, with `ci.settled` as its `until`; red goes back to the author's session through `ci.fix`. On clear, `review.askReviewerAgain` asks `trigger.reviewer` to review again, not a reviewer from the pool:
 
 ```yaml
-- id: again
-  use: review.askAgain
-  in:
-    pr: trigger.pr
-    review: ci.review
-    reviewer: trigger.reviewer
-    summary: ci.summary
-    pushed: ci.pushed
-- end: done
-  summary: again
+- id: ci
+  repeat:
+    state: {}
+    steps:
+      - id: checks
+        use: ci.read
+        in: { pr: trigger.pr, round: round }
+        on:
+          clear:
+            steps:
+              - exit: clear
+          pending:
+            steps:
+              - park: awaiting-fix-ci
+                until: { use: ci.settled, in: { pr: trigger.pr } }
+                within: 2 hours
+                carry: [round, asked.round, scope, author]
+                resume: checks
+                expired:
+                  - id: late
+                    use: pr.handToPerson
+                    in: { pr: trigger.pr }
+                    with: { reason: "CI didn't settle within 2 hours." }
+                  - end: needs-human
+                    reason: late
+          red:
+            as: failing
+            steps:
+              - id: limit
+                use: ci.withinRounds
+                in: { round: round, failedChecks: failing }
+                failure: { CiRoundsSpent: person }
+              - id: tree
+                use: worktree.prepare
+                in: { branch: trigger.branch, base: trigger.base, round: round }
+              - id: fixed
+                use: ci.fix
+                in:
+                  pr: trigger.pr
+                  round: round
+                  failedChecks: failing
+                  worktree: tree
+                  branch: trigger.branch
+                  base: trigger.base
+                  session: author
+                  scope: scope
+              - next: {}
+  on:
+    clear:
+      steps:
+        - id: again
+          use: review.askReviewerAgain
+          in: { pr: trigger.pr, round: asked.round, reviewer: trigger.reviewer }
+        - end: done
+          summary: again
 ```
 
-On `conflict`, `conflict.resolve` merges `trigger.base` into the branch, never by a rebase, and has an agent resolve the conflicts and commit the merge in a session of the run's own. A layer of a stack whose layer below squash- or rebase-merged has that layer recorded as already here first, inside the block, so the merge doesn't bring back what the base has since moved or deleted. Its `session` goes to `conflict.localGate` and `conflict.waitForCi`, so failures go back to the session that resolved the conflict, and it can come to `needs-human` when only a person can settle the conflict:
+On `conflict`, `conflict.resolve` merges `trigger.base` into the branch, never by a rebase, and has an agent resolve the conflicts and commit the merge in a session of the run's own. A layer of a stack whose layer below squash- or rebase-merged has that layer recorded as already here first, inside the block, so the merge doesn't bring back what the base has since moved or deleted. Its `session` goes to the gate and push (`change.check`, or `gate.local` and `branch.push`) and to `ci.fix`, so failures go back to the session that resolved the conflict, and it can come to `needs-human` when only a person can settle the conflict:
 
 ```yaml
 - id: resolved
@@ -212,13 +257,28 @@ On `conflict`, `conflict.resolve` merges `trigger.base` into the branch, never b
 
 `conflict.askApproverAgain` asks the reviewer whose latest decisive review approved the pull request to review again, since they approved the code before the merge, and asks no one otherwise.
 
-On `merged`, `merged.markWatched` records the pull request's `watched` phase, which `pr.mergedRecently` reads, so each merge is watched once. It also comments that the merge is being watched; a merge watched before runs recorded the phase is known by that comment's marker. `merged.awaitCi` waits for push CI on the merge commit and comes to `none`, `green` or `red`, each of which a document must route; CI still pending after `ciTimeout` ends the run needing a person. It [waits](#waits) in the run while CI pends; the recipe parks there instead. `noCiGrace` and `ciTimeout` count from when the watch began. `merged.redBefore` comes to `already-red` when CI was red before the merge too. On red, `merged.fileFollowUp` files a follow-up for `implement`, or for a person when the merged pull request was a follow-up's own fix, as `merged.closesFollowUp` finds:
+On `merged`, `merged.markWatched` records the pull request's `watched` phase, which `pr.mergedRecently` reads, so each merge is watched once. It also comments that the merge is being watched; a merge watched before runs recorded the phase is known by that comment's marker. `merged.watchSince` says when the watch began, and `merged.readCi` reads push CI on the merge commit once, coming to `pending`, `none`, `green` or `red`, each of which a document must route. While CI pends the organism parks on `awaiting-merge-ci`, with `merged.ciSettled` as its `until`; CI still pending after `ciTimeout` ends the run needing a person. `noCiGrace` and `ciTimeout` count from when the watch began. `merged.redBefore` comes to `already-red` when CI was red before the merge too. On red, `merged.fileFollowUp` files a follow-up for `implement`, or for a person when the merged pull request was a follow-up's own fix, as `merged.closesFollowUp` finds:
 
 ```yaml
+- id: since
+  use: merged.watchSince
 - id: ci
-  use: merged.awaitCi
-  in: { pr: trigger.pr, sha: trigger.sha, base: trigger.base }
+  use: merged.readCi
+  in: { pr: trigger.pr, sha: trigger.sha, base: trigger.base, since: since }
   on:
+    pending:
+      steps:
+        - park: awaiting-merge-ci
+          until: { use: merged.ciSettled, in: { sha: trigger.sha, since: since } }
+          within: { setting: ciTimeout, default: 2 hours }
+          carry: [since, trigger.sha]
+          resume: ci
+          expired:
+            - id: late
+              use: merged.stayedPending
+              in: { pr: trigger.pr, sha: trigger.sha, base: trigger.base }
+            - end: needs-human
+              reason: late
     none:
       as: quiet
       steps:
@@ -270,7 +330,7 @@ On `merged`, `merged.markWatched` records the pull request's `watched` phase, wh
           summary: linked
 ```
 
-On `spec`, the `plan.*` blocks plan the work: the `plan` recipe composes them. `plan.draft` has the agent propose the tasks the spec splits into, in a read-only checkout, and checks the plan in code. A plan that fails its checks goes back to the agent with what's wrong, in steps named `fix-plan-<round>-<attempt>`, up to `planRounds` times, and then to a person, all inside the block. It comes to `needs-clarification` when the agent answers with questions. `plan.propose` posts the plan and `plan.awaitAnswer` [waits](#waits) in the run until a person answers. It comes to `approved` or `changes`, each of which a document must route, and nobody answering within `within` goes to a person. Only `approved` gives the `PlanApproved` that `plan.create` takes. `plan.changesAsked` gives the next round what to change, through the `plan.changes` loop state:
+On `spec`, the `plan.*` blocks plan the work: the `plan` recipe composes them. `plan.draft` has the agent propose the tasks the spec splits into, in a read-only checkout, and checks the plan in code. A plan that fails its checks goes back to the agent with what's wrong, in steps named `fix-plan-<round>-<attempt>`, up to `planRounds` times, and then to a person, all inside the block. It comes to `needs-clarification` when the agent answers with questions. `plan.propose` posts the plan and `plan.readAnswer` reads the answer once. It comes to `approved`, `changes` or `pending`, each of which a document must route: on `pending` the organism parks on `proposed`, with `plan.answerSettled` as its `until`, and nobody answering within the park's `within` goes to a person through `plan.unanswered`. Only `approved` gives the `PlanApproved` that `plan.create` takes. `plan.changesAsked` gives the next round what to change, through the `plan.changes` loop state:
 
 ```yaml
 - id: rounds
@@ -295,10 +355,22 @@ On `spec`, the `plan.*` blocks plan the work: the `plan` recipe composes them. `
         use: plan.propose
         in: { issue: trigger.issue, round: round, draft: drafted.draft }
       - id: answer
-        use: plan.awaitAnswer
-        in: { round: round, plan: proposed.plan }
-        with: { within: 14 days }
+        use: plan.readAnswer
+        in: { issue: trigger.issue, round: round }
         on:
+          pending:
+            steps:
+              - park: proposed
+                until: { use: plan.answerSettled, in: { issue: trigger.issue, round: round } }
+                within: 14 days
+                carry: [round, state.changes]
+                resume: answer
+                expired:
+                  - id: unanswered
+                    use: plan.unanswered
+                    in: { issue: trigger.issue }
+                  - end: needs-human
+                    reason: unanswered
           approved:
             as: approval
             steps:
@@ -338,7 +410,7 @@ On `spec`, the `plan.*` blocks plan the work: the `plan` recipe composes them. `
           summary: epic
 ```
 
-What comes after `plan.awaitAnswer` reads the plan from its `approval`, not from `proposed`. `plan.create`, `plan.becomeEpic`, `plan.doneDrafting` and `plan.askClarification` run once, after the repeat's [exits](#leaving-a-loop), so they take no `round`. `rounds.within` bounds the rounds: a sixth is `RoundsSpent`, which the repeat sends to a person. `plan.draft` leaves the checkout to remove, so a way that ends `done` must go through `plan.doneDrafting`. The run claims the spec with `issue.claim`, whose `StepFailed` the recipe has fail the run, as `failure: { StepFailed: fail }` on its step says.
+What comes after `plan.readAnswer` reads the plan from its `approval`, not from `proposed`. `plan.create`, `plan.becomeEpic`, `plan.doneDrafting` and `plan.askClarification` run once, after the repeat's [exits](#leaving-a-loop), so they take no `round`. `rounds.within` bounds the rounds: a sixth is `RoundsSpent`, which the repeat sends to a person. `plan.draft` leaves the checkout to remove, so a way that ends `done` must go through `plan.doneDrafting`. The run claims the spec with `issue.claim`, whose `StepFailed` the recipe has fail the run, as `failure: { StepFailed: fail }` on its step says.
 
 ## A flow a person starts
 
@@ -346,9 +418,9 @@ A flow that a person starts by naming an issue, with `chernabog start <issue>` (
 
 - Only a flow on `issue` can be started. `chernabog recipes blocks` says which subjects can.
 - A document with both `start: true` and a trigger is refused, and so is one with neither.
-- A block that waits for the flow's trigger to wake it, such as `pr.awaitReady`, `pr.land` or `plan.awaitAnswer`, is refused, because nothing would wake it.
+- A block that waits for the flow's trigger to wake it, such as `pr.land`, is refused, because nothing would wake it.
 
-The `hybrid.*` blocks are the [hybrid path](/chernabog/work/flows/#the-hybrid-path), which the `human-initiated` recipe composes. `hybrid.claim` claims the issue for a person's run, and `hybrid.workWithPerson` opens the session with them that `chernabog open-pr` ends. A failure up to then fails the run, or ends it as it is, rather than going to a person, as the recipe's does: those three steps say `StepFailed: fail` and `NeedsHuman: told`. A session the person closes fails the run and keeps the issue in progress for their next start. After the session, `hybrid.localGate` and `hybrid.waitForCi` send their fixes back to the person's session. `hybrid.push` pushes a change to `humanOnlyPaths` too, because the person watched it written. `hybrid.openPullRequest` labels the pull request `hybrid`, so a person merges it:
+The `hybrid.*` blocks are the [hybrid path](/chernabog/work/flows/#the-hybrid-path), which the `human-initiated` recipe composes. `hybrid.claim` claims the issue for a person's run, and `hybrid.workWithPerson` opens the session with them that `chernabog open-pr` ends. A failure up to then fails the run, or ends it as it is, rather than going to a person, as the recipe's does: those three steps say `StepFailed: fail` and `NeedsHuman: told`. A session the person closes fails the run and keeps the issue in progress for their next start. After the session, `hybrid.session` names the person's session, and the gate (`gate.local`), the push (`branch.push`) and `ci.fix` send their fixes back to it; a change to `humanOnlyPaths` is pushed too, because the person watched it written. `hybrid.openPullRequest` labels the pull request `hybrid`, so a person merges it:
 
 ```yaml
 flow: human-initiated
@@ -357,9 +429,11 @@ start: true
 failureContext:
   pr: [opened.number]
 failure:
+  CiRoundsSpent: person
   CiTimedOut: person
   NeedsHuman: person
   NotFound: skip
+  NothingCommitted: person
   PullRequestClosed: person
   PushRejected: person
   Skip: skip
@@ -367,38 +441,76 @@ failure:
 steps:
   - id: claim
     use: hybrid.claim
-    in: { issue: trigger.issue }
     failure: { NeedsHuman: told, StepFailed: fail }
+    in: { issue: trigger.issue }
   - id: worktree
     use: worktree.prepare
     in: { branch: claim.branch, base: claim.base }
     failure: { NeedsHuman: told, StepFailed: fail }
-  - id: session
+  - id: worked
     use: hybrid.workWithPerson
-    in: { issue: trigger.issue, worktree: worktree, base: claim.base }
     failure: { NeedsHuman: told, StepFailed: fail }
+    in: { issue: trigger.issue, worktree: worktree, base: claim.base }
+  - id: session
+    use: hybrid.session
+    in: { issue: trigger.issue }
   - id: gate
-    use: hybrid.localGate
-    in: { issue: trigger.issue, worktree: worktree }
-  - id: push
-    use: hybrid.push
-    in: { worktree: worktree, branch: claim.branch, base: claim.base, committed: session.committed }
-  - id: opened
-    use: hybrid.openPullRequest
-    in: { issue: trigger.issue, finished: session.finished, base: claim.base, pushed: push.pushed }
-  - id: ci
-    use: hybrid.waitForCi
+    use: gate.local
+    in: { worktree: worktree, session: session }
+  - id: pushed
+    use: branch.push
     in:
-      issue: trigger.issue
-      pr: opened.number
       worktree: worktree
       branch: claim.branch
       base: claim.base
-  - id: handed
-    use: hybrid.handOff
-    in: { issue: trigger.issue, pr: opened, finished: session.finished }
-  - end: done
-    summary: handed
+      committed: worked.committed
+      session: session
+  - id: opened
+    use: hybrid.openPullRequest
+    in:
+      issue: trigger.issue
+      finished: worked.finished
+      base: claim.base
+      pushed: pushed.pushed
+  - id: ci
+    repeat:
+      state: {}
+      steps:
+        - id: checks
+          use: ci.await
+          in: { pr: opened.number, round: round }
+          on:
+            clear:
+              steps:
+                - exit: clear
+            red:
+              as: failing
+              steps:
+                - id: limit
+                  use: ci.withinRounds
+                  in: { round: round, failedChecks: failing }
+                - id: tree
+                  use: worktree.prepare
+                  in: { branch: claim.branch, base: claim.base, round: round }
+                - id: fixed
+                  use: ci.fix
+                  in:
+                    pr: opened.number
+                    round: round
+                    failedChecks: failing
+                    worktree: tree
+                    branch: claim.branch
+                    base: claim.base
+                    session: session
+                - next: {}
+    on:
+      clear:
+        steps:
+          - id: handed
+            use: hybrid.handOff
+            in: { issue: trigger.issue, pr: opened, finished: worked.finished }
+          - end: done
+            summary: handed
 ```
 
 ## Your own steps
@@ -564,9 +676,9 @@ A document with problems gets a warning of its own instead. It's only a warning,
 
 ### Waits
 
-A block never parks a document's run where the run would have to be taken up at the block (ADR 25, decision 11). One that waits on CI, on a person's answer to a plan or on a red base branch to turn green waits inside its run, reading again durably, so a restarted process goes on from its last reading, until the wait settles or its time runs out. A wait that runs out ends with what it means, which the document routes: CI still pending after `ciTimeout` is `CiTimedOut`, nobody answering a plan within `within` goes to a person, and a base still red after `mergeHoldTimeout` (or `ciTimeout`) is `MergeRefused`. These are `ci.waitPreparing`, `ci.waitAndFix`, `author.waitForCi`, `conflict.waitForCi`, `merged.awaitCi`, `plan.awaitAnswer` and `pr.land`. `plan.awaitAnswer` and `pr.land` wait in their run only for now. The review and re-review organisms land through `pr.landing` instead, whose atoms (`pr.ships`, `pr.waitingOnLayer`, `pr.baseRed`, `pr.merge`) each say what they found and wait for nothing. Each organism parks on `merge-held` itself while the base is red, with `pr.baseSettled` as its `until`, for as long as the team's `mergeHoldTimeout`, or its `ciTimeout` when it sets none, and on `merge-pending` while the pull request's own checks are still running (`pr.merge`'s `pending`), with `ci.settled` as its `until`. Either way, the run that takes it up lands it again from the start, so `pr.ships` and every check of the merge run again. Only the persona that parked takes a park up while its wait lasts, by its login, which the park records. The address-review organism reads CI once a round (`ci.read`) and parks on `awaiting-fix-ci` while it pends, with `ci.settled` as its `until`, as the implement organism does; the plan organism will park on its answer.
+A block never parks a document's run where the run would have to be taken up at the block (ADR 25, decision 11). The few that still wait on CI or on a red base branch to turn green wait inside their run, reading again durably, so a restarted process goes on from its last reading, until the wait settles or its time runs out. A wait that runs out ends with what it means, which the document routes: CI still pending after `ciTimeout` is `CiTimedOut`, and a base still red after `mergeHoldTimeout` (or `ciTimeout`) is `MergeRefused`. These are `ci.await`, `ci.waitAndFix` and `pr.land`. The blocks that waited in their run where an organism now parks (`author.waitForCi`, `conflict.waitForCi`, `hybrid.waitForCi`, `ci.waitPreparing`, `merged.awaitCi`, `plan.awaitAnswer`, `pr.awaitReady` and `epic.park`) are gone (#825), and so are the review loop's own gate and push blocks (`author.` and `conflict.localGate` and `push`), which `gate.local` and `branch.push` replace. `hybrid.localGate` and `hybrid.push` stay: the human-initiated organism uses them, since they send a failing gate back to the person's session and say a branch with nothing on it had nothing committed before `open-pr`. The review and re-review organisms land through `pr.landing` instead, whose atoms (`pr.ships`, `pr.waitingOnLayer`, `pr.baseRed`, `pr.merge`) each say what they found and wait for nothing. Each organism parks on `merge-held` itself while the base is red, with `pr.baseSettled` as its `until`, for as long as the team's `mergeHoldTimeout`, or its `ciTimeout` when it sets none, and on `merge-pending` while the pull request's own checks are still running (`pr.merge`'s `pending`), with `ci.settled` as its `until`. Either way, the run that takes it up lands it again from the start, so `pr.ships` and every check of the merge run again. Only the persona that parked takes a park up while its wait lasts, by its login, which the park records. The address-review organism reads CI once a round (`ci.read`) and parks on `awaiting-fix-ci` while it pends, with `ci.settled` as its `until`, as the implement organism does, and the resolve-conflicts organism on `awaiting-conflict-ci`. The plan organism parks on `proposed` for a person's answer, the post-merge organism on `awaiting-merge-ci`, the implement organism on `awaiting-ready` for an adopted draft, and the epic organism on `waiting` between rounds.
 
-A wait that should end the run while it lasts is the organism's own [park](#an-organisms-park), as the implement organism's on CI is. `pr.awaitReady` and `epic.park` still end the run where they wait; a run that takes the item up runs the document from its start, and the block reads the wait from its record.
+A wait that should end the run while it lasts is the organism's own [park](#an-organisms-park), as the implement organism's on CI is.
 
 `if` runs a step only when a boolean output is true. The step's output is then optional, and `first` joins it with what stands in for it. `first: [landed, carried]` is the first of those that ran.
 

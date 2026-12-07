@@ -1240,58 +1240,6 @@ export const epicBlocks = {
     contributes: {},
   }),
 
-  // Parks until a layer changes, or a day passes, for what changes no layer: a
-  // person's task closed, say. It first records the epic's waiting record,
-  // with the round's progress and the run's state, as the recipe does
-  // (Epic.park), which Epic.queued offers the epic again by.
-  "epic.park": defineAtom({
-    name: "epic.park",
-    fixed: ["lookAgainAfter"],
-    about: "Parks the run until a layer changes, or `lookAgainAfter` passes.",
-    inputKinds: {
-      round: "the round",
-      lookAgainAfter: 'how long: "1 day"',
-      epic: "EpicNumber",
-      progress: "from epic.progress",
-      tasks: "the epic.tasks state",
-      stack: "the stack.upkeep state",
-    },
-    outputKinds: "which came first",
-    outcomeKinds: {},
-    inputs: {
-      round: "required",
-      lookAgainAfter: "required",
-      epic: "required",
-      progress: "required",
-      tasks: "optional",
-      stack: "optional",
-    },
-    run: (input: {
-      readonly round: number;
-      readonly lookAgainAfter: "1 day";
-      readonly epic: EpicNumber;
-      readonly progress: Epic.Progress;
-      readonly tasks?: TaskState;
-      readonly stack?: Upkeep;
-    }) =>
-      Epic.park(
-        input.epic,
-        input.round,
-        waitingOf(
-          input.progress,
-          Option.fromUndefinedOr(input.tasks),
-          Option.fromUndefinedOr(input.stack),
-        ),
-        input.lookAgainAfter,
-      ),
-    raises: ["NeedsHuman", "Skip", "StepFailed"],
-    outcomes: {},
-    mustRoute: [],
-    waits: true,
-    records: [{ item: "epic", phase: PHASES.epic.waiting }],
-    contributes: {},
-  }),
-
   "epic.recordWaiting": defineAtom({
     name: "epic.recordWaiting",
     about:

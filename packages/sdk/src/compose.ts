@@ -34,6 +34,7 @@ import {
   laneScopes,
   loopStates,
   parkingSubjects,
+  replacing,
   sourceDescriptions,
   sources,
   startOf,
@@ -612,7 +613,7 @@ const byNearness = Order.combine(
 
 // At most three of the names nearest to one that isn't among them, a long
 // list burying the answer: those a few edits away; failing those, the same
-// last segment under another prefix (conflict.localGate for review.localGate);
+// last segment under another prefix (conflict.resolve for review.resolve);
 // failing those, the names of its prefix when there are no more than three
 // (gate.local for gate.lint).
 const nearest = (name: string, names: ReadonlyArray<string>) => {
@@ -855,7 +856,10 @@ const unknownUse = (use: string, library: Library) => {
   );
 
   if (!namesMolecule(use)) {
-    return `no block named ${use}; ${all}`;
+    return Option.match(replacing(use), {
+      onNone: () => `no block named ${use}; ${all}`,
+      onSome: (instead) => `${use} is retired, since no block waits in a run: use ${instead}`,
+    });
   }
 
   return Option.match(parseReference(use), {
@@ -3664,11 +3668,15 @@ export const checkMolecule = (
 
       // A park ends the run, which is the organism's to decide: a block that
       // waits for the flow's trigger to wake it is the organism's too.
-      const parks = (use: UseStep) =>
+      const waitsForWake = (use: UseStep) =>
         Option.exists(blockNamed(library, use.use), (block) => "wakes" in block.contributes);
 
-      if (isUse(step) && parks(step)) {
-        say(checking, `${at}.use`, `${step.use} parks, and only an organism parks`);
+      if (isUse(step) && waitsForWake(step)) {
+        say(
+          checking,
+          `${at}.use`,
+          `${step.use} waits for the flow's trigger to wake it, which only an organism does: park there instead`,
+        );
       }
 
       checkMoleculeFailures(checking, step, at);
@@ -3743,11 +3751,11 @@ A flow a person starts says start: true and has no trigger: nothing finds its wo
 
 Add if: <step.field>, a boolean output, to run a step only sometimes. Its output is then optional, and { id: x, first: [maybeRan, standIn] } gives the first that ran.
 
-A block whose listing says parks ends the run while it waits, and a later run takes the wait up there, from what the item's record says and GitHub: a step after it may read only the trigger, that block's output and the steps after it, never a step's from before it.
+A park step (below) ends the run while it waits, and a later run takes the wait up at its resume, from what the item's record says and GitHub: a step from there on may read only the trigger, what the park carried and the steps after resume, never another step's from before it. No block parks of itself: an organism's park step does.
 
 { id: rounds, repeat: { state: { <name>: <a loop state> }, steps: [...] } } loops: its steps have round and state.<name>, and { next: { <name>: <reference> } } starts the next round with that state changed. Some way must end or leave the loop, and every way round must wait or change something, and pass a block whose listing says limits rounds, with its round wired to round (rounds.within, with: { most: 5 }). { exit: <name>, with: { <field>: <reference> } } leaves the repeat, and the repeat's on: { <name>: { as: <name>, steps: [...] } } routes it, after the loop, with no round; an exit it doesn't route goes on past it.
 
-{ park: <phase>, until: { use: <an atom such as ci.settled>, in: { <input>: <carried reference> } }, within: 1 day, carry: [<reference>, ...], resume: <step id>, expired: [...] } ends the run, in an organism, recording <phase> on its item, with the flow and the park and what it carries (ids and scalars, never a worktree). The flow's trigger offers the item again once until says it settled, and a run takes the claim again and starts at resume, a step at or before the one leading to the park in its sequence, one around it, or its repeat's round (carry round then), with no forEach before it, and only what was carried of the steps before it: compile names any read from there on of something not carried. within is a duration, or { setting: <a duration setting of a block the flow uses>, default: <a duration> }, which waits as long as the team sets it, else the default. Past within from the first park on the phase, the run records <phase>-expired and runs expired instead, which must end. One park per phase, a phase of its own that no block parks on; never in a repeat within a repeat; only a flow on an issue, a pull request or the changes a review asks for parks yet.
+{ park: <phase>, until: { use: <an atom such as ci.settled>, in: { <input>: <carried reference> } }, within: 1 day, carry: [<reference>, ...], resume: <step id>, expired: [...] } ends the run, in an organism, recording <phase> on its item, with the flow and the park and what it carries (ids and scalars, never a worktree). The flow's trigger offers the item again once until says it settled, and a run takes the claim again and starts at resume, a step at or before the one leading to the park in its sequence, one around it, or its repeat's round (carry round then), with no forEach before it, and only what was carried of the steps before it: compile names any read from there on of something not carried. within is a duration, or { setting: <a duration setting of a block the flow uses>, default: <a duration> }, which waits as long as the team sets it, else the default. Past within from the first park on the phase, the run records <phase>-expired and runs expired instead, which must end. One park per phase, a phase of its own that no block parks on; never in a repeat within a repeat; only a flow on ${PARKING_SUBJECTS.join(", ")} parks.
 
 { id: x, forEach: <list>, as: item, scope: <a lane scope>, atOnce: <number output>, steps: [...] } runs its steps once per item, beside each other; blocks there wire lane.
 

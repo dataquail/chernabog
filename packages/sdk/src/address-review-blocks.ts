@@ -4,14 +4,7 @@
 // and asking the reviewer again. A run owns the pull request throughout, by
 // its subject, so resolve-conflicts doesn't merge into the branch under it.
 
-import {
-  activity,
-  GitHub,
-  NeedsHuman,
-  NothingCommitted,
-  reportAs,
-  type WorkItem,
-} from "@chernabog/core";
+import { activity, GitHub, reportAs, type WorkItem } from "@chernabog/core";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -22,9 +15,8 @@ import {
   defineAtom,
   defineSource,
   type FailureContext,
-  onBase,
   PullRequestNumber,
-  Pushed,
+  type Pushed,
   StepScope,
   ToPerson,
   WorktreePath,
@@ -43,28 +35,6 @@ export type ChangesAsked = { readonly review: Review.ReviewResult; readonly roun
 
 // The session that wrote the pull request's code, which answers its review.
 export type AuthorSession = Implement.AuthorSession & { readonly withPerson: boolean };
-
-// An author who committed nothing is told so in the words the recipe uses.
-const committedNothing = <A, E, R>(effect: Effect.Effect<A, E | NothingCommitted, R>) =>
-  effect.pipe(
-    Effect.catchIf(
-      (error): error is NothingCommitted => error instanceof NothingCommitted,
-      (nothing) =>
-        Effect.fail(
-          new NeedsHuman({ reason: `the author agent committed nothing on ${nothing.branch}` }),
-        ),
-    ),
-  );
-
-// Waits for CI on the fix pushed for review `round` inside the run, fixing
-// red in the author's session.
-const waitForFix = (
-  pullRequest: number,
-  worktree: string,
-  target: Implement.CiBranch,
-  round: number,
-) =>
-  committedNothing(Implement.waitForCi(pullRequest, worktree, target, { id: `review-${round}` }));
 
 // The author's reasons for not addressing a review, from author.consider's decline.
 export type Dispute = { readonly reasons: string };
@@ -241,7 +211,7 @@ export const addressReviewBlocks = {
       "needs-clarification":
         "an object: with as: questions, questions.reason is the agent's questions, for pr.handToPerson",
     },
-    before: ["author.checkChanged", "gate.local", "branch.push", "author.localGate", "author.push"],
+    before: ["author.checkChanged", "gate.local", "branch.push"],
     inputs: { pr: "required", review: "required", session: "required" },
     run: (input: {
       readonly pr: PullRequestNumber;
@@ -296,136 +266,6 @@ export const addressReviewBlocks = {
     outcomes: {},
     mustRoute: [],
     contributes: {},
-  }),
-
-  // The author's own gate and push, which sdk 0.15.0 shipped: kept beside
-  // gate.local and branch.push, which now take the author's session, until
-  // the SDK's next major (ADR 25, decision 8).
-  "author.localGate": defineAtom({
-    name: "author.localGate",
-    about:
-      "Deprecated, until the SDK's next major: use gate.local, or change.check, with author.session's session and review.scope's scope, which name the same steps. Runs the repo's local gate in the author's worktree, resuming the author's session to fix a failure, up to localGateRounds. Its steps carry the review's round: local-gate-1#review-2.",
-    inputKinds: {
-      pr: "PullRequestNumber",
-      review: "the review, from review.changesAsked",
-      worktree: "WorktreePath: from author.worktree",
-      session: "the author's session, from author.session",
-    },
-    outputKinds: "nothing",
-    outcomeKinds: {},
-    before: ["author.push"],
-    inputs: { pr: "required", review: "required", worktree: "required", session: "required" },
-    run: (input: {
-      readonly pr: PullRequestNumber;
-      readonly review: ChangesAsked;
-      readonly worktree: WorktreePath;
-      readonly session: AuthorSession;
-    }) =>
-      Implement.localGate(input.worktree, {
-        id: `review-${input.review.round}`,
-        session: input.session,
-        pullRequest: input.pr,
-      }),
-    raises: ["NeedsHuman", "Skip", "StepFailed"],
-    outcomes: {},
-    mustRoute: [],
-    contributes: { settings: Settings.LocalGate.fields },
-  }),
-
-  "author.push": defineAtom({
-    name: "author.push",
-    about:
-      "Deprecated, until the SDK's next major: use branch.push, or change.check, with author.session's session and review.scope's scope, which name the same step. Pushes the author's fix to the pull request's branch. A layer of a stack is checked against the layer below, so only its own commits count. Only a fix made in front of a person may touch humanOnlyPaths; on any other it goes to a person.",
-    inputKinds: {
-      worktree: "WorktreePath: from author.worktree",
-      branch: "BranchName: the pull request's, trigger.branch",
-      base: "Option<BaseBranch>: the pull request's, trigger.base",
-      review: "the review, from review.changesAsked",
-      session: "the author's session, from author.session",
-      committed: "Committed: from author.address",
-    },
-    outputKinds: { pushed: "Pushed: proof for review.askAgain" },
-    outcomeKinds: {},
-    before: ["author.waitForCi", "review.askAgain"],
-    inputs: {
-      worktree: "required",
-      branch: "required",
-      base: "required",
-      review: "required",
-      session: "required",
-      committed: "required",
-    },
-    run: (input: {
-      readonly worktree: WorktreePath;
-      readonly branch: BranchName;
-      readonly base: Option.Option<BaseBranch>;
-      readonly review: ChangesAsked;
-      readonly session: AuthorSession;
-      readonly committed: Committed;
-    }) =>
-      committedNothing(
-        Implement.push(`push-review-${input.review.round}`, input.worktree, input.branch, {
-          ...onBase(input.base),
-          withPerson: input.session.withPerson,
-        }),
-      ).pipe(Effect.as({ pushed: new Pushed({}) })),
-    raises: ["NeedsHuman", "PushRejected", "Skip", "StepFailed"],
-    outcomes: {},
-    mustRoute: [],
-    contributes: { settings: { ...Settings.Base.fields, ...Settings.Rules.fields } },
-  }),
-
-  "author.waitForCi": defineAtom({
-    name: "author.waitForCi",
-    about:
-      "Waits for CI on the pushed fix, resuming the author's session to fix red, up to ciRounds. Its steps carry the review's round. It waits inside the run and never parks; CI that stays pending past ciTimeout raises CiTimedOut. Its output, the review, what changed and that the fix was pushed, is what the steps after it read.",
-    inputKinds: {
-      pr: "PullRequestNumber",
-      worktree: "WorktreePath: from author.worktree",
-      branch: "BranchName: the pull request's, trigger.branch",
-      base: "Option<BaseBranch>: the pull request's, trigger.base",
-      review: "the review, from review.changesAsked",
-      session: "the author's session, from author.session",
-      summary: "what changed, from author.address",
-      pushed: "Pushed: from branch.push, as change.check gives it",
-    },
-    outputKinds: {
-      review: "the review, for review.askAgain",
-      summary: "what changed, for review.askAgain",
-      pushed: "Pushed: proof for review.askAgain",
-    },
-    outcomeKinds: {},
-    before: ["review.askAgain"],
-    inputs: {
-      pr: "required",
-      worktree: "required",
-      branch: "required",
-      base: "required",
-      review: "required",
-      session: "required",
-      summary: "required",
-      pushed: "required",
-    },
-    run: (input: {
-      readonly pr: PullRequestNumber;
-      readonly worktree: WorktreePath;
-      readonly branch: BranchName;
-      readonly base: Option.Option<BaseBranch>;
-      readonly review: ChangesAsked;
-      readonly session: AuthorSession;
-      readonly summary: string;
-      readonly pushed: Pushed;
-    }) =>
-      waitForFix(
-        input.pr,
-        input.worktree,
-        { ...input.session, branch: input.branch, ...onBase(input.base) },
-        input.review.round,
-      ).pipe(Effect.as({ review: input.review, summary: input.summary, pushed: input.pushed })),
-    raises: ["CiTimedOut", "NeedsHuman", "PushRejected", "Skip", "StepFailed"],
-    outcomes: {},
-    mustRoute: [],
-    contributes: { settings: Settings.Ci.fields },
   }),
 
   // review.askAgain in two, for an organism that parks on its fix's CI (ADR

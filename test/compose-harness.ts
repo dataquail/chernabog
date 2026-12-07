@@ -41,17 +41,78 @@ steps:
         as: adopted
         steps:
           - id: ready
-            use: pr.awaitReady
-            in: { issue: trigger.issue, adopted: adopted }
-            with: { within: 14 days }
+            use: pr.readDraft
+            in: { adopted: adopted }
+            on:
+              draft:
+                steps:
+                  - park: awaiting-ready
+                    until: { use: pr.markedReady, in: { pr: adopted.number } }
+                    within: 14 days
+                    carry: [adopted, claim.branch, claim.base]
+                    resume: ready
+                    expired:
+                      - id: stillDraft
+                        use: pr.stillDraft
+                        in: { issue: trigger.issue, pr: adopted.number }
+                      - end: needs-human
+                        reason: stillDraft
           - id: adoptedCi
-            use: ci.waitPreparing
-            in: { adopted: adopted, branch: claim.branch, base: claim.base }
-          - id: handedOver
-            use: issue.handOffAdopted
-            in: { issue: trigger.issue, adopted: adoptedCi.adopted, branch: adoptedCi.branch }
-          - end: done
-            summary: handedOver
+            repeat:
+              state: {}
+              steps:
+                - id: adoptedChecks
+                  use: ci.read
+                  in: { pr: adopted.number, round: round }
+                  on:
+                    clear:
+                      steps:
+                        - exit: clear
+                    pending:
+                      steps:
+                        - park: awaiting-adopted-ci
+                          until: { use: ci.settled, in: { pr: adopted.number } }
+                          within: 2 hours
+                          carry: [round, adopted.number, claim.branch, claim.base]
+                          resume: adoptedChecks
+                          expired:
+                            - id: adoptedLate
+                              use: pr.handToPerson
+                              in: { pr: adopted.number }
+                              with: { reason: "CI didn't settle within 2 hours." }
+                            - end: needs-human
+                              reason: adoptedLate
+                    red:
+                      as: adoptedFailing
+                      steps:
+                        - id: adoptedLimit
+                          use: ci.withinRounds
+                          in: { round: round, failedChecks: adoptedFailing }
+                          failure: { CiRoundsSpent: person }
+                        - id: adoptedTree
+                          use: worktree.prepare
+                          in: { branch: claim.branch, base: claim.base, round: round }
+                        - id: adoptedFixed
+                          use: ci.fix
+                          in:
+                            pr: adopted.number
+                            round: round
+                            failedChecks: adoptedFailing
+                            worktree: adoptedTree
+                            branch: claim.branch
+                            base: claim.base
+                        - next: {}
+            on:
+              clear:
+                steps:
+                  - id: adoptedRead
+                    use: pr.read
+                    in: { pr: adopted.number }
+                  - id: handedOver
+                    use: issue.handOffAdopted
+                    in: { issue: trigger.issue, adopted: adoptedRead, branch: claim.branch }
+                  - end: done
+                    summary: handedOver
   - id: worktree
     use: worktree.prepare
     in: { branch: claim.branch, base: claim.base }
@@ -291,7 +352,6 @@ concurrency: 1
 trigger:
   - use: review.changesRequested
 failure:
-  CiTimedOut: person
   NeedsHuman: person
   NotFound: skip
   NothingCommitted: person
@@ -361,27 +421,64 @@ steps:
       committed: addressed.committed
       session: author
       scope: scope
+  - id: said
+    use: review.sayAddressed
+    in: { pr: trigger.pr, round: asked.round, summary: addressed.summary, pushed: pushed.pushed }
   - id: ci
-    use: author.waitForCi
-    in:
-      pr: trigger.pr
-      worktree: worktree
-      branch: trigger.branch
-      base: trigger.base
-      review: asked
-      session: author
-      summary: addressed.summary
-      pushed: pushed.pushed
-  - id: again
-    use: review.askAgain
-    in:
-      pr: trigger.pr
-      review: ci.review
-      reviewer: trigger.reviewer
-      summary: ci.summary
-      pushed: ci.pushed
-  - end: done
-    summary: again
+    repeat:
+      state: {}
+      steps:
+        - id: checks
+          use: ci.read
+          in: { pr: trigger.pr, round: round }
+          on:
+            clear:
+              steps:
+                - exit: clear
+            pending:
+              steps:
+                - park: awaiting-fix-ci
+                  until: { use: ci.settled, in: { pr: trigger.pr } }
+                  within: 2 hours
+                  carry: [round, asked.round, scope, author]
+                  resume: checks
+                  expired:
+                    - id: late
+                      use: pr.handToPerson
+                      in: { pr: trigger.pr }
+                      with: { reason: "CI didn't settle within 2 hours." }
+                    - end: needs-human
+                      reason: late
+            red:
+              as: failing
+              steps:
+                - id: limit
+                  use: ci.withinRounds
+                  in: { round: round, failedChecks: failing }
+                  failure: { CiRoundsSpent: person }
+                - id: tree
+                  use: worktree.prepare
+                  in: { branch: trigger.branch, base: trigger.base, round: round }
+                - id: fixed
+                  use: ci.fix
+                  in:
+                    pr: trigger.pr
+                    round: round
+                    failedChecks: failing
+                    worktree: tree
+                    branch: trigger.branch
+                    base: trigger.base
+                    session: author
+                    scope: scope
+                - next: {}
+    on:
+      clear:
+        steps:
+          - id: again
+            use: review.askReviewerAgain
+            in: { pr: trigger.pr, round: asked.round, reviewer: trigger.reviewer }
+          - end: done
+            summary: again
 `;
 
 export const RESOLVE_CONFLICTS_DOCUMENT = `
@@ -392,8 +489,8 @@ concurrency: 1
 trigger:
   - use: pr.conflicting
 failure:
-  CiTimedOut: person
   NeedsHuman: person
+  NothingCommitted: person
   PullRequestClosed: skip
   PushRejected: person
   Skip: skip
@@ -415,33 +512,84 @@ steps:
             in: { pr: trigger.pr, reason: stuck.reason }
           - end: needs-human
             reason: handed
+  - id: scope
+    use: conflict.scope
   - id: gate
-    use: conflict.localGate
-    in: { pr: trigger.pr, worktree: worktree, session: resolved.session }
+    use: gate.local
+    in: { worktree: worktree, session: resolved.session, scope: scope, pr: trigger.pr }
   - id: pushed
-    use: conflict.push
+    use: branch.push
     in:
       worktree: worktree
       branch: trigger.branch
-      base: trigger.base
+      base: trigger.checkedAgainst
       committed: resolved.committed
+      session: resolved.session
+      scope: scope
   - id: said
     use: conflict.report
     in: { pr: trigger.pr, base: trigger.base, summary: resolved.summary, pushed: pushed.pushed }
+  - id: over
+    use: conflict.reviewPhase
+    in: { pr: trigger.pr }
   - id: ci
-    use: conflict.waitForCi
-    in:
-      pr: trigger.pr
-      worktree: worktree
-      branch: trigger.branch
-      base: trigger.base
-      session: resolved.session
-      pushed: pushed.pushed
-  - id: again
-    use: conflict.askApproverAgain
-    in: { pr: trigger.pr, base: trigger.base, pushed: ci.pushed }
-  - end: done
-    summary: again
+    repeat:
+      state: {}
+      steps:
+        - id: checks
+          use: ci.read
+          in: { pr: trigger.pr, round: round }
+          on:
+            clear:
+              steps:
+                - exit: clear
+            pending:
+              steps:
+                - park: awaiting-conflict-ci
+                  until: { use: ci.settled, in: { pr: trigger.pr } }
+                  within: { setting: ciTimeout, default: 2 hours }
+                  carry: [round, resolved.session, scope, over, pushed.pushed]
+                  resume: checks
+                  expired:
+                    - id: late
+                      use: pr.handToPerson
+                      in: { pr: trigger.pr }
+                      with: { reason: "CI on the merge didn't settle within the team's ciTimeout." }
+                    - end: needs-human
+                      reason: late
+            red:
+              as: failing
+              steps:
+                - id: limit
+                  use: ci.withinRounds
+                  in: { round: round, failedChecks: failing }
+                  failure: { CiRoundsSpent: person }
+                - id: tree
+                  use: worktree.prepare
+                  in: { branch: trigger.branch, base: trigger.checkedAgainst, round: round }
+                - id: fixed
+                  use: ci.fix
+                  in:
+                    pr: trigger.pr
+                    round: round
+                    failedChecks: failing
+                    worktree: tree
+                    branch: trigger.branch
+                    base: trigger.checkedAgainst
+                    session: resolved.session
+                    scope: scope
+                - next: {}
+    on:
+      clear:
+        steps:
+          - id: restored
+            use: conflict.restoreReview
+            in: { pr: trigger.pr, over: over }
+          - id: again
+            use: conflict.askApproverAgain
+            in: { pr: trigger.pr, base: trigger.base, pushed: pushed.pushed }
+          - end: done
+            summary: again
 `;
 
 export const POST_MERGE_DOCUMENT = `
@@ -455,10 +603,25 @@ steps:
   - id: watching
     use: merged.markWatched
     in: { pr: trigger.pr, sha: trigger.sha, base: trigger.base }
+  - id: since
+    use: merged.watchSince
   - id: ci
-    use: merged.awaitCi
-    in: { pr: trigger.pr, sha: trigger.sha, base: trigger.base }
+    use: merged.readCi
+    in: { pr: trigger.pr, sha: trigger.sha, base: trigger.base, since: since }
     on:
+      pending:
+        steps:
+          - park: awaiting-merge-ci
+            until: { use: merged.ciSettled, in: { sha: trigger.sha, since: since } }
+            within: { setting: ciTimeout, default: 2 hours }
+            carry: [since, trigger.sha]
+            resume: ci
+            expired:
+              - id: late
+                use: merged.stayedPending
+                in: { pr: trigger.pr, sha: trigger.sha, base: trigger.base }
+              - end: needs-human
+                reason: late
       none:
         as: quiet
         steps:
@@ -514,20 +677,44 @@ steps:
 // trigger. Until the session with the person ends, a failure fails the run or
 // stops it as it is, as the recipe's does; after it, one goes to a person.
 export const HUMAN_INITIATED_DOCUMENT = `
+# The human-initiated organism (ADR 25): what a team tunes. The hybrid path:
+# \`chernabog start <issue>\` hands an issue over, and a person plans and
+# implements it with the agent in a session in front of them. \`chernabog
+# open-pr\`, run from that session, ends it; then the local gate checks the
+# change and a push sends it, in the person's session, so a gate fix goes
+# back to them and the change may touch humanOnlyPaths.
+# It opens the pull request (labelled hybrid), waits for CI, sending red back
+# to the person's session for a few rounds, and asks a reviewer from the
+# pool. review, address-review and re-review take it from there, and a
+# person merges.
+#
+# A person starts each run, so nothing would take a park up: the run waits
+# for CI in itself, each round as long as the team's ciTimeout, but all its
+# rounds together never past an hour from the pull request's opening
+# (ci.deadline), well inside a spoke's phase bound, and then goes to a
+# person. It has no trigger, so nothing starts it on a schedule. It is a
+# recipe: a repo copies it into .chernabog/documents/ and compiles it.
 flow: human-initiated
 subject: issue
 start: true
 failureContext:
   pr: [opened.number]
+# What each error the steps raise means for this flow (ADR 25, decision 2):
+# anything that stops it goes to a person, unless the issue is gone.
 failure:
+  CiRoundsSpent: person
   CiTimedOut: person
   NeedsHuman: person
   NotFound: skip
+  NothingCommitted: person
   PullRequestClosed: person
   PushRejected: person
   Skip: skip
   StepFailed: person
 steps:
+  # A run that can't claim the issue, or that the person's session ends
+  # before open-pr, tells them so and lets the claim go: chernabog start on
+  # the issue again picks the session back up.
   - id: claim
     use: hybrid.claim
     failure: { NeedsHuman: told, StepFailed: fail }
@@ -536,40 +723,77 @@ steps:
     use: worktree.prepare
     in: { branch: claim.branch, base: claim.base }
     failure: { NeedsHuman: told, StepFailed: fail }
-  - id: session
+  - id: worked
     use: hybrid.workWithPerson
     failure: { NeedsHuman: told, StepFailed: fail }
     in: { issue: trigger.issue, worktree: worktree, base: claim.base }
+  - id: session
+    use: hybrid.session
+    in: { issue: trigger.issue }
+  # The local gate, in the person's session, then the push, which tells a
+  # person a branch with nothing committed before open-pr in those words.
   - id: gate
     use: hybrid.localGate
     in: { issue: trigger.issue, worktree: worktree }
-  - id: push
+  - id: checked
     use: hybrid.push
     in:
       worktree: worktree
       branch: claim.branch
       base: claim.base
-      committed: session.committed
+      committed: worked.committed
   - id: opened
     use: hybrid.openPullRequest
     in:
       issue: trigger.issue
-      finished: session.finished
+      finished: worked.finished
       base: claim.base
-      pushed: push.pushed
+      pushed: checked.pushed
+  # The time its rounds of CI stop waiting, together.
+  - id: ciDue
+    use: ci.deadline
+  # Each round waits for CI in the run, until ciDue at the latest; red goes
+  # back to the person's session, in a worktree made again for the fix,
+  # until red has had every round the settings allow, which goes to a person.
   - id: ci
-    use: hybrid.waitForCi
-    in:
-      issue: trigger.issue
-      pr: opened.number
-      worktree: worktree
-      branch: claim.branch
-      base: claim.base
-  - id: handed
-    use: hybrid.handOff
-    in: { issue: trigger.issue, pr: opened, finished: session.finished }
-  - end: done
-    summary: handed
+    repeat:
+      state: {}
+      steps:
+        - id: checks
+          use: ci.await
+          in: { pr: opened.number, round: round, until: ciDue.at }
+          on:
+            clear:
+              steps:
+                - exit: clear
+            red:
+              as: failing
+              steps:
+                - id: limit
+                  use: ci.withinRounds
+                  in: { round: round, failedChecks: failing }
+                - id: tree
+                  use: worktree.prepare
+                  in: { branch: claim.branch, base: claim.base, round: round }
+                - id: fixed
+                  use: ci.fix
+                  in:
+                    pr: opened.number
+                    round: round
+                    failedChecks: failing
+                    worktree: tree
+                    branch: claim.branch
+                    base: claim.base
+                    session: session
+                - next: {}
+    on:
+      clear:
+        steps:
+          - id: handed
+            use: hybrid.handOff
+            in: { issue: trigger.issue, pr: opened, finished: worked.finished }
+          - end: done
+            summary: handed
 `;
 
 // Drafts a plan, checks it and posts it, and parks until a person answers:
@@ -613,10 +837,22 @@ steps:
           use: plan.propose
           in: { issue: trigger.issue, round: round, draft: drafted.draft }
         - id: answer
-          use: plan.awaitAnswer
-          in: { round: round, plan: proposed.plan }
-          with: { within: 14 days }
+          use: plan.readAnswer
+          in: { issue: trigger.issue, round: round }
           on:
+            pending:
+              steps:
+                - park: proposed
+                  until: { use: plan.answerSettled, in: { issue: trigger.issue, round: round } }
+                  within: 14 days
+                  carry: [round]
+                  resume: answer
+                  expired:
+                    - id: unanswered
+                      use: plan.unanswered
+                      in: { issue: trigger.issue }
+                    - end: needs-human
+                      reason: unanswered
             approved:
               as: approval
               steps:
@@ -745,8 +981,8 @@ steps:
             none:
               as: waiting
               steps:
-                - id: parked
-                  use: epic.park
+                - id: kept
+                  use: epic.recordWaiting
                   in:
                     {
                       round: round,
@@ -755,8 +991,17 @@ steps:
                       tasks: waiting,
                       stack: latest.stack,
                     }
-                  with: { lookAgainAfter: 1 day }
-                - next: { tasks: waiting, stack: latest.stack }
+                - park: waiting
+                  until: { use: epic.waitSettled, in: { epic: trigger.epic } }
+                  within: { setting: waitWithin, default: 30 days }
+                  carry: [ships.value, howMany.value]
+                  resume: rounds
+                  expired:
+                    - id: tooLong
+                      use: epic.waitedTooLong
+                      in: { epic: trigger.epic }
+                    - end: needs-human
+                      reason: tooLong
         - id: started
           forEach: ready.starts
           as: task
@@ -819,7 +1064,13 @@ steps:
             - id: done
               use: issue.handOff
               failure: { NeedsHuman: person, StepFailed: person }
-              in: { issue: task.issue, pr: published.pr, summary: agent.outcome.summary, lane: task.lane }
+              in:
+                {
+                  issue: task.issue,
+                  pr: published.pr,
+                  summary: agent.outcome.summary,
+                  lane: task.lane,
+                }
         - id: recorded
           use: epic.recordEndings
           in: { tasks: ready.started, endings: started }

@@ -109,8 +109,8 @@ describe("the catalogue's phases", () => {
       { item: "pull-request", phase: "watched" },
     ]);
 
-    // It waits for push CI in its run.
-    expect(blockNamed("merged.awaitCi")?.records).toEqual([]);
+    // It reads push CI once; the organism's park records the wait.
+    expect(blockNamed("merged.readCi")?.records).toEqual([]);
 
     expect(blockNamed("worktree.prepare")?.records).toEqual([]);
   });
@@ -164,13 +164,9 @@ describe("the catalogue's phases", () => {
     expect(sourceNamed("issues.queued")?.reads).toEqual([]);
   });
 
-  test("lists the phases a block's wakes read beside what it records", () => {
-    expect(blockNamed("pr.awaitReady")).toMatchObject({
-      records: [
-        { item: "issue", phase: "awaiting-ready" },
-        { item: "issue", phase: "ready-timed-out" },
-      ],
-      wakeReads: [{ item: "issue", phases: ["awaiting-ready"] }],
+  test("lists what a park's expiry records, which no wake reads", () => {
+    expect(blockNamed("pr.stillDraft")).toMatchObject({
+      records: [{ item: "issue", phase: "ready-timed-out" }],
     });
   });
 
@@ -186,12 +182,22 @@ describe("Compose.progressOf", () => {
   test("gathers what a document's sources and blocks read and record, deep in branches too", () => {
     const progress = Compose.progressOf(postMerge);
 
+    // Its park on the merge commit's CI, deep in a branch, too.
+    const park = {
+      flow: "post-merge",
+      item: "pull-request" as const,
+      phase: "awaiting-merge-ci",
+      by: "park",
+    };
+
     expect(progress.reads).toEqual([
+      park,
       { flow: "post-merge", item: "pull-request", phase: "watched", by: "pr.mergedRecently" },
     ]);
 
     expect(progress.records).toEqual([
       { flow: "post-merge", item: "pull-request", phase: "watched", by: "merged.markWatched" },
+      park,
     ]);
 
     expect(Compose.progressOf(review).records).toContainEqual({
@@ -218,9 +224,12 @@ describe("Compose.progressOf", () => {
     with: { phase: watched }
 `);
 
-    expect(Compose.progressOf(advanced).records).toEqual([
-      { flow: "post-merge", item: "pull-request", phase: "watched", by: "progress.advance" },
-    ]);
+    expect(Compose.progressOf(advanced).records).toContainEqual({
+      flow: "post-merge",
+      item: "pull-request",
+      phase: "watched",
+      by: "progress.advance",
+    });
   });
 });
 

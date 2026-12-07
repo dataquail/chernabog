@@ -74,7 +74,7 @@ describe("the park sites' catalogue", () => {
   // not a second site, since the phase still says where the next run starts
   // (ADR 21, decision 4: no two park sites share a phase).
   // - plan.propose records the spec proposed with the plan as a blob, before
-  //   plan.awaitAnswer's wait, which carries that plan on (#563).
+  //   the plan organism's park on it, which carries that plan on (#563).
   const RECORDS_WITHOUT_PARKING: ReadonlyArray<{ readonly block: string; readonly phase: string }> =
     [
       { block: "plan.propose", phase: Phases.PHASES.issue.proposed },
@@ -89,8 +89,8 @@ describe("the park sites' catalogue", () => {
 
   // A block parks no more where an organism can park instead (ADR 25,
   // decision 11), and a block that recorded another site's phase would be a
-  // second site. Those that still wait on a person or between an epic's
-  // rounds are the sites the catalogue names.
+  // second site. No block parks now (#825): only those that write a park's
+  // phase for an organism's park step record one.
   test("a block records only its own park site's phase, or one it writes without parking", () => {
     const described = Schema.decodeUnknownSync(
       Schema.Struct({
@@ -118,10 +118,8 @@ describe("the park sites' catalogue", () => {
     }
 
     expect(recording.map((recorded) => recorded.block).toSorted()).toEqual([
-      "epic.park",
       "epic.recordWaiting",
       "plan.propose",
-      "pr.awaitReady",
     ]);
   });
 });

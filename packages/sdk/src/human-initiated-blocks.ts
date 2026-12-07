@@ -217,52 +217,6 @@ export const humanInitiatedBlocks = {
     contributes: {},
   }),
 
-  "hybrid.waitForCi": defineAtom({
-    name: "hybrid.waitForCi",
-    about:
-      "Waits for CI on the pull request, sending red back to the person's session to fix and pushing the fix as hybrid.push does, up to ciRounds. CI still red after that, or still pending after ciTimeout, goes to a person.",
-    inputKinds: {
-      issue: "IssueNumber",
-      pr: "PullRequestNumber",
-      worktree: "WorktreePath",
-      branch: "BranchName",
-      base: "Option<BaseBranch>",
-    },
-    outputKinds: "nothing",
-    outcomeKinds: {},
-    before: ["hybrid.handOff"],
-    stepNames: ["ci"],
-    inputs: {
-      issue: "required",
-      pr: "required",
-      worktree: "required",
-      branch: "required",
-      base: "required",
-    },
-    run: (input: {
-      readonly issue: IssueNumber;
-      readonly pr: PullRequestNumber;
-      readonly worktree: WorktreePath;
-      readonly branch: BranchName;
-      readonly base: Option.Option<BaseBranch>;
-    }) =>
-      Effect.gen(function* () {
-        const session = yield* Hybrid.personSession(input.issue);
-
-        return yield* committedNothing(
-          Implement.waitForCi(input.pr, input.worktree, {
-            ...session,
-            branch: input.branch,
-            ...onBase(input.base),
-          }),
-        );
-      }),
-    raises: ["CiTimedOut", "NeedsHuman", "PushRejected", "Skip", "StepFailed"],
-    outcomes: {},
-    mustRoute: [],
-    contributes: { settings: Settings.Ci.fields },
-  }),
-
   "hybrid.handOff": defineAtom({
     name: "hybrid.handOff",
     about:
