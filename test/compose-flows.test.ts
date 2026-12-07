@@ -225,12 +225,14 @@ describe("the resolve-conflicts document runs as the organism does", () => {
   }
 });
 
-describe("the post-merge document runs as the recipe does", () => {
+// It parks as the organism does, which journals its reading of the watch
+// (watch-read) where the recipe has none: the post-merge organism's own test
+// holds it to the recipe apart from that.
+describe("the post-merge document runs as the organism does", () => {
   for (const scenario of POST_MERGE_SCENARIOS) {
     effect(
       scenario.title,
-      () =>
-        runsAsTheRecipe("post-merge", postMerge, composedPostMerge, POST_MERGE_WORK_ITEM, scenario),
+      () => runsAsTheOrganism("post-merge", composedPostMerge, POST_MERGE_WORK_ITEM, scenario),
       60_000,
     );
   }

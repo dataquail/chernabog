@@ -548,7 +548,7 @@ steps:
                 - park: awaiting-conflict-ci
                   until: { use: ci.settled, in: { pr: trigger.pr } }
                   within: { setting: ciTimeout, default: 2 hours }
-                  carry: [round, resolved.session, scope, over]
+                  carry: [round, resolved.session, scope, over, pushed.pushed]
                   resume: checks
                   expired:
                     - id: late
@@ -587,7 +587,7 @@ steps:
             in: { pr: trigger.pr, over: over }
           - id: again
             use: conflict.askApproverAgain
-            in: { pr: trigger.pr, base: trigger.base }
+            in: { pr: trigger.pr, base: trigger.base, pushed: pushed.pushed }
           - end: done
             summary: again
 `;
@@ -677,11 +677,30 @@ steps:
 // trigger. Until the session with the person ends, a failure fails the run or
 // stops it as it is, as the recipe's does; after it, one goes to a person.
 export const HUMAN_INITIATED_DOCUMENT = `
+# The human-initiated organism (ADR 25): what a team tunes. The hybrid path:
+# \`chernabog start <issue>\` hands an issue over, and a person plans and
+# implements it with the agent in a session in front of them. \`chernabog
+# open-pr\`, run from that session, ends it; then the local gate checks the
+# change and a push sends it, in the person's session, so a gate fix goes
+# back to them and the change may touch humanOnlyPaths.
+# It opens the pull request (labelled hybrid), waits for CI, sending red back
+# to the person's session for a few rounds, and asks a reviewer from the
+# pool. review, address-review and re-review take it from there, and a
+# person merges.
+#
+# A person starts each run, so nothing would take a park up: the run waits
+# for CI in itself, each round as long as the team's ciTimeout, but all its
+# rounds together never past an hour from the pull request's opening
+# (ci.deadline), well inside a spoke's phase bound, and then goes to a
+# person. It has no trigger, so nothing starts it on a schedule. It is a
+# recipe: a repo copies it into .chernabog/documents/ and compiles it.
 flow: human-initiated
 subject: issue
 start: true
 failureContext:
   pr: [opened.number]
+# What each error the steps raise means for this flow (ADR 25, decision 2):
+# anything that stops it goes to a person, unless the issue is gone.
 failure:
   CiRoundsSpent: person
   CiTimedOut: person
@@ -693,6 +712,9 @@ failure:
   Skip: skip
   StepFailed: person
 steps:
+  # A run that can't claim the issue, or that the person's session ends
+  # before open-pr, tells them so and lets the claim go: chernabog start on
+  # the issue again picks the session back up.
   - id: claim
     use: hybrid.claim
     failure: { NeedsHuman: told, StepFailed: fail }
@@ -708,31 +730,38 @@ steps:
   - id: session
     use: hybrid.session
     in: { issue: trigger.issue }
+  # The local gate, in the person's session, then the push, which tells a
+  # person a branch with nothing committed before open-pr in those words.
   - id: gate
-    use: gate.local
-    in: { worktree: worktree, session: session }
-  - id: pushed
-    use: branch.push
+    use: hybrid.localGate
+    in: { issue: trigger.issue, worktree: worktree }
+  - id: checked
+    use: hybrid.push
     in:
       worktree: worktree
       branch: claim.branch
       base: claim.base
       committed: worked.committed
-      session: session
   - id: opened
     use: hybrid.openPullRequest
     in:
       issue: trigger.issue
       finished: worked.finished
       base: claim.base
-      pushed: pushed.pushed
+      pushed: checked.pushed
+  # The time its rounds of CI stop waiting, together.
+  - id: ciDue
+    use: ci.deadline
+  # Each round waits for CI in the run, until ciDue at the latest; red goes
+  # back to the person's session, in a worktree made again for the fix,
+  # until red has had every round the settings allow, which goes to a person.
   - id: ci
     repeat:
       state: {}
       steps:
         - id: checks
           use: ci.await
-          in: { pr: opened.number, round: round }
+          in: { pr: opened.number, round: round, until: ciDue.at }
           on:
             clear:
               steps:
@@ -816,7 +845,7 @@ steps:
                 - park: proposed
                   until: { use: plan.answerSettled, in: { issue: trigger.issue, round: round } }
                   within: 14 days
-                  carry: [round, state.changes]
+                  carry: [round]
                   resume: answer
                   expired:
                     - id: unanswered

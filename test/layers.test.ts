@@ -353,7 +353,9 @@ steps:
       expect(problemsOf(sources, [ends])).toContain(
         "a molecule never ends its run: it returns, and its caller decides",
       );
-      expect(problemsOf(sources, [parks])).toContain("pr.land parks, and only an organism parks");
+      expect(problemsOf(sources, [parks])).toContain(
+        "pr.land waits for the flow's trigger to wake it, which only an organism does: park there instead",
+      );
       expect(problemsOf(sources, loops.split("---"))).toContain(
         "molecules can't use themselves: @chernabog/recipes/bad.a@0 → @chernabog/recipes/bad.b@0 → @chernabog/recipes/bad.a@0",
       );

@@ -1580,6 +1580,30 @@ const retiredReads = {
 // A block a copied recipe may name in Blocks.checked that is no longer one.
 export type RetiredBlockName = keyof typeof retiredReads;
 
+const CI_PARK = "ci.read, then a park until ci.settled (ci.await in a run with a person)";
+
+// What a document uses where it used each retired block.
+const retiredFor = {
+  "author.localGate": "gate.local, or the change.check molecule",
+  "author.push": "branch.push, or the change.check molecule",
+  "author.waitForCi": CI_PARK,
+  "ci.waitPreparing": CI_PARK,
+  "conflict.localGate": "gate.local, or the change.check molecule",
+  "conflict.push": "branch.push, or the change.check molecule",
+  "conflict.waitForCi": CI_PARK,
+  "epic.park": "epic.recordWaiting, then a park on waiting until epic.waitSettled",
+  "hybrid.waitForCi": "ci.deadline and ci.await",
+  "merged.awaitCi": "merged.readCi, then a park on awaiting-merge-ci until merged.ciSettled",
+  "plan.awaitAnswer": "plan.readAnswer, then a park on proposed until plan.answerSettled",
+  "pr.awaitReady": "pr.readDraft, then a park on awaiting-ready until pr.markedReady",
+} as const satisfies { readonly [name in RetiredBlockName]: string };
+
+const retiredForOf = new Map<string, string>(Object.entries(retiredFor));
+
+// What a document uses where it used the block `name`, for compile to say;
+// none for a name that never was a block.
+export const replacing = (name: string) => Option.fromUndefinedOr(retiredForOf.get(name));
+
 const retiredReadsOf = new Map<string, ReadonlyArray<Phases.Reading>>(Object.entries(retiredReads));
 
 // A recipe's trigger, checked as a document's is: `names` are the document

@@ -62,6 +62,10 @@ const onlyStepFailed = (step: string) => (error: FlowError) => {
   return new StepFailed({ step, message: error.message });
 };
 
+// The blocks that ask a reviewer or an approver to look at a pull request
+// again, which a document runs only after its wait for CI.
+const ASKED_AGAIN_AFTER_CI = ["review.askReviewerAgain", "conflict.askApproverAgain"];
+
 export const ciAtomBlocks = {
   // When a run that waits for CI in itself, over rounds, must stop waiting,
   // so all its rounds together stay inside a spoke's phase bound: a flow no
@@ -109,6 +113,9 @@ export const ciAtomBlocks = {
     },
     outputKinds: { state: "red or clear", failedChecks: "the checks that failed" },
     outcomeKinds: { red: "the checks that failed", clear: "nothing" },
+    // Asking a reviewer or an approver to look again comes once CI on the
+    // push has settled, never before.
+    before: ASKED_AGAIN_AFTER_CI,
     stepNames: [CI_STEPS],
     waits: true,
     inputs: { pr: "required", round: "required", until: "optional" },
@@ -146,6 +153,9 @@ export const ciAtomBlocks = {
       failedChecks: "the checks that failed",
     },
     outcomeKinds: { pending: "nothing", red: "the checks that failed", clear: "nothing" },
+    // Asking a reviewer or an approver to look again comes once CI on the
+    // push has settled, never before.
+    before: ASKED_AGAIN_AFTER_CI,
     stepNames: [CI_STEPS],
     inputs: { pr: "required", round: "required" },
     run: (input: { readonly pr: PullRequestNumber; readonly round: number }) => {

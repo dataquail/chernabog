@@ -530,8 +530,7 @@ const answerTo = (waiting: Waiting) =>
  * run is left parked for its signals to wake, and its items are `wakeOnly`, so
  * they start none. Use a source that offers the spec from its parked phase
  * record, so a new run takes it up: `Plan.answered(within)` in a recipe's
- * trigger, or `Plan.documentAnswers`, which a document's park on
- * `proposed` already offers (#694).
+ * trigger; the plan organism's park on `proposed` offers its own (#694).
  */
 export const answers = Effect.gen(function* () {
   const items: Array<WorkItem> = [];
@@ -608,13 +607,6 @@ export const answered = (within: Duration.Input) =>
     return items;
   });
 
-// What a flow document's proposed record carries beside its round: how long
-// a person has to answer, which its park on proposed was given.
-const DocumentWait = Schema.Struct({
-  round: Schema.Finite,
-  within: Schema.TemplateLiteral([Schema.Finite, " days"]),
-});
-
 // The spec `number`, while its plan may still be taken up: open, and not a
 // person's, by its record (Phases.withPerson).
 const specWaiting = (number: number) =>
@@ -625,68 +617,6 @@ const specWaiting = (number: number) =>
 
     return yield* openSpec(number);
   });
-
-// Specs a flow document's run parked on a person's answer to their plan (a
-// proposed record that says how long a person has, which its park was
-// given), as work a run may start (ADR 0021, decision
-// 4): once a person answers, or nobody does within that time since the plan
-// was posted, routed by assignees, as the recipe's are (answered); held, with
-// why, while neither. Each says the round it parked in (answerRound). A spec
-// closed or handed to a person has nothing left to take up.
-export const documentAnswers = Effect.gen(function* () {
-  const items: Array<WorkItem> = [];
-
-  for (const [name, record] of yield* Phases.records) {
-    const number = Option.map(Option.fromNullOr(SPEC_RECORD.exec(name)), (match) =>
-      Number(match[1]),
-    );
-
-    const parked = Option.flatMap(
-      Option.filter(record.data, () => record.phase === Phases.PHASES.issue.proposed),
-      Schema.decodeUnknownOption(DocumentWait),
-    );
-
-    if (Option.isNone(number) || Option.isNone(parked)) {
-      continue;
-    }
-
-    const spec = yield* specWaiting(number.value);
-
-    for (const open of Option.toArray(spec)) {
-      const item: WorkItem = {
-        ...issueItem(open),
-        data: { issue: open.number, answerRound: parked.value.round },
-      };
-
-      const waiting = {
-        spec: open,
-        round: parked.value.round,
-        since: record.at,
-        anchor: anchorOf(record.data, record.at),
-      };
-
-      if (Option.isNone(yield* takenAnswer(waiting, parked.value.within))) {
-        items.push({
-          ...item,
-          held: `waits on a person's answer to the plan of round ${parked.value.round}`,
-        });
-
-        continue;
-      }
-
-      items.push(yield* routed(open, item));
-    }
-  }
-
-  return items;
-});
-
-const AnswerItem = Schema.Struct({ answerRound: Schema.Finite });
-
-// The round of the plan a work item from documentAnswers takes the answer to
-// up; none for any other.
-export const answerRoundOf = (item: WorkItem): Option.Option<number> =>
-  Option.map(Schema.decodeUnknownOption(AnswerItem)(item.data), (data) => data.answerRound);
 
 // The answer to the plan of `round` a flow document's run acts on, read in
 // the step `step`: a person's, or a timeout once `within` has passed since
@@ -777,15 +707,6 @@ export const answerSettled = (spec: number, round: number) =>
 // answered, which waits again.
 export const answerNow = (spec: number, round: number, within: Duration.Input) =>
   answerIn(`plan-answer-${round}`, spec, round, within);
-
-// As answerNow, read again in a wait inside the run, at its `poll`th reading.
-export const answerPolled = (spec: number, round: number, within: Duration.Input, poll: number) =>
-  answerIn(`plan-answer-${round}-${poll}`, spec, round, within);
-
-// Whether the spec still waits on a person's answer to its plan: open, and
-// not handed to a person. Journaled as `step`, so a replay decides the same.
-export const stillWaiting = (spec: number, step: string) =>
-  activity(step, Effect.map(specWaiting(spec), Option.isSome), Schema.Boolean);
 
 const decodePlanText = Schema.decodeUnknownOption(Schema.fromJsonString(Plan));
 

@@ -657,6 +657,24 @@ describe("Compose.check", () => {
     ]);
   });
 
+  test("names what replaces a retired block", () => {
+    expect(using("author.localGate")).toEqual([
+      {
+        path: "steps[3].use",
+        message:
+          "author.localGate is retired, since no block waits in a run: use gate.local, or the change.check molecule",
+      },
+    ]);
+
+    expect(using("plan.awaitAnswer")).toEqual([
+      {
+        path: "steps[3].use",
+        message:
+          "plan.awaitAnswer is retired, since no block waits in a run: use plan.readAnswer, then a park on proposed until plan.answerSettled",
+      },
+    ]);
+  });
+
   test("suggests the nearest source, and nothing for one with no near name", () => {
     expect(messages({ ...implement, trigger: [{ use: "issue.queued" }] })).toEqual([
       "no source named issue.queued; did you mean issues.queued? chernabog recipes blocks lists them all",
@@ -905,6 +923,22 @@ describe("Compose.check", () => {
     );
   });
 
+  // The reviewer is asked again only once CI on the fix's push settled.
+  test("refuses asking the reviewer again before CI", () => {
+    const early = addressReviewWith(
+      "  - id: ci\n",
+      `  - id: early
+    use: review.askReviewerAgain
+    in: { pr: trigger.pr, round: asked.round, reviewer: trigger.reviewer }
+  - id: ci
+`,
+    );
+
+    expect(messages(early).join("\n")).toContain(
+      "ci.read must run before review.askReviewerAgain, and this runs after it",
+    );
+  });
+
   test("refuses a resolve-conflicts that doesn't say what happens when a person must settle the conflict", () => {
     const unsettled = resolveConflictsWith(
       `    in: { pr: trigger.pr, branch: trigger.branch, base: trigger.base, worktree: worktree }
@@ -948,6 +982,22 @@ describe("Compose.check", () => {
     expect(messages({ ...review, trigger: resolveConflicts.trigger })).toEqual([
       "pr.conflicting finds work on conflict, and this is a flow on pull-request",
     ]);
+  });
+
+  // The approver is asked again only once CI on the pushed merge settled.
+  test("refuses asking the approver again before CI", () => {
+    const early = resolveConflictsWith(
+      "  - id: ci\n",
+      `  - id: early
+    use: conflict.askApproverAgain
+    in: { pr: trigger.pr, base: trigger.base, pushed: pushed.pushed }
+  - id: ci
+`,
+    );
+
+    expect(messages(early).join("\n")).toContain(
+      "ci.read must run before conflict.askApproverAgain, and this runs after it",
+    );
   });
 
   test("refuses the push of a merge before it is resolved", () => {

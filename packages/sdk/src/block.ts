@@ -264,7 +264,7 @@ export type Contribution = {
   // A source added to the flow's trigger for the block's waits. A park ends
   // its run (ADR 23, decision 2), so nothing wakes a parked run: what counts
   // is a source that offers the item from its parked phase record, so a new
-  // run takes it up, as implement.awaitReady's Implement.readied does. A
+  // run takes it up, as issues.readiedBefore does for awaiting-ready. A
   // wake-only source here (its items `wakeOnly`), as pr.land's is, starts
   // nothing; it's kept, deprecated (#694), so a document that uses the
   // block still validates.

@@ -314,8 +314,9 @@ export const resolveConflictsBlocks = {
   }),
 
   // The steps an organism's change.check and CI fixes take for the merge
-  // carry #resolve, as the recipe's did: local-gate-1#resolve, push-resolve,
-  // fix-ci-1#resolve.
+  // carry #resolve: local-gate-1#resolve, push-resolve and fix-ci-1#resolve.
+  // The recipe's push was push-resolved; no run resumes from its journal (a
+  // park ends its run), so the organism's other name strands nothing.
   "conflict.scope": defineAtom({
     name: "conflict.scope",
     about:
