@@ -30,6 +30,7 @@ const filesOf = (recipe: RecipeRoot): ReadonlyArray<string> => [
 ];
 
 const DOCUMENTS = "documents/";
+const DOCUMENT_FILE = /^documents\/(.+)\.ya?ml$/;
 
 // The flow it brings, or the flow document, by which a repo is said to have
 // copied it.
@@ -39,13 +40,23 @@ const flowFileOf = (recipe: RecipeRoot) => recipe.flow;
 // into .chernabog/documents/ and compiles, and never imports.
 const isDocument = (recipe: RecipeRoot) => recipe.flow.startsWith(DOCUMENTS);
 
+// The flow file a flow document under .chernabog/ compiles to, which takes
+// the document's file name; none for a file that isn't a document.
+const compiledFlowOf = (file: string) =>
+  Option.map(
+    Option.liftPredicate(file, (each) => DOCUMENT_FILE.test(each)),
+    (document) => document.replace(DOCUMENT_FILE, "flows/$1.ts"),
+  );
+
+// The flow files these files under .chernabog/ compile to: generated, so
+// neither a copy to update nor the repo's own flow.
+const compiledFlowsOf = (files: ReadonlyArray<string>) =>
+  new Set(files.flatMap((file) => Option.toArray(compiledFlowOf(file))));
+
 // The flow file a repo runs it from: its own, or the one its document
 // compiles to, which takes the document's file name, whatever the recipe's.
 const runsFrom = (recipe: RecipeRoot) =>
-  Option.match(Option.liftPredicate(recipe, isDocument), {
-    onNone: () => recipe.flow,
-    onSome: (document) => document.flow.replace(/^documents\/(.+)\.ya?ml$/, "flows/$1.ts"),
-  });
+  Option.getOrElse(compiledFlowOf(recipe.flow), () => recipe.flow);
 
 // The official package first, then the rest by name, so where two packages
 // bring the same file the official one is matched.
@@ -187,6 +198,8 @@ export const RecipeRootOps = {
   flowFileOf,
   isDocument,
   runsFrom,
+  compiledFlowOf,
+  compiledFlowsOf,
   recipesOf,
   named,
   allNamed,

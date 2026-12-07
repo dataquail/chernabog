@@ -123,4 +123,23 @@ describe("RecipeRootOps", () => {
       "prompts/tuned.md",
     ]);
   });
+
+  // What a document compiles to is generated, named for the document.
+  test("a flow document compiles to the flow file named for it, and nothing else does", () => {
+    expect(RecipeRootOps.compiledFlowOf("documents/acme-tuned.yaml")).toEqual(
+      Option.some("flows/acme-tuned.ts"),
+    );
+    expect(RecipeRootOps.compiledFlowOf("documents/review.yml")).toEqual(
+      Option.some("flows/review.ts"),
+    );
+    expect(RecipeRootOps.compiledFlowOf("flows/review.ts")).toEqual(Option.none());
+    expect(RecipeRootOps.compiledFlowOf("prompts/review.yaml")).toEqual(Option.none());
+    expect([
+      ...RecipeRootOps.compiledFlowsOf([
+        "documents/plan.yaml",
+        "flows/own.ts",
+        "documents/notes.md",
+      ]),
+    ]).toEqual(["flows/plan.ts"]);
+  });
 });
