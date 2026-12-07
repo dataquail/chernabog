@@ -17,7 +17,6 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import YAML from "yaml";
 
-import RecipesPackage from "../packages/recipes/package.json" with { type: "json" };
 import { effect } from "./effect-test.ts";
 
 // The package the molecules in packages/recipes/molecules/ are from, at the
@@ -26,8 +25,10 @@ const RECIPES = {
   kind: "package",
   package: "@chernabog/recipes",
   major: 0,
-  // The version it is released at, which a compiled flow records.
-  version: RecipesPackage.version,
+  // A placeholder, so a release that bumps the package's version leaves the
+  // snapshot alone: the plan's hash covers body hashes only, and the recorded
+  // version is read just for compileFlow's "moved from X to Y" message.
+  version: "0.0.0",
 } as const;
 
 const jsonOf = (source: string) => Schema.decodeUnknownSync(Schema.Json)(YAML.parse(source));
