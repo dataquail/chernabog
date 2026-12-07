@@ -1218,7 +1218,7 @@ describe("tsc on a document's flow file", () => {
 
   rejected(
     "a hybrid pull request opened without the push",
-    humanInitiatedWith("pushed: pushed.pushed", "pushed: worked.committed"),
+    humanInitiatedWith("pushed: checked.pushed", "pushed: worked.committed"),
     "Pushed",
   );
 
