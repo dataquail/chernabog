@@ -733,14 +733,15 @@ const waitingOn = (spec: number, round: number) =>
 // What the plan organism's run reads of a person's answer to the plan of
 // `round` (ADR 25, decision 11), with no time limit, which its park keeps:
 // approved, changes asked, none yet (pending), or the spec closed or a
-// person's (gone). Journaled as the recipe's reading is, `plan-answer-<round>`.
+// person's (gone). Journaled as `plan-answer-read-<round>`, apart from
+// plan.awaitAnswer's `plan-answer-<round>`, whose reading is another shape.
 export const AnswerRead = Schema.Literals(["approved", "changes-requested", "pending", "gone"]);
 
 export type AnswerRead = typeof AnswerRead.Type;
 
 export const answerRead = (spec: number, round: number) =>
   activity(
-    `plan-answer-${round}`,
+    `plan-answer-read-${round}`,
     Effect.gen(function* () {
       const waiting = yield* waitingOn(spec, round);
 

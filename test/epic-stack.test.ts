@@ -11,7 +11,6 @@ import {
   type AgentRequest,
   type AgentResult,
   DEFAULT_LABELS,
-  Epic,
   Phases,
   Plan,
   Repo,
@@ -26,7 +25,6 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import epic from "../packages/recipes/flows/epic.ts";
 import { IMPLICIT } from "../src/kernel/persona.value-object.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import {
@@ -41,7 +39,9 @@ import { GitHubTokens } from "../src/platform/github-auth.ts";
 import type { Home } from "../src/platform/home.ts";
 import { startFakeGitHub } from "./acceptance/fake-github.ts";
 import { effectAtHomeWith } from "./effect-test.ts";
+import { organismFlow } from "./organisms.ts";
 import {
+  flowTriggered,
   follow,
   item,
   makeFake,
@@ -50,8 +50,10 @@ import {
   runUntil,
   settings,
   takeUp,
-  triggered,
 } from "./sdk-fakes.ts";
+
+// The epic organism (ADR 25), which the recipe ships as.
+const epic = organismFlow("epic");
 
 const SLUG = "dataquail/demo";
 
@@ -282,7 +284,7 @@ const startEpic = (
         })),
       },
       "epic",
-      epic,
+      yield* epic,
     );
 
     // Each branch's head on origin.
@@ -291,7 +293,7 @@ const startEpic = (
 
     // Runs the epic and, each time a run ends at its park, records each
     // layer's head on origin, does the next of `acts`, and takes the epic up
-    // in a new run from what Epic.queued then offers, as a tick would; once
+    // in a new run from what the flow's trigger then offers, as a tick would; once
     // they are done, stops at the next park. The last run, and the heads at
     // each park.
     const throughParks = (acts: ReadonlyArray<Effect.Effect<void>>) =>
@@ -313,7 +315,7 @@ const startEpic = (
 
             yield* act.value;
 
-            const offered = (yield* triggered(fake, Epic.queued).pipe(Effect.orDie)).filter(
+            const offered = (yield* flowTriggered(fake, yield* epic).pipe(Effect.orDie)).filter(
               (found) => found.key === work.key,
             );
 
@@ -682,7 +684,7 @@ const mergedBelow = ({ refuseRetry = false, when, work }: MergedBelow) =>
 
     const base = makeFake("approve");
     const fake = { ...base, services: Layer.mergeAll(base.services, live, agent) };
-    const working = flowHandle(repoAs(repoSettings), "epic", epic);
+    const working = flowHandle(repoAs(repoSettings), "epic", yield* epic);
 
     const opened = () =>
       Arr.findFirst([...github.pulls.values()], (pull) => pull.head === "auto/issue-3");

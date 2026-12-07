@@ -431,6 +431,23 @@ export const MergeHold = Schema.Struct({
   ),
 });
 
+// How long the epic organism's park waits with nothing to take up before a
+// person looks: its within's setting (#860).
+export const EpicWait = Schema.Struct({
+  waitWithin: DurationText(
+    'How long an epic waits with no layer changing and no task to start before a person looks, such as "30 days". Default: 30 days.',
+  ),
+});
+
+// How long an epic waits with nothing changing before a person looks: the
+// epic document's within, whose default is `byDefault`.
+export const epicWaitWithin = (byDefault: Duration.Input) =>
+  Effect.map(read(EpicWait), (own) =>
+    Option.getOrElse(Option.flatMap(Option.fromUndefinedOr(own.waitWithin), parseDuration), () =>
+      Duration.fromInputUnsafe(byDefault),
+    ),
+  );
+
 // Whether merges wait while the base branch is red, and for how long at most:
 // none for as long as it stays red.
 export const mergeHold = Effect.map(read(MergeHold), (own) => ({

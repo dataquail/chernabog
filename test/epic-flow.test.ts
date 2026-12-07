@@ -19,10 +19,10 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import epic from "../packages/recipes/flows/epic.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { readRunHistoryHandler } from "../src/modules/runs/queries/read-run-history.handler.ts";
 import { effect } from "./effect-test.ts";
+import { organismFlow } from "./organisms.ts";
 import {
   type EngineRun,
   type Fake,
@@ -34,7 +34,6 @@ import {
   repo,
   summaryOf,
   takeUp,
-  triggered,
 } from "./sdk-fakes.ts";
 
 // The engine runs below take a second or two alone, but under the whole
@@ -43,17 +42,14 @@ const ENGINE_TIMEOUT = 60_000;
 
 const EPIC = 40;
 
-const working = flowHandle(repo, "epic", epic);
+// The epic organism (ADR 25), which the recipe ships as.
+const epic = organismFlow("epic");
 
-// The epic flow with ship set, so its layers are on the automated path.
-const shipping = flowHandle(
-  {
-    ...repo,
-    personas: Arr.map(repo.personas, (persona) => ({ ...persona, shared: { ship: true } })),
-  },
-  "epic",
-  epic,
-);
+// The repo with ship set, so the epic's layers are on the automated path.
+const shippingRepo = {
+  ...repo,
+  personas: Arr.map(repo.personas, (persona) => ({ ...persona, shared: { ship: true } })),
+};
 
 const work = item(`issue-${EPIC}`, { issue: EPIC });
 
@@ -122,76 +118,84 @@ const NOTHING: Snapshot = { bases: {}, status: "" };
 
 // Runs the epic flow; each time a run ends at its park, records what the
 // fake looks like, makes the next change, and takes the epic up in a new run
-// from what Epic.queued then offers, as a tick would; until a run ends
+// from what the flow's trigger then offers, as a tick would; until a run ends
 // otherwise, or no change is left. The last run, the snapshots, the lanes
 // each run declared, in run order, and how each run before the last ended.
 const workWith = (
   fake: Fake,
   changes: ReadonlyArray<(fake: Fake) => void>,
-  handle: typeof working = working,
+  settings: typeof repo = repo,
 ) =>
-  onEngine(
-    handle,
-    fake,
-    Effect.gen(function* () {
-      const snapshots: Array<Snapshot> = [];
-      // The lanes each run declared, by lane: a lane waits only on lanes of its own run.
-      const lanes: Array<Record<string, ReadonlyArray<string>>> = [];
-      const before: Array<EngineRun["status"]> = [];
-      let last: EngineRun = yield* follow(handle, work);
+  Effect.gen(function* () {
+    const flow = yield* epic;
+    const handle = flowHandle(settings, "epic", flow);
 
-      for (;;) {
-        lanes.push(
-          Object.fromEntries(
-            ((yield* readRunHistoryHandler({ runId: last.id })).lanes ?? []).map((declared) => [
-              declared.lane,
-              declared.needs,
-            ]),
-          ),
-        );
+    return yield* onEngine(
+      handle,
+      fake,
+      Effect.gen(function* () {
+        const snapshots: Array<Snapshot> = [];
+        // The lanes each run declared, by lane: a lane waits only on lanes of its own run.
+        const lanes: Array<Record<string, ReadonlyArray<string>>> = [];
+        const before: Array<EngineRun["status"]> = [];
+        let last: EngineRun = yield* follow(handle, work);
 
-        if (last.status !== "ended-at-park") {
-          break;
+        for (;;) {
+          lanes.push(
+            Object.fromEntries(
+              ((yield* readRunHistoryHandler({ runId: last.id })).lanes ?? []).map((declared) => [
+                declared.lane,
+                declared.needs,
+              ]),
+            ),
+          );
+
+          if (last.status !== "ended-at-park") {
+            break;
+          }
+
+          snapshots.push({
+            bases: bases(fake),
+            status: Option.getOrElse(statusOf(fake), () => ""),
+          });
+          const change = Arr.get(changes, snapshots.length - 1);
+
+          if (Option.isNone(change)) {
+            break;
+          }
+
+          change.value(fake);
+
+          const offered = (yield* flowTriggered(fake, flow).pipe(Effect.orDie)).filter(
+            (found) => found.key === work.key,
+          );
+
+          before.push(last.status);
+
+          last = yield* Effect.flatMap(
+            takeUp(handle, offered),
+            Option.match({
+              onNone: () => Effect.die(`nothing took the epic up after change ${snapshots.length}`),
+              onSome: Effect.succeed,
+            }),
+          );
         }
 
-        snapshots.push({ bases: bases(fake), status: Option.getOrElse(statusOf(fake), () => "") });
-        const change = Arr.get(changes, snapshots.length - 1);
-
-        if (Option.isNone(change)) {
-          break;
-        }
-
-        change.value(fake);
-
-        const offered = (yield* triggered(fake, Epic.queued).pipe(Effect.orDie)).filter(
-          (found) => found.key === work.key,
-        );
-
-        before.push(last.status);
-
-        last = yield* Effect.flatMap(
-          takeUp(handle, offered),
-          Option.match({
-            onNone: () => Effect.die(`nothing took the epic up after change ${snapshots.length}`),
-            onSome: Effect.succeed,
-          }),
-        );
-      }
-
-      return { run: last, snapshots, lanes, before };
-    }),
-  ).pipe(Effect.orDie);
+        return { run: last, snapshots, lanes, before };
+      }),
+    );
+  }).pipe(Effect.orDie);
 
 describe("epic", () => {
   effect("finds open epics with an open task as work, keyed by the epic", () =>
     Effect.gen(function* () {
       const fake = epicFake();
-      expect(yield* flowTriggered(fake, epic)).toEqual([
+      expect(yield* flowTriggered(fake, yield* epic)).toEqual([
         expect.objectContaining({ key: `issue-${EPIC}`, data: { issue: EPIC } }),
       ]);
 
       fake.graph.subIssues.set(EPIC, []);
-      expect(yield* flowTriggered(fake, epic)).toEqual([]);
+      expect(yield* flowTriggered(fake, yield* epic)).toEqual([]);
     }),
   );
 
@@ -332,7 +336,7 @@ describe("epic", () => {
   effect("with ship, labels each pull request it opens auto:ship, the automated path", () =>
     Effect.gen(function* () {
       const fake = epicFake();
-      const { snapshots } = yield* workWith(fake, [], shipping);
+      const { snapshots } = yield* workWith(fake, [], shippingRepo);
       expect(snapshots).toHaveLength(1);
       expect(fake.branchPulls.size).toBe(3);
 
@@ -344,7 +348,7 @@ describe("epic", () => {
 
   effect("declares atOnce and ship among its settings, so config.yaml may set them", () =>
     Effect.gen(function* () {
-      const schema = Option.fromUndefinedOr(epic.settings);
+      const schema = Option.fromUndefinedOr((yield* epic).settings);
       expect(Option.isSome(schema)).toBe(true);
 
       for (const found of Option.toArray(schema)) {
@@ -355,22 +359,28 @@ describe("epic", () => {
     }),
   );
 
-  effect("offers a parked epic, with a signal, only once a layer changes since it parked", () =>
+  effect("offers a parked epic, held with why, until a layer changes since it parked", () =>
     Effect.gen(function* () {
       const fake = epicFake();
+      const flow = yield* epic;
       const { snapshots } = yield* workWith(fake, []);
       expect(snapshots).toHaveLength(1);
 
-      // The run ended at its park with nothing changed since: nothing to start.
-      expect(yield* triggered(fake, Epic.queued)).toEqual([]);
+      const ofEpic = Effect.map(flowTriggered(fake, flow).pipe(Effect.orDie), (items) =>
+        items
+          .filter((found) => found.key === work.key)
+          .map((found) => Option.isSome(Option.fromUndefinedOr(found.held))),
+      );
+
+      // The run ended at its park with nothing changed since: held.
+      expect(yield* ofEpic).toEqual([true]);
 
       // A push to #10's pull request is a change.
       for (const pull of Option.toArray(pullOf(fake, 10))) {
         fake.branchPulls.set(pull.headRef, { ...pull, headSha: "pushed000" });
       }
 
-      const pushed = yield* triggered(fake, Epic.queued);
-      expect(pushed.map((found) => found.signals)).toEqual([[Epic.LAYER_CHANGED]]);
+      expect(yield* ofEpic).toEqual([false]);
     }),
   );
 });

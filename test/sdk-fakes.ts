@@ -1352,6 +1352,8 @@ export const makeFake = (
                 number: PULL,
                 mergeable_state: merge.state,
                 draft: authored.draft,
+                // GitHub says a merged pull request is closed too.
+                state: { open: "open", closed: "closed", merged: "closed" }[states.pull],
                 ...Option.match(
                   Option.liftPredicate(states.pull, (state) => state === "merged"),
                   {
@@ -1884,7 +1886,7 @@ export const pollRun = (run: EngineRun) =>
   }).pipe(Effect.orDie);
 
 // A run log that keeps nothing, for a flow's trigger run outside the engine.
-const quietLog = Layer.succeed(
+export const quietLog = Layer.succeed(
   RunLog,
   RunLog.of({
     log: () => Effect.void,

@@ -550,9 +550,13 @@ describe("what a park says", () => {
     ).toContain(`${at}.within.default: must be how long, such as 1 day or 6 hours`);
   });
 
-  test("a park on a subject whose items can't be offered again", () => {
-    const problems = problemsOf(edited("subject: issue", "subject: epic"));
+  // Every subject's items can be offered again from a park, the epic's last
+  // (#825), so a park sits on any of them.
+  test("a park on any subject", () => {
+    for (const subject of ["epic", "spec", "merged", "conflict", "changes-asked", "pull-request"]) {
+      const problems = problemsOf(edited("subject: issue", `subject: ${subject}`));
 
-    expect(problems.some((problem) => problem.includes("can't park yet"))).toBe(true);
+      expect(problems.filter((problem) => problem.includes("can't park yet"))).toEqual([]);
+    }
   });
 });

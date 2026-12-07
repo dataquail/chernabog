@@ -42,11 +42,15 @@ const parkingApart = (run: Observed): Observed => ({
 // difference. A run's steps are listed once each, in the order they were
 // first taken, so its readings come before the run that took it up claims
 // the spec again; they are compared apart from the order.
-const ANSWER_READ = /^plan-answer-\d+$/;
+const ANSWER_READ = /^plan-answer-(?:read-)?\d+$/;
 
 const readingsApart = (run: Observed) => ({
   run: { ...run, steps: run.steps.filter((step) => !ANSWER_READ.test(step)) },
-  readings: run.steps.filter((step) => ANSWER_READ.test(step)),
+  // The organism's reading is plan-answer-read-<round>, the recipe's
+  // plan-answer-<round>: compared by round.
+  readings: run.steps
+    .filter((step) => ANSWER_READ.test(step))
+    .map((step) => step.replace("plan-answer-read-", "plan-answer-")),
 });
 
 describe("the plan organism runs as the recipe does", () => {

@@ -69,6 +69,8 @@ describe("the catalogue's events", () => {
         "pull_request: closed",
       ],
       "issues.queued": ["issues: labeled"],
+      // An adopted draft an earlier version waited on, once it is marked ready.
+      "issues.readiedBefore": ["pull_request: ready_for_review"],
       "plan.queued": ["issues: labeled"],
       // CI finishing on a base wakes a merge land held; its approval is a phase event.
       "pr.approvedToLand": ["workflow_run: completed"],

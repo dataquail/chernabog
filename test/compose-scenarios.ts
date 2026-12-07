@@ -369,7 +369,7 @@ export const queued = (label: string = DEFAULT_LABELS.eligible, ciJob = false) =
   return fake;
 };
 
-const closing = (overrides: Record<string, string | boolean> = {}) => ({
+export const closing = (overrides: Record<string, string | boolean> = {}) => ({
   number: PULL,
   url: `https://github.com/dataquail/demo/pull/${PULL}`,
   state: "OPEN",
@@ -2660,7 +2660,7 @@ export const PLAN_SCENARIOS = scenarios((scenario) => {
   );
 });
 
-const EPIC = 40;
+export const EPIC = 40;
 
 export const EPIC_WORK_ITEM = item(`issue-${EPIC}`, { issue: EPIC });
 
@@ -2761,7 +2761,15 @@ export const EPIC_SCENARIOS = scenarios((define) => {
     // What the recipe must have done, so a match isn't two runs doing nothing.
     did: (recipe: Observed) => void = () => void 0,
   ) => {
-    define(title, setup, ends, { signal: Epic.LAYER_CHANGED, changes }, oneAtATime(shared), did);
+    // The recipe's park on its signal; the organism's on the epic's waiting record.
+    define(
+      title,
+      setup,
+      ends,
+      { signal: [Epic.LAYER_CHANGED, "waiting"], changes },
+      oneAtATime(shared),
+      did,
+    );
   };
 
   scenario(
