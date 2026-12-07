@@ -2,10 +2,63 @@
   "private": true,
   "devDependencies": {
     "effect": "4.0.5",
-    "@chernabog/core": "2.0.0"
+    "@chernabog/core": "2.1.1"
   },
   "dependencies": {
-    "@chernabog/recipes": "0.7.0",
-    "@chernabog/sdk": "0.14.0"
+    "@chernabog/recipes": "0.9.0",
+    "@chernabog/recipes@0": "npm:@chernabog/recipes@^0",
+    "@chernabog/sdk": "0.16.0"
+  },
+  "chernabog": {
+    "copied": {
+      "documents/address-review.yaml": {
+        "from": "@chernabog/recipes/address-review",
+        "version": "0.9.0"
+      },
+      "documents/epic.yaml": {
+        "from": "@chernabog/recipes/epic",
+        "version": "0.9.0"
+      },
+      "documents/human-initiated.yaml": {
+        "from": "@chernabog/recipes/human-initiated",
+        "version": "0.9.0"
+      },
+      "documents/implement.yaml": {
+        "from": "@chernabog/recipes/implement",
+        "version": "0.9.0"
+      },
+      "documents/plan.yaml": {
+        "from": "@chernabog/recipes/plan",
+        "version": "0.9.0"
+      },
+      "documents/re-review.yaml": {
+        "from": "@chernabog/recipes/re-review",
+        "version": "0.9.0"
+      },
+      "documents/resolve-conflicts.yaml": {
+        "from": "@chernabog/recipes/resolve-conflicts",
+        "version": "0.9.0"
+      },
+      "documents/review.yaml": {
+        "from": "@chernabog/recipes/review",
+        "version": "0.9.0"
+      },
+      "prompts/implement.md": {
+        "from": "@chernabog/recipes/implement",
+        "version": "0.9.0"
+      },
+      "prompts/plan.md": {
+        "from": "@chernabog/recipes/plan",
+        "version": "0.9.0"
+      },
+      "prompts/resolve-conflicts.md": {
+        "from": "@chernabog/recipes/resolve-conflicts",
+        "version": "0.9.0"
+      },
+      "prompts/review.md": {
+        "from": "@chernabog/recipes/review",
+        "version": "0.9.0"
+      }
+    }
   }
 }

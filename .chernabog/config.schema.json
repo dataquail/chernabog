@@ -10,6 +10,49 @@
       "type": "object",
       "description": "Settings every flow shares, such as the reviewer pool (reviewers), the CI limits (ciRounds, ciTimeout) and the local gate (localGate, install), read by the flows whose settings declare them. flows.<name>.settings overrides them key by key.",
       "properties": {
+        "labels": {
+          "type": "object",
+          "properties": {
+            "eligible": {
+              "type": "string"
+            },
+            "inProgress": {
+              "type": "string"
+            },
+            "needsReview": {
+              "type": "string"
+            },
+            "changesRequested": {
+              "type": "string"
+            },
+            "approved": {
+              "type": "string"
+            },
+            "needsHuman": {
+              "type": "string"
+            },
+            "needsClarification": {
+              "type": "string"
+            },
+            "stale": {
+              "type": "string"
+            },
+            "ship": {
+              "type": "string"
+            },
+            "hybrid": {
+              "type": "string"
+            },
+            "readyForPerson": {
+              "type": "string"
+            },
+            "review": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true,
+          "description": "The label names the SDK's blocks use, by what each means."
+        },
         "assignee": {
           "anyOf": [
             {
@@ -50,49 +93,18 @@
             }
           ]
         },
-        "labels": {
-          "type": "object",
-          "properties": {
-            "eligible": {
-              "type": "string"
-            },
-            "inProgress": {
-              "type": "string"
-            },
-            "needsReview": {
-              "type": "string"
-            },
-            "changesRequested": {
-              "type": "string"
-            },
-            "approved": {
-              "type": "string"
-            },
-            "needsHuman": {
-              "type": "string"
-            },
-            "needsClarification": {
-              "type": "string"
-            },
-            "stale": {
-              "type": "string"
-            },
-            "ship": {
-              "type": "string"
-            },
-            "hybrid": {
-              "type": "string"
-            },
-            "readyForPerson": {
-              "type": "string"
-            }
+        "reviewers": {
+          "type": "array",
+          "items": {
+            "type": "string"
           },
-          "additionalProperties": true,
-          "description": "The label names the SDK's blocks use, by what each means."
+          "description": "The reviewer pool: people by GitHub login, and the team's reviewer App as app:reviewer (apps: in config.yaml). A pull request with green CI asks one of the people at random to review it, never its author; each needs write access, since the reviewer merges on the automated path. The App reviews through its chernabog review check instead of being asked."
         },
-        "base": {
-          "type": "string",
-          "description": "The branch the flow's work starts from and its pull requests target, such as develop in git flow. Unset: the repo's default branch."
+        "reviewRounds": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "Re-reviews of one pull request before a person takes over."
         },
         "humanOnly": {
           "type": "array",
@@ -115,18 +127,9 @@
           },
           "description": "Repo facts the agent should know."
         },
-        "reviewers": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "The reviewer pool: people by GitHub login, and the team's reviewer App as app:reviewer (apps: in config.yaml). A pull request with green CI asks one of the people at random to review it, never its author; each needs write access, since the reviewer merges on the automated path. The App reviews through its chernabog review check instead of being asked."
-        },
-        "reviewRounds": {
-          "type": "integer",
-          "minimum": -9007199254740991,
-          "maximum": 9007199254740991,
-          "description": "Re-reviews of one pull request before a person takes over."
+        "base": {
+          "type": "string",
+          "description": "The branch the flow's work starts from and its pull requests target, such as develop in git flow. Unset: the repo's default branch."
         },
         "holdMergesOnBrokenBase": {
           "type": "boolean",
@@ -134,6 +137,25 @@
         },
         "mergeHoldTimeout": {
           "type": "string"
+        },
+        "ciRounds": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "Pushes to fix red CI before a person takes over."
+        },
+        "ciTimeout": {
+          "type": "string"
+        },
+        "ciGates": {
+          "type": "string",
+          "enum": ["required", "every"],
+          "description": "The checks that must pass: those the base branch requires (every check when it requires none, or GitHub won't say), or every check."
+        },
+        "ciOptionalFailures": {
+          "type": "string",
+          "enum": ["hold", "ignore"],
+          "description": "Whether a failing check that doesn't gate still makes CI red (hold), or is left alone (ignore)."
         },
         "localGate": {
           "type": "array",
@@ -158,25 +180,6 @@
               "type": "null"
             }
           ]
-        },
-        "ciRounds": {
-          "type": "integer",
-          "minimum": -9007199254740991,
-          "maximum": 9007199254740991,
-          "description": "Pushes to fix red CI before a person takes over."
-        },
-        "ciTimeout": {
-          "type": "string"
-        },
-        "ciGates": {
-          "type": "string",
-          "enum": ["required", "every"],
-          "description": "The checks that must pass: those the base branch requires (every check when it requires none, or GitHub won't say), or every check."
-        },
-        "ciOptionalFailures": {
-          "type": "string",
-          "enum": ["hold", "ignore"],
-          "description": "Whether a failing check that doesn't gate still makes CI red (hold), or is left alone (ignore)."
         },
         "board": {
           "anyOf": [
@@ -216,12 +219,6 @@
           "maximum": 9007199254740991,
           "description": "Times the agent is asked to fix a plan that fails its checks before a person takes over."
         },
-        "stackDepth": {
-          "type": "integer",
-          "minimum": -9007199254740991,
-          "maximum": 9007199254740991,
-          "description": "The most layers one stack may hold before the run stops starting new ones and waits for the bottom to merge."
-        },
         "atOnce": {
           "type": "integer",
           "minimum": -9007199254740991,
@@ -231,6 +228,15 @@
         "ship": {
           "type": "boolean",
           "description": "Whether the epic's layers are on the automated path: each pull request the run opens is labelled auto:ship, and the run merges each approved layer once the layers below it have merged."
+        },
+        "stackDepth": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "The most layers one stack may hold before the run stops starting new ones and waits for the bottom to merge."
+        },
+        "waitWithin": {
+          "type": "string"
         }
       }
     },
@@ -671,6 +677,49 @@
             "settings": {
               "type": "object",
               "properties": {
+                "labels": {
+                  "type": "object",
+                  "properties": {
+                    "eligible": {
+                      "type": "string"
+                    },
+                    "inProgress": {
+                      "type": "string"
+                    },
+                    "needsReview": {
+                      "type": "string"
+                    },
+                    "changesRequested": {
+                      "type": "string"
+                    },
+                    "approved": {
+                      "type": "string"
+                    },
+                    "needsHuman": {
+                      "type": "string"
+                    },
+                    "needsClarification": {
+                      "type": "string"
+                    },
+                    "stale": {
+                      "type": "string"
+                    },
+                    "ship": {
+                      "type": "string"
+                    },
+                    "hybrid": {
+                      "type": "string"
+                    },
+                    "readyForPerson": {
+                      "type": "string"
+                    },
+                    "review": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": true,
+                  "description": "The label names the SDK's blocks use, by what each means."
+                },
                 "assignee": {
                   "anyOf": [
                     {
@@ -711,49 +760,26 @@
                     }
                   ]
                 },
-                "labels": {
-                  "type": "object",
-                  "properties": {
-                    "eligible": {
-                      "type": "string"
-                    },
-                    "inProgress": {
-                      "type": "string"
-                    },
-                    "needsReview": {
-                      "type": "string"
-                    },
-                    "changesRequested": {
-                      "type": "string"
-                    },
-                    "approved": {
-                      "type": "string"
-                    },
-                    "needsHuman": {
-                      "type": "string"
-                    },
-                    "needsClarification": {
-                      "type": "string"
-                    },
-                    "stale": {
-                      "type": "string"
-                    },
-                    "ship": {
-                      "type": "string"
-                    },
-                    "hybrid": {
-                      "type": "string"
-                    },
-                    "readyForPerson": {
-                      "type": "string"
-                    }
+                "humanOnly": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
                   },
-                  "additionalProperties": true,
-                  "description": "The label names the SDK's blocks use, by what each means."
+                  "description": "Decisions the agent must stop for and leave to a person, beyond the repo's and the machine's."
                 },
-                "base": {
-                  "type": "string",
-                  "description": "The branch the flow's work starts from and its pull requests target, such as develop in git flow. Unset: the repo's default branch."
+                "humanOnlyPaths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Paths a change must not touch; one that does goes to a person instead of a pull request."
+                },
+                "notes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Repo facts the agent should know."
                 },
                 "localGate": {
                   "type": "array",
@@ -779,26 +805,9 @@
                     }
                   ]
                 },
-                "humanOnly": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Decisions the agent must stop for and leave to a person, beyond the repo's and the machine's."
-                },
-                "humanOnlyPaths": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Paths a change must not touch; one that does goes to a person instead of a pull request."
-                },
-                "notes": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Repo facts the agent should know."
+                "base": {
+                  "type": "string",
+                  "description": "The branch the flow's work starts from and its pull requests target, such as develop in git flow. Unset: the repo's default branch."
                 },
                 "ciRounds": {
                   "type": "integer",
@@ -924,6 +933,49 @@
             "settings": {
               "type": "object",
               "properties": {
+                "labels": {
+                  "type": "object",
+                  "properties": {
+                    "eligible": {
+                      "type": "string"
+                    },
+                    "inProgress": {
+                      "type": "string"
+                    },
+                    "needsReview": {
+                      "type": "string"
+                    },
+                    "changesRequested": {
+                      "type": "string"
+                    },
+                    "approved": {
+                      "type": "string"
+                    },
+                    "needsHuman": {
+                      "type": "string"
+                    },
+                    "needsClarification": {
+                      "type": "string"
+                    },
+                    "stale": {
+                      "type": "string"
+                    },
+                    "ship": {
+                      "type": "string"
+                    },
+                    "hybrid": {
+                      "type": "string"
+                    },
+                    "readyForPerson": {
+                      "type": "string"
+                    },
+                    "review": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": true,
+                  "description": "The label names the SDK's blocks use, by what each means."
+                },
                 "assignee": {
                   "anyOf": [
                     {
@@ -964,50 +1016,6 @@
                     }
                   ]
                 },
-                "labels": {
-                  "type": "object",
-                  "properties": {
-                    "eligible": {
-                      "type": "string"
-                    },
-                    "inProgress": {
-                      "type": "string"
-                    },
-                    "needsReview": {
-                      "type": "string"
-                    },
-                    "changesRequested": {
-                      "type": "string"
-                    },
-                    "approved": {
-                      "type": "string"
-                    },
-                    "needsHuman": {
-                      "type": "string"
-                    },
-                    "needsClarification": {
-                      "type": "string"
-                    },
-                    "stale": {
-                      "type": "string"
-                    },
-                    "ship": {
-                      "type": "string"
-                    },
-                    "hybrid": {
-                      "type": "string"
-                    },
-                    "readyForPerson": {
-                      "type": "string"
-                    }
-                  },
-                  "additionalProperties": true,
-                  "description": "The label names the SDK's blocks use, by what each means."
-                },
-                "base": {
-                  "type": "string",
-                  "description": "The branch the flow's work starts from and its pull requests target, such as develop in git flow. Unset: the repo's default branch."
-                },
                 "board": {
                   "anyOf": [
                     {
@@ -1034,6 +1042,76 @@
                     }
                   ]
                 },
+                "base": {
+                  "type": "string",
+                  "description": "The branch the flow's work starts from and its pull requests target, such as develop in git flow. Unset: the repo's default branch."
+                },
+                "atOnce": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "How many of the epic's ready tasks the run implements at once. Default: 2."
+                },
+                "ship": {
+                  "type": "boolean",
+                  "description": "Whether the epic's layers are on the automated path: each pull request the run opens is labelled auto:ship, and the run merges each approved layer once the layers below it have merged."
+                },
+                "stackDepth": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "The most layers one stack may hold before the run stops starting new ones and waits for the bottom to merge."
+                },
+                "ciRounds": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "Pushes to fix red CI before a person takes over."
+                },
+                "ciTimeout": {
+                  "type": "string"
+                },
+                "ciGates": {
+                  "type": "string",
+                  "enum": ["required", "every"],
+                  "description": "The checks that must pass: those the base branch requires (every check when it requires none, or GitHub won't say), or every check."
+                },
+                "ciOptionalFailures": {
+                  "type": "string",
+                  "enum": ["hold", "ignore"],
+                  "description": "Whether a failing check that doesn't gate still makes CI red (hold), or is left alone (ignore)."
+                },
+                "holdMergesOnBrokenBase": {
+                  "type": "boolean",
+                  "description": "Whether an approved pull request waits to merge while CI on its base branch is red: the newest completed push run of a workflow there failed. A follow-up issue's fix still merges. Default: false."
+                },
+                "mergeHoldTimeout": {
+                  "type": "string"
+                },
+                "waitWithin": {
+                  "type": "string"
+                },
+                "humanOnly": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Decisions the agent must stop for and leave to a person, beyond the repo's and the machine's."
+                },
+                "humanOnlyPaths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Paths a change must not touch; one that does goes to a person instead of a pull request."
+                },
+                "notes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Repo facts the agent should know."
+                },
                 "localGate": {
                   "type": "array",
                   "items": {
@@ -1058,46 +1136,6 @@
                     }
                   ]
                 },
-                "humanOnly": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Decisions the agent must stop for and leave to a person, beyond the repo's and the machine's."
-                },
-                "humanOnlyPaths": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Paths a change must not touch; one that does goes to a person instead of a pull request."
-                },
-                "notes": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Repo facts the agent should know."
-                },
-                "ciRounds": {
-                  "type": "integer",
-                  "minimum": -9007199254740991,
-                  "maximum": 9007199254740991,
-                  "description": "Pushes to fix red CI before a person takes over."
-                },
-                "ciTimeout": {
-                  "type": "string"
-                },
-                "ciGates": {
-                  "type": "string",
-                  "enum": ["required", "every"],
-                  "description": "The checks that must pass: those the base branch requires (every check when it requires none, or GitHub won't say), or every check."
-                },
-                "ciOptionalFailures": {
-                  "type": "string",
-                  "enum": ["hold", "ignore"],
-                  "description": "Whether a failing check that doesn't gate still makes CI red (hold), or is left alone (ignore)."
-                },
                 "reviewers": {
                   "type": "array",
                   "items": {
@@ -1110,29 +1148,6 @@
                   "minimum": -9007199254740991,
                   "maximum": 9007199254740991,
                   "description": "Re-reviews of one pull request before a person takes over."
-                },
-                "stackDepth": {
-                  "type": "integer",
-                  "minimum": -9007199254740991,
-                  "maximum": 9007199254740991,
-                  "description": "The most layers one stack may hold before the run stops starting new ones and waits for the bottom to merge."
-                },
-                "holdMergesOnBrokenBase": {
-                  "type": "boolean",
-                  "description": "Whether an approved pull request waits to merge while CI on its base branch is red: the newest completed push run of a workflow there failed. A follow-up issue's fix still merges. Default: false."
-                },
-                "mergeHoldTimeout": {
-                  "type": "string"
-                },
-                "atOnce": {
-                  "type": "integer",
-                  "minimum": -9007199254740991,
-                  "maximum": 9007199254740991,
-                  "description": "How many of the epic's ready tasks the run implements at once. Default: 2."
-                },
-                "ship": {
-                  "type": "boolean",
-                  "description": "Whether the epic's layers are on the automated path: each pull request the run opens is labelled auto:ship, and the run merges each approved layer once the layers below it have merged."
                 }
               },
               "additionalProperties": true
@@ -1261,6 +1276,9 @@
                     },
                     "readyForPerson": {
                       "type": "string"
+                    },
+                    "review": {
+                      "type": "string"
                     }
                   },
                   "additionalProperties": true,
@@ -1296,6 +1314,27 @@
                     }
                   ]
                 },
+                "humanOnly": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Decisions the agent must stop for and leave to a person, beyond the repo's and the machine's."
+                },
+                "humanOnlyPaths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Paths a change must not touch; one that does goes to a person instead of a pull request."
+                },
+                "notes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Repo facts the agent should know."
+                },
                 "localGate": {
                   "type": "array",
                   "items": {
@@ -1319,27 +1358,6 @@
                       "type": "null"
                     }
                   ]
-                },
-                "humanOnly": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Decisions the agent must stop for and leave to a person, beyond the repo's and the machine's."
-                },
-                "humanOnlyPaths": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Paths a change must not touch; one that does goes to a person instead of a pull request."
-                },
-                "notes": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Repo facts the agent should know."
                 },
                 "ciRounds": {
                   "type": "integer",
@@ -1465,6 +1483,49 @@
             "settings": {
               "type": "object",
               "properties": {
+                "labels": {
+                  "type": "object",
+                  "properties": {
+                    "eligible": {
+                      "type": "string"
+                    },
+                    "inProgress": {
+                      "type": "string"
+                    },
+                    "needsReview": {
+                      "type": "string"
+                    },
+                    "changesRequested": {
+                      "type": "string"
+                    },
+                    "approved": {
+                      "type": "string"
+                    },
+                    "needsHuman": {
+                      "type": "string"
+                    },
+                    "needsClarification": {
+                      "type": "string"
+                    },
+                    "stale": {
+                      "type": "string"
+                    },
+                    "ship": {
+                      "type": "string"
+                    },
+                    "hybrid": {
+                      "type": "string"
+                    },
+                    "readyForPerson": {
+                      "type": "string"
+                    },
+                    "review": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": true,
+                  "description": "The label names the SDK's blocks use, by what each means."
+                },
                 "assignee": {
                   "anyOf": [
                     {
@@ -1505,50 +1566,6 @@
                     }
                   ]
                 },
-                "labels": {
-                  "type": "object",
-                  "properties": {
-                    "eligible": {
-                      "type": "string"
-                    },
-                    "inProgress": {
-                      "type": "string"
-                    },
-                    "needsReview": {
-                      "type": "string"
-                    },
-                    "changesRequested": {
-                      "type": "string"
-                    },
-                    "approved": {
-                      "type": "string"
-                    },
-                    "needsHuman": {
-                      "type": "string"
-                    },
-                    "needsClarification": {
-                      "type": "string"
-                    },
-                    "stale": {
-                      "type": "string"
-                    },
-                    "ship": {
-                      "type": "string"
-                    },
-                    "hybrid": {
-                      "type": "string"
-                    },
-                    "readyForPerson": {
-                      "type": "string"
-                    }
-                  },
-                  "additionalProperties": true,
-                  "description": "The label names the SDK's blocks use, by what each means."
-                },
-                "base": {
-                  "type": "string",
-                  "description": "The branch the flow's work starts from and its pull requests target, such as develop in git flow. Unset: the repo's default branch."
-                },
                 "board": {
                   "anyOf": [
                     {
@@ -1575,50 +1592,9 @@
                     }
                   ]
                 },
-                "localGate": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Commands the change must pass before its pull request opens."
-                },
-                "localGateRounds": {
-                  "type": "integer",
-                  "minimum": -9007199254740991,
-                  "maximum": 9007199254740991,
-                  "description": "Agent attempts to get the local gate passing before a person takes over."
-                },
-                "install": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "description": "Run in a fresh worktree before the agent starts. null for none."
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "humanOnly": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Decisions the agent must stop for and leave to a person, beyond the repo's and the machine's."
-                },
-                "humanOnlyPaths": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Paths a change must not touch; one that does goes to a person instead of a pull request."
-                },
-                "notes": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Repo facts the agent should know."
+                "base": {
+                  "type": "string",
+                  "description": "The branch the flow's work starts from and its pull requests target, such as develop in git flow. Unset: the repo's default branch."
                 },
                 "ciRounds": {
                   "type": "integer",
@@ -1651,6 +1627,51 @@
                   "minimum": -9007199254740991,
                   "maximum": 9007199254740991,
                   "description": "Re-reviews of one pull request before a person takes over."
+                },
+                "humanOnly": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Decisions the agent must stop for and leave to a person, beyond the repo's and the machine's."
+                },
+                "humanOnlyPaths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Paths a change must not touch; one that does goes to a person instead of a pull request."
+                },
+                "notes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Repo facts the agent should know."
+                },
+                "localGate": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Commands the change must pass before its pull request opens."
+                },
+                "localGateRounds": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "Agent attempts to get the local gate passing before a person takes over."
+                },
+                "install": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "description": "Run in a fresh worktree before the agent starts. null for none."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "additionalProperties": true
@@ -1744,6 +1765,49 @@
             "settings": {
               "type": "object",
               "properties": {
+                "labels": {
+                  "type": "object",
+                  "properties": {
+                    "eligible": {
+                      "type": "string"
+                    },
+                    "inProgress": {
+                      "type": "string"
+                    },
+                    "needsReview": {
+                      "type": "string"
+                    },
+                    "changesRequested": {
+                      "type": "string"
+                    },
+                    "approved": {
+                      "type": "string"
+                    },
+                    "needsHuman": {
+                      "type": "string"
+                    },
+                    "needsClarification": {
+                      "type": "string"
+                    },
+                    "stale": {
+                      "type": "string"
+                    },
+                    "ship": {
+                      "type": "string"
+                    },
+                    "hybrid": {
+                      "type": "string"
+                    },
+                    "readyForPerson": {
+                      "type": "string"
+                    },
+                    "review": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": true,
+                  "description": "The label names the SDK's blocks use, by what each means."
+                },
                 "assignee": {
                   "anyOf": [
                     {
@@ -1784,50 +1848,6 @@
                     }
                   ]
                 },
-                "labels": {
-                  "type": "object",
-                  "properties": {
-                    "eligible": {
-                      "type": "string"
-                    },
-                    "inProgress": {
-                      "type": "string"
-                    },
-                    "needsReview": {
-                      "type": "string"
-                    },
-                    "changesRequested": {
-                      "type": "string"
-                    },
-                    "approved": {
-                      "type": "string"
-                    },
-                    "needsHuman": {
-                      "type": "string"
-                    },
-                    "needsClarification": {
-                      "type": "string"
-                    },
-                    "stale": {
-                      "type": "string"
-                    },
-                    "ship": {
-                      "type": "string"
-                    },
-                    "hybrid": {
-                      "type": "string"
-                    },
-                    "readyForPerson": {
-                      "type": "string"
-                    }
-                  },
-                  "additionalProperties": true,
-                  "description": "The label names the SDK's blocks use, by what each means."
-                },
-                "base": {
-                  "type": "string",
-                  "description": "The branch the flow's work starts from and its pull requests target, such as develop in git flow. Unset: the repo's default branch."
-                },
                 "board": {
                   "anyOf": [
                     {
@@ -1853,6 +1873,10 @@
                       "type": "null"
                     }
                   ]
+                },
+                "base": {
+                  "type": "string",
+                  "description": "The branch the flow's work starts from and its pull requests target, such as develop in git flow. Unset: the repo's default branch."
                 },
                 "humanOnly": {
                   "type": "array",
@@ -1979,6 +2003,49 @@
             "settings": {
               "type": "object",
               "properties": {
+                "labels": {
+                  "type": "object",
+                  "properties": {
+                    "eligible": {
+                      "type": "string"
+                    },
+                    "inProgress": {
+                      "type": "string"
+                    },
+                    "needsReview": {
+                      "type": "string"
+                    },
+                    "changesRequested": {
+                      "type": "string"
+                    },
+                    "approved": {
+                      "type": "string"
+                    },
+                    "needsHuman": {
+                      "type": "string"
+                    },
+                    "needsClarification": {
+                      "type": "string"
+                    },
+                    "stale": {
+                      "type": "string"
+                    },
+                    "ship": {
+                      "type": "string"
+                    },
+                    "hybrid": {
+                      "type": "string"
+                    },
+                    "readyForPerson": {
+                      "type": "string"
+                    },
+                    "review": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": true,
+                  "description": "The label names the SDK's blocks use, by what each means."
+                },
                 "assignee": {
                   "anyOf": [
                     {
@@ -2019,49 +2086,18 @@
                     }
                   ]
                 },
-                "labels": {
-                  "type": "object",
-                  "properties": {
-                    "eligible": {
-                      "type": "string"
-                    },
-                    "inProgress": {
-                      "type": "string"
-                    },
-                    "needsReview": {
-                      "type": "string"
-                    },
-                    "changesRequested": {
-                      "type": "string"
-                    },
-                    "approved": {
-                      "type": "string"
-                    },
-                    "needsHuman": {
-                      "type": "string"
-                    },
-                    "needsClarification": {
-                      "type": "string"
-                    },
-                    "stale": {
-                      "type": "string"
-                    },
-                    "ship": {
-                      "type": "string"
-                    },
-                    "hybrid": {
-                      "type": "string"
-                    },
-                    "readyForPerson": {
-                      "type": "string"
-                    }
+                "reviewers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
                   },
-                  "additionalProperties": true,
-                  "description": "The label names the SDK's blocks use, by what each means."
+                  "description": "The reviewer pool: people by GitHub login, and the team's reviewer App as app:reviewer (apps: in config.yaml). A pull request with green CI asks one of the people at random to review it, never its author; each needs write access, since the reviewer merges on the automated path. The App reviews through its chernabog review check instead of being asked."
                 },
-                "base": {
-                  "type": "string",
-                  "description": "The branch the flow's work starts from and its pull requests target, such as develop in git flow. Unset: the repo's default branch."
+                "reviewRounds": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "Re-reviews of one pull request before a person takes over."
                 },
                 "humanOnly": {
                   "type": "array",
@@ -2084,18 +2120,9 @@
                   },
                   "description": "Repo facts the agent should know."
                 },
-                "reviewers": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "The reviewer pool: people by GitHub login, and the team's reviewer App as app:reviewer (apps: in config.yaml). A pull request with green CI asks one of the people at random to review it, never its author; each needs write access, since the reviewer merges on the automated path. The App reviews through its chernabog review check instead of being asked."
-                },
-                "reviewRounds": {
-                  "type": "integer",
-                  "minimum": -9007199254740991,
-                  "maximum": 9007199254740991,
-                  "description": "Re-reviews of one pull request before a person takes over."
+                "base": {
+                  "type": "string",
+                  "description": "The branch the flow's work starts from and its pull requests target, such as develop in git flow. Unset: the repo's default branch."
                 },
                 "holdMergesOnBrokenBase": {
                   "type": "boolean",
@@ -2103,6 +2130,25 @@
                 },
                 "mergeHoldTimeout": {
                   "type": "string"
+                },
+                "ciRounds": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "Pushes to fix red CI before a person takes over."
+                },
+                "ciTimeout": {
+                  "type": "string"
+                },
+                "ciGates": {
+                  "type": "string",
+                  "enum": ["required", "every"],
+                  "description": "The checks that must pass: those the base branch requires (every check when it requires none, or GitHub won't say), or every check."
+                },
+                "ciOptionalFailures": {
+                  "type": "string",
+                  "enum": ["hold", "ignore"],
+                  "description": "Whether a failing check that doesn't gate still makes CI red (hold), or is left alone (ignore)."
                 }
               },
               "additionalProperties": true
@@ -2231,14 +2277,34 @@
                     },
                     "readyForPerson": {
                       "type": "string"
+                    },
+                    "review": {
+                      "type": "string"
                     }
                   },
                   "additionalProperties": true,
                   "description": "The label names the SDK's blocks use, by what each means."
                 },
-                "base": {
-                  "type": "string",
-                  "description": "The branch the flow's work starts from and its pull requests target, such as develop in git flow. Unset: the repo's default branch."
+                "humanOnly": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Decisions the agent must stop for and leave to a person, beyond the repo's and the machine's."
+                },
+                "humanOnlyPaths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Paths a change must not touch; one that does goes to a person instead of a pull request."
+                },
+                "notes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Repo facts the agent should know."
                 },
                 "localGate": {
                   "type": "array",
@@ -2264,26 +2330,9 @@
                     }
                   ]
                 },
-                "humanOnly": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Decisions the agent must stop for and leave to a person, beyond the repo's and the machine's."
-                },
-                "humanOnlyPaths": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Paths a change must not touch; one that does goes to a person instead of a pull request."
-                },
-                "notes": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Repo facts the agent should know."
+                "base": {
+                  "type": "string",
+                  "description": "The branch the flow's work starts from and its pull requests target, such as develop in git flow. Unset: the repo's default branch."
                 },
                 "ciRounds": {
                   "type": "integer",
@@ -2396,6 +2445,49 @@
             "settings": {
               "type": "object",
               "properties": {
+                "labels": {
+                  "type": "object",
+                  "properties": {
+                    "eligible": {
+                      "type": "string"
+                    },
+                    "inProgress": {
+                      "type": "string"
+                    },
+                    "needsReview": {
+                      "type": "string"
+                    },
+                    "changesRequested": {
+                      "type": "string"
+                    },
+                    "approved": {
+                      "type": "string"
+                    },
+                    "needsHuman": {
+                      "type": "string"
+                    },
+                    "needsClarification": {
+                      "type": "string"
+                    },
+                    "stale": {
+                      "type": "string"
+                    },
+                    "ship": {
+                      "type": "string"
+                    },
+                    "hybrid": {
+                      "type": "string"
+                    },
+                    "readyForPerson": {
+                      "type": "string"
+                    },
+                    "review": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": true,
+                  "description": "The label names the SDK's blocks use, by what each means."
+                },
                 "assignee": {
                   "anyOf": [
                     {
@@ -2436,49 +2528,18 @@
                     }
                   ]
                 },
-                "labels": {
-                  "type": "object",
-                  "properties": {
-                    "eligible": {
-                      "type": "string"
-                    },
-                    "inProgress": {
-                      "type": "string"
-                    },
-                    "needsReview": {
-                      "type": "string"
-                    },
-                    "changesRequested": {
-                      "type": "string"
-                    },
-                    "approved": {
-                      "type": "string"
-                    },
-                    "needsHuman": {
-                      "type": "string"
-                    },
-                    "needsClarification": {
-                      "type": "string"
-                    },
-                    "stale": {
-                      "type": "string"
-                    },
-                    "ship": {
-                      "type": "string"
-                    },
-                    "hybrid": {
-                      "type": "string"
-                    },
-                    "readyForPerson": {
-                      "type": "string"
-                    }
+                "reviewers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
                   },
-                  "additionalProperties": true,
-                  "description": "The label names the SDK's blocks use, by what each means."
+                  "description": "The reviewer pool: people by GitHub login, and the team's reviewer App as app:reviewer (apps: in config.yaml). A pull request with green CI asks one of the people at random to review it, never its author; each needs write access, since the reviewer merges on the automated path. The App reviews through its chernabog review check instead of being asked."
                 },
-                "base": {
-                  "type": "string",
-                  "description": "The branch the flow's work starts from and its pull requests target, such as develop in git flow. Unset: the repo's default branch."
+                "reviewRounds": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "Re-reviews of one pull request before a person takes over."
                 },
                 "humanOnly": {
                   "type": "array",
@@ -2501,18 +2562,9 @@
                   },
                   "description": "Repo facts the agent should know."
                 },
-                "reviewers": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "The reviewer pool: people by GitHub login, and the team's reviewer App as app:reviewer (apps: in config.yaml). A pull request with green CI asks one of the people at random to review it, never its author; each needs write access, since the reviewer merges on the automated path. The App reviews through its chernabog review check instead of being asked."
-                },
-                "reviewRounds": {
-                  "type": "integer",
-                  "minimum": -9007199254740991,
-                  "maximum": 9007199254740991,
-                  "description": "Re-reviews of one pull request before a person takes over."
+                "base": {
+                  "type": "string",
+                  "description": "The branch the flow's work starts from and its pull requests target, such as develop in git flow. Unset: the repo's default branch."
                 },
                 "holdMergesOnBrokenBase": {
                   "type": "boolean",
@@ -2520,6 +2572,25 @@
                 },
                 "mergeHoldTimeout": {
                   "type": "string"
+                },
+                "ciRounds": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "Pushes to fix red CI before a person takes over."
+                },
+                "ciTimeout": {
+                  "type": "string"
+                },
+                "ciGates": {
+                  "type": "string",
+                  "enum": ["required", "every"],
+                  "description": "The checks that must pass: those the base branch requires (every check when it requires none, or GitHub won't say), or every check."
+                },
+                "ciOptionalFailures": {
+                  "type": "string",
+                  "enum": ["hold", "ignore"],
+                  "description": "Whether a failing check that doesn't gate still makes CI red (hold), or is left alone (ignore)."
                 }
               },
               "additionalProperties": true

@@ -1,0 +1,164 @@
+# The re-review organism (ADR 25): what a team tunes. When the author asks
+# again, it resumes the session of its own earlier review and says which of
+# its findings are remediated; with no review of its own to resume it reviews
+# afresh, as review does. reviewRounds caps the re-reviews, past which a
+# person decides. An approval on either way lands it through pr.landing, as
+# review's does: a held merge parks on merge-held, and one whose checks are
+# still running on merge-pending. A new run takes the pull request up at the
+# landing, under its own work item, once the base is green or the checks
+# settle. It is the re-review recipe: a repo copies it into
+# .chernabog/documents/ and compiles it, and its molecules come from this
+# package.
+flow: re-review
+subject: pull-request
+concurrency: 1
+trigger:
+  - use: review.requestedAgain
+# What each error the steps raise means for this flow (ADR 25, decision 2):
+# a pull request closed or gone while it ran leaves nothing to do, and one a
+# step already handed to a person ends there.
+failure:
+  NeedsHuman: told
+  NotFound: skip
+  PersonTold: told
+  PullRequestClosed: skip
+  Skip: skip
+  StepFailed: fail
+steps:
+  # One that changes a behavior spec no person approved goes to a person, unreviewed.
+  - id: spec
+    use: pr.specGuard
+    in: { pr: trigger.pr }
+  - id: earlier
+    use: review.latestOwn
+    in: { pr: trigger.pr }
+    on:
+      # No review of its own to resume, as one posted before markers named
+      # their reviewer: a first review, as review's.
+      none:
+        steps:
+          - id: review
+            use: review.round
+            in: { pr: trigger.pr }
+            with: { round: 1, role: reviewer }
+            on:
+              # An approval goes on to land.
+              approve:
+                steps: []
+              changes:
+                steps:
+                  - end: done
+                    summary: review.changesAsked
+      found:
+        as: own
+        steps:
+          - id: rounds
+            use: review.roundsLeft
+            in: { review: own }
+            on:
+              exhausted:
+                as: why
+                steps:
+                  - id: capped
+                    use: pr.handToPerson
+                    in: { pr: trigger.pr, reason: why }
+                  - end: needs-human
+                    reason: capped
+          - id: recheck
+            use: review.recheck
+            in: { pr: trigger.pr, review: own }
+            on:
+              # An approval goes on to land.
+              approve:
+                steps: []
+              changes:
+                as: open
+                steps:
+                  - id: handed
+                    use: pr.handToPerson
+                    in: { pr: trigger.pr, reason: open.reason }
+                  - end: needs-human
+                    reason: handed
+  # Both ways to an approval land here, so one park takes a held merge up
+  # (one phase, one continuation), and only what pr.landing says ships
+  # merges, on every way here, a run that takes a held merge up included.
+  # Where it doesn't merge, the record goes back to approved, which an
+  # approval left it on already, so a held merge taken up leaves merge-held
+  # and isn't offered again.
+  - id: land
+    use: "@chernabog/recipes/pr.landing@0"
+    in: { pr: trigger.pr }
+    on:
+      unshipped:
+        as: person
+        steps:
+          - id: unshippedApproved
+            use: progress.advance
+            with: { phase: approved }
+          - end: done
+            summary: person.summary
+      stacked:
+        as: below
+        steps:
+          - id: stackedApproved
+            use: progress.advance
+            with: { phase: approved }
+          - end: done
+            summary: below.summary
+      conflicts:
+        as: conflicting
+        steps:
+          - id: conflictsApproved
+            use: progress.advance
+            with: { phase: approved }
+          - end: done
+            summary: conflicting.summary
+      # While its own checks run, the run parks and ends, waiting for none
+      # (#859). A run that takes the pull request up once they settle lands
+      # it again from the start, whether it still ships included; one whose
+      # checks ran for two hours hands it to a person.
+      pending:
+        as: running
+        steps:
+          - park: merge-pending
+            until: { use: ci.settled, in: { pr: trigger.pr } }
+            within: 2 hours
+            carry: []
+            resume: land
+            expired:
+              - id: stillRunning
+                use: pr.handToPerson
+                in: { pr: trigger.pr }
+                with:
+                  {
+                    reason: "Its checks were still running two hours after it was approved, so the merge didn't go on.",
+                  }
+              - end: needs-human
+                reason: stillRunning
+      # While CI on the base is red, the run says so, parks and ends. A run
+      # that takes the pull request up lands it again; one held past the
+      # team's mergeHoldTimeout, or its ciTimeout when it sets none, as
+      # pr.land's hold reads them, hands it to a person, who decides whether
+      # it lands.
+      held:
+        as: holding
+        steps:
+          - id: holdSaid
+            use: pr.sayHeld
+            in: { pr: trigger.pr, base: holding.base }
+          - park: merge-held
+            until: { use: pr.baseSettled, in: { pr: trigger.pr } }
+            within: { setting: mergeHoldTimeout, default: 1 day }
+            carry: []
+            resume: land
+            expired:
+              - id: heldFor
+                use: pr.heldTooLong
+                in: { pr: trigger.pr }
+              - id: stayedRed
+                use: pr.handToPerson
+                in: { pr: trigger.pr, reason: heldFor }
+              - end: needs-human
+                reason: stayedRed
+  - end: done
+    summary: land.summary

@@ -4,21 +4,24 @@
   "workspaces": {
     "": {
       "dependencies": {
-        "@chernabog/recipes": "0.7.0",
-        "@chernabog/sdk": "0.14.0",
+        "@chernabog/recipes": "0.9.0",
+        "@chernabog/recipes@0": "npm:@chernabog/recipes@^0",
+        "@chernabog/sdk": "0.16.0",
       },
       "devDependencies": {
-        "@chernabog/core": "2.0.0",
+        "@chernabog/core": "2.1.1",
         "effect": "4.0.5",
       },
     },
   },
   "packages": {
-    "@chernabog/core": ["@chernabog/core@2.0.0", "", { "peerDependencies": { "effect": "4.0.5" } }, "sha512-uPX8c4lrfhpOjUvb7i1gSuhQjC1ATAOknQniMobHYlvxDzik/pwalCtxub1cTJ55Oa2e5tIF0AXKnpmIo5kE9w=="],
+    "@chernabog/core": ["@chernabog/core@2.1.1", "", { "peerDependencies": { "effect": "4.0.5" } }, "sha512-VyEAEVMzVXpG33iWr+XXEHBUEA6sa0W+hWKPF0YRV97/60Wj8MA+QBW2COhb4gcTV7tCXtJmhPtx/J9CwY+x7A=="],
 
-    "@chernabog/recipes": ["@chernabog/recipes@0.7.0", "", { "peerDependencies": { "@chernabog/core": "^2.0.0", "@chernabog/sdk": ">=0.14.0 <0.15.0" } }, "sha512-4sp9j8+No+51MZe2S6SP+LKDLibJoeafQOHFMPlwz5uLsGEMTafrVNUiep97r4AkN+LtNfLiZjRD7dyhzqVK3A=="],
+    "@chernabog/recipes": ["@chernabog/recipes@0.9.0", "", { "peerDependencies": { "@chernabog/core": "^2.0.0", "@chernabog/sdk": ">=0.16.0 <0.17.0" } }, "sha512-ghBGkZc4gL89c3wc13W8OwCnTfFrJfuSbAf9iMK2owwDYxubtQkYS06QA68epcVWXwoYUJLo2Zv1PEShNVvyIQ=="],
 
-    "@chernabog/sdk": ["@chernabog/sdk@0.14.0", "", { "peerDependencies": { "@chernabog/core": "^2.0.0", "effect": "4.0.5" } }, "sha512-Lps0Css+s3sGGIYJPOJUibAO5cG+rjJ54dXUz1rZ4Fh5sITJc1NPUXl1K6iXLe7aAxgxeUKqy02ggBo3EgwOCQ=="],
+    "@chernabog/recipes@0": ["@chernabog/recipes@0.9.0", "", { "peerDependencies": { "@chernabog/core": "^2.0.0", "@chernabog/sdk": ">=0.16.0 <0.17.0" } }, "sha512-ghBGkZc4gL89c3wc13W8OwCnTfFrJfuSbAf9iMK2owwDYxubtQkYS06QA68epcVWXwoYUJLo2Zv1PEShNVvyIQ=="],
+
+    "@chernabog/sdk": ["@chernabog/sdk@0.16.0", "", { "peerDependencies": { "@chernabog/core": "^2.0.0", "effect": "4.0.5" } }, "sha512-5Y2o5hZrfEvQpOY4FBV3+e7EMhYN56ZfMtmVsSIR+95t//33671BnaBvkk5PHZWPK+q3/CUVNYyra94sGZP9tQ=="],
 
     "effect": ["effect@4.0.5", "", {}, "sha512-BY4/28NlpOd99yzmV741xbVGmp+1U7tks4oB7F/Png64bTa5tm5eCA6W0RiXsnuLDDoJpjfVSo4Dnq4BZb/89Q=="],
   }
