@@ -78,7 +78,7 @@ const CLAIM_REF = "chernabog/claim-ref";
 // park: the run that takes the item up from its record carries on with them,
 // as a CI job's next one does, and so does one interrupted by its process's
 // stop: the run that repeats its phase uses them again. Two exceptions. A
-// park lets go of the claim refs its run holds, its item's and any other
+// park or an interruption lets go of the claim refs its run holds, its item's and any other
 // (an epic's), so the run that takes the item up may claim them, in whatever
 // process it runs (#709). And the requeue marker is released on an
 // interruption alone, so the item's trigger offers it again for that run
@@ -88,9 +88,14 @@ const keptOn = (marker: RunMarkerRoot, ending: string) => {
     return ending !== "interrupted";
   }
 
-  // A run that lost an item still lets go of the claims that name it: the
-  // release deletes only a ref naming this run, so a taker's claim stays.
-  if (marker.name === CLAIM_REF && (ending === "ended-at-park" || ending === "lost")) {
+  // A run that lost, parked or was interrupted still lets go of the claims
+  // that name it: a claim names its run, so the run that repeats the phase
+  // (another id) could not use it. The release deletes only a ref naming
+  // this run, so a taker's claim stays.
+  if (
+    marker.name === CLAIM_REF &&
+    (ending === "ended-at-park" || ending === "lost" || ending === "interrupted")
+  ) {
     return false;
   }
 

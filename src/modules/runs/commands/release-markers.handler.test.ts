@@ -83,6 +83,29 @@ describe("releaseMarkersHandler", () => {
     );
   });
 
+  effect("lets go of an interrupted epic run's claim ref so the next run can claim it", () => {
+    const releases: Array<{ runId: string; name: string; args: Schema.Json }> = [];
+
+    return Effect.gen(function* () {
+      const done = yield* releaseMarkersHandler();
+
+      expect(names(done.released)).toEqual(["chernabog/claim-ref"]);
+      expect(done.kept).toEqual([]);
+      expect(releases.map((release) => [release.runId, release.name])).toEqual([
+        ["a", "chernabog/claim-ref"],
+      ]);
+    }).pipe(
+      Effect.provide([
+        runtime([run("a", "interrupted")], [marker("a", "chernabog/claim-ref")], {
+          items: [],
+          markers: ["chernabog/claim-ref"],
+          releases,
+        }),
+        PassThroughUnitOfWork,
+      ]),
+    );
+  });
+
   effect("keeps a marker on an ending its keepOn names, and releases it on any other", () =>
     Effect.gen(function* () {
       const done = yield* releaseMarkersHandler();
