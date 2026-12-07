@@ -12,10 +12,10 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import implement from "../packages/recipes/flows/implement.ts";
 import { mayStart } from "../src/modules/runs/domain/run/work-item.value-object.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { listRunWaitsHandler } from "../src/modules/runs/queries/list-run-waits.handler.ts";
+import implement from "./copied-recipes/implement.ts";
 import { effect } from "./effect-test.ts";
 import {
   type Fake,

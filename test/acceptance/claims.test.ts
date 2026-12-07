@@ -99,11 +99,13 @@ describe("a claim ref", () => {
 });
 
 // The implement recipe as a repo baked it before claims were refs: it claims,
-// but never wraps its run in Claims.releasing.
+// but never wraps its run in Claims.releasing. The fixture is the last
+// TypeScript implement recipe @chernabog/recipes shipped, before its recipes
+// were organisms (#825).
 const RELEASING = "        Claims.releasing(Claims.issue(issue)),\n";
 
 const unreleasing = readFileSync(
-  new URL("../../packages/recipes/flows/implement.ts", import.meta.url),
+  new URL("fixtures/implement-recipe.flow.txt", import.meta.url),
   "utf8",
 ).replace(RELEASING, "");
 

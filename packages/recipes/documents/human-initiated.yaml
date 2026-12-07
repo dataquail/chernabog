@@ -13,9 +13,8 @@
 # for CI in itself, each round as long as the team's ciTimeout, but all its
 # rounds together never past an hour from the pull request's opening
 # (ci.deadline), well inside a spoke's phase bound, and then goes to a
-# person. It has no
-# trigger, so nothing starts it on a schedule. A repo copies it into
-# .chernabog/documents/.
+# person. It has no trigger, so nothing starts it on a schedule. It is a
+# recipe: a repo copies it into .chernabog/documents/ and compiles it.
 flow: human-initiated
 subject: issue
 start: true

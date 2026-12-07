@@ -9,7 +9,8 @@
 # While CI on its base is red, or its own checks still run, the merge
 # holds: the run parks, and ends; a new run takes the pull request up at the
 # landing once the base is green, or the checks settled, and pr.landing
-# decides again. A repo copies it into .chernabog/documents/.
+# decides again. It is a recipe: a repo copies it into .chernabog/documents/
+# and compiles it.
 flow: land
 subject: pull-request
 concurrency: 1

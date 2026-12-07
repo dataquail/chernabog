@@ -6,9 +6,9 @@
 # own checks are still running, the merge waits: the run parks, and ends; a
 # new run takes the pull request up at the landing once the base is green or
 # the checks settle, and pr.landing decides again, whether it still ships
-# included. A repo copies it into
-# .chernabog/documents/, and its molecules come from this package; it
-# becomes the review recipe in #825.
+# included. It is the review recipe: a repo copies it into
+# .chernabog/documents/ and compiles it, and its molecules come from this
+# package.
 flow: review
 subject: pull-request
 concurrency: 1

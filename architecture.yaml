@@ -138,14 +138,11 @@ graph:
         - "scripts/dashboard-dev.ts"
         # The acceptance sandbox runs it as a child process, for a lockfile.
         - "test/acceptance/lockfile.ts"
-        # `bun run test:composed` loads it first, by --preload.
-        - "test/composed-recipes.preload.ts"
         # The feature runner's tests run it on its own, by path, to see it fail.
         - "test/gherkin/fixtures/broken.entry.ts"
-        # A repo's flows are loaded by path (src/platform/flow-loader.ts): these
-        # are the recipes `chernabog recipes add` copies and a repo's
-        # `flows.<name>.from` imports.
-        - "~/recipes/**"
+        # The organisms compiled, which test/organisms.ts loads by name, and
+        # the acceptance sandbox bakes by path.
+        - "test/compiled-organisms/**"
   reach:
     - name: domain-reaches-no-adapter
       message: >-
@@ -1725,29 +1722,6 @@ tree:
       # Phases.park, the one park, which records the wait first.
       "phases.ts": {}
 
-  "~/recipes/":
-    message: >-
-      The published @chernabog/recipes: the recipes a repo copies into its .chernabog/ or imports
-      from it, in the recipe package format (its package.json's `chernabog.recipes`).
-    layout: open
-    imports:
-      reset: true
-      message: >-
-        A recipe is a person's flow, copied or imported: it names the published SDK and effect,
-        and nothing of the daemon's.
-      external: [effect]
-      allow: ["~/sdk/**"]
-    children:
-      # One flow per recipe, named for it, and the prompts the flows render.
-      "flows/":
-        children:
-          "*.ts":
-            surface: [{ use: flow-exports-only-itself }, { use: no-star-exports }]
-            members: [{ use: no-bare-park }]
-      "prompts/":
-        children:
-          "*.md": {}
-
   "~/dashboard/":
     message: >-
       The browser tier: the dashboard the daemon serves, a React page Bun bundles from its
@@ -1802,7 +1776,16 @@ tree:
         # feature file with (docs/adr/0022-behavior-specs-in-gherkin.md).
         - "@cucumber/gherkin"
         - "@cucumber/messages"
-      allow: ["node:**", "@/**", "~/core/**", "~/sdk/**", "~/recipes/**", "test/**", "scripts/**"]
+      allow:
+        [
+          "node:**",
+          "@/**",
+          "~/core/**",
+          "~/sdk/**",
+          "~/recipes/package.json",
+          "test/**",
+          "scripts/**",
+        ]
     children:
       # The acceptance tier: its tests, and the harnesses they share — the sandbox they drive the
       # built CLI in, the fake GitHub and registry it talks to, the lockfile reader, the live
@@ -1842,6 +1825,16 @@ tree:
           "fixtures/":
             children:
               "*.ts": {}
+      # The last TypeScript recipes @chernabog/recipes shipped, as the repos that copied them
+      # still run them: flows, held to what a recipe's flow was.
+      "copied-recipes/":
+        children:
+          "*.ts":
+            surface: [{ use: flow-exports-only-itself }, { use: no-star-exports }]
+            members: [{ use: no-bare-park }]
+          "README.md": {}
+      # The organisms compiled, as `recipes compile` writes them (test/compiled-organisms.test.ts).
+      "compiled-organisms/": { layout: open }
       "*.test.ts":
         surface: [{ use: test-exports-nothing }]
 

@@ -13,7 +13,6 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import plan from "../packages/recipes/flows/plan.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { documentOf } from "./compose-harness.ts";
 import {
@@ -23,6 +22,7 @@ import {
   PLAN_SCENARIOS,
   PLAN_WORK_ITEM,
 } from "./compose-scenarios.ts";
+import plan from "./copied-recipes/plan.ts";
 import { effect } from "./effect-test.ts";
 import { organism } from "./organisms.ts";
 import { flowTriggered, ISSUE, repo, repoFake, runToEnd, summaryOf } from "./sdk-fakes.ts";

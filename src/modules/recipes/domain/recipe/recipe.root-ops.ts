@@ -30,6 +30,7 @@ const filesOf = (recipe: RecipeRoot): ReadonlyArray<string> => [
 ];
 
 const DOCUMENTS = "documents/";
+const DOCUMENT_FILE = /^documents\/(.+)\.ya?ml$/;
 
 // The flow it brings, or the flow document, by which a repo is said to have
 // copied it.
@@ -39,13 +40,23 @@ const flowFileOf = (recipe: RecipeRoot) => recipe.flow;
 // into .chernabog/documents/ and compiles, and never imports.
 const isDocument = (recipe: RecipeRoot) => recipe.flow.startsWith(DOCUMENTS);
 
+// The flow file a flow document under .chernabog/ compiles to, which takes
+// the document's file name; none for a file that isn't a document.
+const compiledFlowOf = (file: string) =>
+  Option.map(
+    Option.liftPredicate(file, (each) => DOCUMENT_FILE.test(each)),
+    (document) => document.replace(DOCUMENT_FILE, "flows/$1.ts"),
+  );
+
+// The flow files these files under .chernabog/ compile to: generated, so
+// neither a copy to update nor the repo's own flow.
+const compiledFlowsOf = (files: ReadonlyArray<string>) =>
+  new Set(files.flatMap((file) => Option.toArray(compiledFlowOf(file))));
+
 // The flow file a repo runs it from: its own, or the one its document
 // compiles to, which takes the document's file name, whatever the recipe's.
 const runsFrom = (recipe: RecipeRoot) =>
-  Option.match(Option.liftPredicate(recipe, isDocument), {
-    onNone: () => recipe.flow,
-    onSome: (document) => document.flow.replace(/^documents\/(.+)\.ya?ml$/, "flows/$1.ts"),
-  });
+  Option.getOrElse(compiledFlowOf(recipe.flow), () => recipe.flow);
 
 // The official package first, then the rest by name, so where two packages
 // bring the same file the official one is matched.
@@ -141,10 +152,34 @@ const copiesIn = (
     );
 
   return Arr.dedupeWith(
-    [...byFlow, ...byRecord].filter((copy) => wanted(copy.recipe)),
+    [...byFlow, ...byRecord].filter(
+      (copy) => wanted(copy.recipe) && filesOf(copy.recipe).includes(copy.packageFile),
+    ),
     (left, right) => left.file === right.file,
   );
 };
+
+// The files the repo has that it recorded as copied from an installed
+// recipe that no longer ships them, such as a TypeScript recipe's flow once
+// the recipe is an organism: the repo's own now, which nothing updates. A
+// record of a package that isn't installed says nothing either way.
+const outgrown = (
+  packages: ReadonlyArray<RecipePackage>,
+  records: Readonly<Record<string, CopiedRecord>>,
+  has: (file: string) => boolean,
+): ReadonlyArray<Copy> =>
+  Object.entries(records)
+    .filter(([file]) => has(file))
+    .flatMap(([file, record]) =>
+      Option.toArray(
+        Option.map(Result.getSuccess(named(packages, record.from)), (recipe): Copy => ({
+          file,
+          packageFile: Option.getOrElse(Option.fromUndefinedOr(record.file), () => file),
+          recipe,
+        })),
+      ),
+    )
+    .filter((copy) => !filesOf(copy.recipe).includes(copy.packageFile));
 
 // A recipe as `<package>/<recipe>`, however a person named it.
 const fullRef = (text: string) => {
@@ -156,12 +191,15 @@ const fullRef = (text: string) => {
 export const RecipeRootOps = {
   fullRef,
   copiesIn,
+  outgrown,
   docsOf,
   refOf,
   filesOf,
   flowFileOf,
   isDocument,
   runsFrom,
+  compiledFlowOf,
+  compiledFlowsOf,
   recipesOf,
   named,
   allNamed,

@@ -1,9 +1,11 @@
 import { PassThroughUnitOfWork } from "@effect-server-utils/unit-of-work/testing";
 import { describe, expect } from "bun:test";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import { effect } from "../../../../test/effect-test.ts";
 import { jsonText, manifestOf, recipeRepo } from "../../../../test/recipe-repo.ts";
+import { addRecipesHandler } from "./add-recipes.handler.ts";
 import { updateRecipesHandler } from "./update-recipes.handler.ts";
 
 const copied = (version: string) => ({ from: "@chernabog/recipes", version });
@@ -70,6 +72,109 @@ describe("updateRecipesHandler", () => {
         expect(again.packages).toEqual([]);
         expect(again.changes).toEqual([]);
       }).pipe(Effect.provide([repo.layer, PassThroughUnitOfWork])),
+  );
+
+  // A TypeScript recipe's flow the repo copied, from a recipe that is an
+  // organism now: said, and kept as it is, rather than skipped unseen.
+  const outgrown = recipeRepo({
+    ".chernabog/package.json": jsonText({
+      devDependencies: { "@chernabog/sdk": "0.6.0", "@acme/organisms": "1.0.0" },
+      chernabog: {
+        copied: { "flows/tuned.ts": { from: "@acme/organisms/tuned", version: "0.9.0" } },
+      },
+    }),
+    ".chernabog/flows/tuned.ts": "ours\n",
+  });
+
+  effect("says a copy its recipe no longer ships is the repo's own, and keeps it", () =>
+    Effect.gen(function* () {
+      const updated = yield* updateRecipesHandler({
+        root: "/repo",
+        names: [],
+        unrecorded: "adopt",
+      });
+
+      expect(updated.changes.map((change) => [change.file, change.change, change.from])).toEqual([
+        [".chernabog/flows/tuned.ts", "outgrown", Option.some("0.9.0")],
+      ]);
+      expect(outgrown.stored["/repo/.chernabog/flows/tuned.ts"]).toBe("ours\n");
+    }).pipe(Effect.provide([outgrown.layer, PassThroughUnitOfWork])),
+  );
+
+  // The same copy, under the name its organism's document compiles to.
+  const replaced = recipeRepo({
+    ".chernabog/package.json": jsonText({
+      devDependencies: { "@chernabog/sdk": "0.6.0", "@acme/organisms": "1.0.0" },
+      chernabog: {
+        copied: { "flows/acme-tuned.ts": { from: "@acme/organisms/tuned", version: "0.9.0" } },
+      },
+    }),
+    ".chernabog/flows/acme-tuned.ts": "ours\n",
+  });
+
+  effect(
+    "is up to date once the person follows the outgrown advice and the document compiles in its place",
+    () =>
+      Effect.gen(function* () {
+        const before = yield* updateRecipesHandler({
+          root: "/repo",
+          names: [],
+          unrecorded: "adopt",
+        });
+
+        expect(before.changes.map((change) => [change.file, change.change])).toEqual([
+          [".chernabog/flows/acme-tuned.ts", "outgrown"],
+        ]);
+
+        // Delete it, add the recipe again, and compile its document, which
+        // writes the flow file the copy was.
+        delete replaced.stored["/repo/.chernabog/flows/acme-tuned.ts"];
+        yield* addRecipesHandler({ root: "/repo", names: ["@acme/organisms/tuned"] });
+        replaced.stored["/repo/.chernabog/flows/acme-tuned.ts"] = "compiled\n";
+
+        expect(manifestOf(replaced.stored).chernabog?.copied).toEqual({
+          "documents/acme-tuned.yaml": { from: "@acme/organisms/tuned", version: "1.0.0" },
+          "prompts/acme-tuned.md": { from: "@acme/organisms/tuned", version: "1.0.0" },
+        });
+
+        const after = yield* updateRecipesHandler({
+          root: "/repo",
+          names: [],
+          unrecorded: "adopt",
+        });
+
+        expect(after.packages).toEqual([]);
+        expect(after.changes).toEqual([]);
+      }).pipe(Effect.provide([replaced.layer, PassThroughUnitOfWork])),
+  );
+
+  // A record an earlier version left of a flow a document now compiles to.
+  const generated = recipeRepo({
+    ".chernabog/package.json": jsonText({
+      devDependencies: { "@chernabog/sdk": "0.6.0", "@acme/organisms": "1.0.0" },
+      chernabog: {
+        copied: {
+          "documents/acme-tuned.yaml": { from: "@acme/organisms/tuned", version: "1.0.0" },
+          "flows/acme-tuned.ts": { from: "@acme/organisms/tuned", version: "0.9.0" },
+          "prompts/acme-tuned.md": { from: "@acme/organisms/tuned", version: "1.0.0" },
+        },
+      },
+    }),
+    ".chernabog/documents/acme-tuned.yaml": "flow: acme-tuned\n",
+    ".chernabog/prompts/acme-tuned.md": "tuned prompt\n",
+    ".chernabog/flows/acme-tuned.ts": "compiled\n",
+  });
+
+  effect("never says a flow a document compiles to has outgrown its recipe", () =>
+    Effect.gen(function* () {
+      const updated = yield* updateRecipesHandler({
+        root: "/repo",
+        names: [],
+        unrecorded: "adopt",
+      });
+
+      expect(updated.changes).toEqual([]);
+    }).pipe(Effect.provide([generated.layer, PassThroughUnitOfWork])),
   );
 
   const uncopied = recipeRepo({ ".chernabog/flows/review.ts": "review\n" });

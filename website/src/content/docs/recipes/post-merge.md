@@ -7,7 +7,7 @@ description: The post-merge recipe, which watches CI on the merge commit of the 
 chernabog recipes add post-merge
 ```
 
-Bakes `.chernabog/flows/post-merge.ts`. It renders no prompt and starts no agent session.
+An [organism](/chernabog/flows/documents/): copying it writes `.chernabog/documents/post-merge.yaml`, which `chernabog recipes compile` turns into `.chernabog/flows/post-merge.ts` and the modules of the [molecules](/chernabog/flows/documents/#molecules) it uses. It renders no prompt and starts no agent session.
 
 Once a pull request merges, nothing else looks at what happens next. When CI on the base branch goes red on the merge commit, a person finds out when the next pull request's CI fails, or when someone happens to notice. The fix is often a small, well-defined task, which is the work [`implement`](/chernabog/recipes/implement/) takes.
 

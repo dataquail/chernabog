@@ -241,8 +241,11 @@ personas and accounts come in from the machine module's
 `chernabog init` scaffolds no flows. A **recipe** is a complete flow from a
 **recipe package**, an npm package a repo installs in `.chernabog/` with bun.
 A repo copies a recipe (`init --recipes`, `chernabog recipes add`), and the
-file is its own from then on, or imports it (`recipes add --import`, which
-writes `flows.<name>.from` in config.yaml), and it runs from the package.
+file is its own from then on, or imports a package's TypeScript one
+(`recipes add --import`, which writes `flows.<name>.from` in config.yaml),
+and it runs from the package. `@chernabog/recipes`' recipes are organisms
+(#825): flow documents in `packages/recipes/documents/`, which a repo copies
+into `.chernabog/documents/` and compiles, and never imports.
 
 - **The binary bundles no recipes and no list of them.** `packages/recipes/`
   is `@chernabog/recipes`, released on its own release-please component. Its
@@ -294,9 +297,18 @@ writes `flows.<name>.from` in config.yaml), and it runs from the package.
 - A recipe is written out from SDK **blocks**, trigger included, so its
   policy is in the repo's file. The SDK exports no whole workflows or
   review-loop triggers; add a block rather than hide a decision in one.
-- This repo's own `.chernabog/flows/` are copied recipes. Keep them in step
-  with `packages/recipes/` (`chernabog recipes diff`, from a sandbox, shows
-  where they differ).
+- **Tests run the organisms compiled**, from `test/compiled-organisms/`,
+  which `bun run gen:organisms` writes and `test/compiled-organisms.test.ts`
+  holds to what they compile to; regenerate it after changing an organism,
+  a molecule or an atom a generated flow names. The acceptance sandbox bakes
+  them as a repo that ran `recipes compile` holds them. The last TypeScript
+  recipes are kept in `test/copied-recipes/` as the copies repos still run:
+  the organisms' parity tests and the recipes' own CI-job park tests use
+  them.
+- This repo's own `.chernabog/` imports the TypeScript recipes of
+  `@chernabog/recipes` 0.7.0 (`flows.<name>.from` in its config.yaml), which
+  keep loading at that pin. Moving it to the organisms is a person's
+  (`humanOnlyPaths`).
 - **Activity names are journal keys**: a run in flight resumes by them, and a
   package version reaches every repo that imports it at once. Keep a recipe's
   step names when you change it, and never rename one in a block.

@@ -18,10 +18,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import addressReview from "../packages/recipes/flows/address-review.ts";
-import implement from "../packages/recipes/flows/implement.ts";
 import { mayStart } from "../src/modules/runs/domain/run/work-item.value-object.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
+import addressReview from "./copied-recipes/address-review.ts";
+import implement from "./copied-recipes/implement.ts";
 import { effect } from "./effect-test.ts";
 import { organismFlow } from "./organisms.ts";
 import {

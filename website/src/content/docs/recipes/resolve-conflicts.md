@@ -7,7 +7,7 @@ description: The resolve-conflicts recipe, which merges the base into the person
 chernabog recipes add resolve-conflicts
 ```
 
-Bakes `.chernabog/flows/resolve-conflicts.ts` and its prompt, `.chernabog/prompts/resolve-conflicts.md`.
+An [organism](/chernabog/flows/documents/): copying it writes `.chernabog/documents/resolve-conflicts.yaml`, which `chernabog recipes compile` turns into `.chernabog/flows/resolve-conflicts.ts` and the modules of the [molecules](/chernabog/flows/documents/#molecules) it uses. It also copies its prompt, `.chernabog/prompts/resolve-conflicts.md`.
 
 GitHub runs no CI on a pull request that conflicts with its base, and won't merge it. Without this recipe such a pull request is stuck: a run waiting for its CI waits for checks that never start, up to `ciTimeout`, and an approval of an `auto:ship` pull request can't merge it. It happens whenever several agent pull requests are in flight at once and two of them change the same file, a lockfile most often.
 

@@ -9,14 +9,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import addressReviewRecipe from "../packages/recipes/flows/address-review.ts";
-import epicRecipe from "../packages/recipes/flows/epic.ts";
-import implementRecipe from "../packages/recipes/flows/implement.ts";
-import planRecipe from "../packages/recipes/flows/plan.ts";
-import postMergeRecipe from "../packages/recipes/flows/post-merge.ts";
-import reReviewRecipe from "../packages/recipes/flows/re-review.ts";
-import resolveConflictsRecipe from "../packages/recipes/flows/resolve-conflicts.ts";
-import reviewRecipe from "../packages/recipes/flows/review.ts";
 import {
   ADDRESS_REVIEW_DOCUMENT,
   documentOf,
@@ -24,6 +16,14 @@ import {
   RESOLVE_CONFLICTS_DOCUMENT,
   REVIEW_DOCUMENT,
 } from "./compose-harness.ts";
+import addressReviewRecipe from "./copied-recipes/address-review.ts";
+import epicRecipe from "./copied-recipes/epic.ts";
+import implementRecipe from "./copied-recipes/implement.ts";
+import planRecipe from "./copied-recipes/plan.ts";
+import postMergeRecipe from "./copied-recipes/post-merge.ts";
+import reReviewRecipe from "./copied-recipes/re-review.ts";
+import resolveConflictsRecipe from "./copied-recipes/resolve-conflicts.ts";
+import reviewRecipe from "./copied-recipes/review.ts";
 import { PARKING_DOCUMENT } from "./organism-park-harness.ts";
 
 const Declared = Schema.Array(

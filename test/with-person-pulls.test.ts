@@ -26,10 +26,10 @@ import { describe, expect } from "bun:test";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import addressReview from "../packages/recipes/flows/address-review.ts";
-import reReview from "../packages/recipes/flows/re-review.ts";
-import review from "../packages/recipes/flows/review.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
+import addressReview from "./compiled-organisms/address-review.ts";
+import reReview from "./compiled-organisms/re-review.ts";
+import review from "./compiled-organisms/review.ts";
 import { effect } from "./effect-test.ts";
 import { organismFlow } from "./organisms.ts";
 import {

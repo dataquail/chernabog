@@ -53,9 +53,7 @@ export const upgradeRepoHandler = Effect.fn("upgradeRepoHandler")(
       .filter((file) => DOCUMENT.test(file))
       .map((file) => `documents/${file}`);
 
-    const compiled = new Set(
-      documents.map((file) => file.replace(DOCUMENT, ".ts").replace(/^documents\//, "flows/")),
-    );
+    const compiled = RecipeRootOps.compiledFlowsOf(documents);
 
     const flows = (yield* dir.list(root, ".chernabog/flows"))
       .filter((file) => MODULE.test(file))
@@ -74,8 +72,16 @@ export const upgradeRepoHandler = Effect.fn("upgradeRepoHandler")(
       Effect.orElseSucceed(() => []),
     );
 
+    // A copy its recipe no longer ships is the repo's own now, as a
+    // hand-written flow is: left, its imports checked against the new core.
+    const outgrown = new Set(
+      RecipeRootOps.outgrown(installed, records, (file) => flows.includes(file)).map(
+        (copy) => copy.file,
+      ),
+    );
+
     const copied = new Set([
-      ...Object.keys(records),
+      ...Object.keys(records).filter((file) => !outgrown.has(file)),
       ...RecipeRootOps.copiedIn(
         installed,
         (file) => flows.includes(file) || documents.includes(file),
@@ -89,7 +95,7 @@ export const upgradeRepoHandler = Effect.fn("upgradeRepoHandler")(
       ...(yield* dir.list(root, ".chernabog/stages"))
         .filter((file) => MODULE.test(file))
         .map((file) => `stages/${file}`),
-    ].filter((file) => !copied.has(file) && !Record.has(records, file));
+    ].filter((file) => !copied.has(file) && (!Record.has(records, file) || outgrown.has(file)));
 
     for (const file of handWritten) {
       const path = `.chernabog/${file}`;

@@ -28,7 +28,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import addressReview from "../packages/recipes/flows/address-review.ts";
 import { anomaliesReportOf, reportOf } from "../src/interface/cli/progress.main.ts";
 import { parseSeen } from "../src/modules/runs/runs.platform.ts";
 import {
@@ -46,6 +45,7 @@ import {
   REVIEW_DOCUMENT,
   REVIEW_WITH_STAGE_DOCUMENT,
 } from "./compose-harness.ts";
+import addressReview from "./copied-recipes/address-review.ts";
 import { effect } from "./effect-test.ts";
 import { registerLedgerCheck } from "./ledger-checked.preload.ts";
 import { EARLIER_RUN, progressStore } from "./progress-fake.ts";

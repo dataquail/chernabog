@@ -4,7 +4,8 @@
 // enrolled: true; a scratch repo goes through the same calls.
 
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -277,13 +278,48 @@ describe("chernabog rehearse implement, where the other reviewer runs review her
 
 describe("chernabog rehearse --package, for a flow imported from a recipe package being written", () => {
   let sandbox: Sandbox;
-  const checkout = fileURLToPath(new URL("../../packages/recipes", import.meta.url));
+  // A company's package being written, with a TypeScript flow a repo imports:
+  // the last TypeScript implement @chernabog/recipes shipped, whose recipes
+  // are organisms now, which a repo copies.
+  const VERSION = "1.1.0";
+  // The package's checkout, made before the sandbox and removed after it.
+  let checkout = "";
 
   beforeAll(async () => {
+    checkout = realpathSync(mkdtempSync(join(tmpdir(), "chernabog-acme-recipes-")));
+
+    mkdirSync(join(checkout, "flows"));
+    mkdirSync(join(checkout, "prompts"));
+    writeFileSync(
+      join(checkout, "package.json"),
+      JSON.stringify({
+        name: "@acme/recipes",
+        version: VERSION,
+        peerDependencies: { "@chernabog/sdk": RecipesPackage.peerDependencies["@chernabog/sdk"] },
+        chernabog: {
+          recipes: {
+            implement: {
+              description: "Implements",
+              flow: "flows/implement.ts",
+              prompts: ["prompts/implement.md"],
+            },
+          },
+        },
+      }),
+    );
+    copyFileSync(
+      fileURLToPath(new URL("../copied-recipes/implement.ts", import.meta.url)),
+      join(checkout, "flows", "implement.ts"),
+    );
+    copyFileSync(
+      fileURLToPath(new URL("../../packages/recipes/prompts/implement.md", import.meta.url)),
+      join(checkout, "prompts", "implement.md"),
+    );
+
     sandbox = openSandbox(
       {
         reviewers: ["alice", "bob"],
-        flows: { implement: { from: "@chernabog/recipes/implement" } },
+        flows: { implement: { from: "@acme/recipes/implement" } },
       },
       {
         recipes: [],
@@ -297,6 +333,7 @@ describe("chernabog rehearse --package, for a flow imported from a recipe packag
 
   afterAll(async () => {
     await sandbox.github.stop();
+    rmSync(checkout, { recursive: true, force: true });
   });
 
   test("without the package installed, the repo is refused, naming it", async () => {
@@ -304,7 +341,7 @@ describe("chernabog rehearse --package, for a flow imported from a recipe packag
     const { code, output } = await rehearse(sandbox, path);
 
     expect(output).toContain(
-      "config.yaml imports flows from @chernabog/recipes, which package.json doesn't list in dependencies",
+      "config.yaml imports flows from @acme/recipes, which package.json doesn't list in dependencies",
     );
     expect(code).not.toBe(0);
   }, 120_000);
@@ -317,9 +354,7 @@ describe("chernabog rehearse --package, for a flow imported from a recipe packag
 
     const { code, output } = await rehearse(sandbox, path, "--package", checkout);
 
-    expect(output).toContain(
-      `rehearsing with @chernabog/recipes ${RecipesPackage.version} from ${checkout}`,
-    );
+    expect(output).toContain(`rehearsing with @acme/recipes ${VERSION} from ${checkout}`);
     expect(output).toContain("rehearsal: implement answered by its stand-in");
     expect(output).toContain("✓ ended as the scenario expects");
     expect(code).toBe(0);

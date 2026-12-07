@@ -5,6 +5,7 @@ import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -886,7 +887,7 @@ const recipesDiff = Command.make(
   ),
 );
 
-const UPDATED: Record<RecipesUpdated["changes"][number]["change"], string> = {
+const UPDATED: Record<Exclude<RecipesUpdated["changes"][number]["change"], "outgrown">, string> = {
   written: "written from",
   updated: "updated to",
   merged: "merged your edits with",
@@ -896,13 +897,23 @@ const UPDATED: Record<RecipesUpdated["changes"][number]["change"], string> = {
     "replaced, since nothing recorded which version it came from; review the diff and re-apply any edits of your own, from",
 };
 
+type UpdateChange = RecipesUpdated["changes"][number];
+
+const describeChange = ({ change, file, recipe, to }: UpdateChange) =>
+  Match.value(change).pipe(
+    Match.when(
+      "outgrown",
+      () =>
+        `${file}: no longer a file of the ${recipe} recipe in ${to}, so kept as the repo's own, which nothing updates. If the recipe is an organism now, delete it, chernabog recipes add ${recipe}, and move your edits into the document`,
+    ),
+    Match.orElse((other) => `${file}: ${UPDATED[other]} the ${recipe} recipe in ${to}`),
+  );
+
 const describeUpdate = (updated: RecipesUpdated) => [
   ...updated.packages.map(
     ({ from, name, to }) => `.chernabog/package.json: ${name} ${from} -> ${to}`,
   ),
-  ...updated.changes.map(
-    ({ change, file, recipe, to }) => `${file}: ${UPDATED[change]} the ${recipe} recipe in ${to}`,
-  ),
+  ...updated.changes.map(describeChange),
 ];
 
 const NOTHING_COMMITTED =

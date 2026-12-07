@@ -19,6 +19,7 @@ describe("recipes", () => {
   let sandbox: Sandbox;
   const dir = () => join(sandbox.checkout, ".chernabog");
   const flow = (name: string) => join(dir(), "flows", `${name}.ts`);
+  const document = (name: string) => join(dir(), "documents", `${name}.yaml`);
 
   const manifest = () =>
     Result.getOrThrow(decodeRepoManifest(readFileSync(join(dir(), "package.json"), "utf8")));
@@ -64,7 +65,9 @@ describe("recipes", () => {
       "Not enrolled: .chernabog/flows/ has no flows. Add recipes with chernabog recipes add",
     );
     expect(manifest().devDependencies?.["@chernabog/recipes"]).toBe("0.2.0");
-    expect(existsSync(join(dir(), "node_modules/@chernabog/recipes/flows/review.ts"))).toBe(true);
+    expect(existsSync(join(dir(), "node_modules/@chernabog/recipes/documents/review.yaml"))).toBe(
+      true,
+    );
     expect(existsSync(join(dir(), "flows"))).toBe(false);
 
     // As a repo set up before 0.2.0 was released.
@@ -89,12 +92,16 @@ describe("recipes", () => {
       "--defaults",
     ]);
 
-    expect(output).toContain("wrote .chernabog/flows/implement.ts (implement recipe, 0.1.0)");
+    expect(output).toContain("wrote .chernabog/documents/implement.yaml (implement recipe, 0.1.0)");
     expect(output).toContain("wrote .chernabog/prompts/review.md (review recipe, 0.1.0)");
+    expect(output).toContain(".chernabog/flows/review.ts: written");
     expect(output).toContain("demo as this machine: flows implement, review");
-    expect(readFileSync(flow("review"), "utf8")).toBe(recipeFiles(["review"])["flows/review.ts"]);
-    expect(existsSync(flow("re-review"))).toBe(false);
-    expect(copied("flows/implement.ts")).toEqual({
+    expect(readFileSync(document("review"), "utf8")).toBe(
+      recipeFiles(["review"])["documents/review.yaml"],
+    );
+    expect(existsSync(flow("review"))).toBe(true);
+    expect(existsSync(document("re-review"))).toBe(false);
+    expect(copied("documents/implement.yaml")).toEqual({
       from: "@chernabog/recipes/implement",
       version: "0.1.0",
     });
@@ -103,9 +110,9 @@ describe("recipes", () => {
   test("recipes add copies more later, and never overwrites a flow the repo has", async () => {
     const added = await sandbox.runCli(["recipes", "add", "human-initiated", "review"]);
     expect(added.output).toContain(
-      "wrote .chernabog/flows/human-initiated.ts (human-initiated recipe, 0.1.0)",
+      "wrote .chernabog/documents/human-initiated.yaml (human-initiated recipe, 0.1.0)",
     );
-    expect(added.output).toContain("kept .chernabog/flows/review.ts, which is already there");
+    expect(added.output).toContain("kept .chernabog/documents/review.yaml, which is already there");
 
     const listed = await sandbox.runCli(["recipes", "list"]);
     expect(listed.output).toContain("✓ human-initiated");
@@ -184,17 +191,17 @@ describe("recipes", () => {
 
   test("recipes diff shows how the repo's flows differ from the version each was copied from", async () => {
     writeFileSync(
-      flow("implement"),
-      readFileSync(flow("implement"), "utf8").replace("concurrency: 1,", "concurrency: 3,"),
+      document("implement"),
+      readFileSync(document("implement"), "utf8").replace("concurrency: 1", "concurrency: 3"),
     );
     const { code, output } = await sandbox.runCli(["recipes", "diff"]);
     expect(code).toBe(0);
     expect(output).toContain(
-      ".chernabog/flows/implement.ts: differs from the implement recipe in @chernabog/recipes@0.1.0 (https://dataquail.github.io/chernabog/recipes/implement/)",
+      ".chernabog/documents/implement.yaml: differs from the implement recipe in @chernabog/recipes@0.1.0 (https://dataquail.github.io/chernabog/recipes/implement/)",
     );
-    expect(output).toContain("-  concurrency: 1,\n+  concurrency: 3,");
+    expect(output).toContain("-concurrency: 1\n+concurrency: 3");
     expect(output).toContain(
-      ".chernabog/flows/review.ts: the same as the review recipe in @chernabog/recipes@0.1.0",
+      ".chernabog/documents/review.yaml: the same as the review recipe in @chernabog/recipes@0.1.0",
     );
     expect(output).toContain(
       ".chernabog/flows/deploy.ts: the same as the @acme/recipes/deploy recipe in @acme/recipes@1.0.0",
@@ -206,15 +213,15 @@ describe("recipes", () => {
     expect(code).toBe(0);
     expect(output).toContain(".chernabog/package.json: @chernabog/recipes 0.1.0 -> 0.2.0");
     expect(output).toContain(
-      ".chernabog/flows/implement.ts: merged your edits with the implement recipe in 0.2.0",
+      ".chernabog/documents/implement.yaml: merged your edits with the implement recipe in 0.2.0",
     );
     expect(output).toContain("Nothing is committed.");
 
-    const implement = readFileSync(flow("implement"), "utf8");
-    expect(implement).toContain("concurrency: 3,");
+    const implement = readFileSync(document("implement"), "utf8");
+    expect(implement).toContain("concurrency: 3");
     expect(implement.endsWith(UPSTREAM_FIX)).toBe(true);
-    expect(copied("flows/implement.ts")?.version).toBe("0.2.0");
-    expect(copied("flows/review.ts")?.version).toBe("0.2.0");
+    expect(copied("documents/implement.yaml")?.version).toBe("0.2.0");
+    expect(copied("documents/review.yaml")?.version).toBe("0.2.0");
 
     const again = await sandbox.runCli(["recipes", "update"]);
     expect(again.output).toContain("The copied recipes are up to date; nothing changed");
@@ -253,15 +260,18 @@ describe("recipes", () => {
     expect(output).toContain(
       `.chernabog/package.json: lists @chernabog/sdk ${RELEASED_SDK} and pins this chernabog's @chernabog/core and effect`,
     );
+    // A copied organism with no recorded version is replaced; a flow a
+    // document compiles to is compiled again, whatever was written over it.
     expect(output).toContain(
-      ".chernabog/flows/review.ts: replaced, since nothing recorded which version it came from; review the diff",
+      ".chernabog/documents/implement.yaml: replaced, since nothing recorded which version it came from; review the diff",
     );
+    expect(output).toContain(".chernabog/flows/review.ts: written");
     expect(output).toContain(
       ".chernabog/flows/security.ts: from no recipe, left as it is; it imports what this chernabog's @chernabog/core doesn't have (Claims.releaseAll), so move it by hand",
     );
     expect(output).toContain("Nothing is committed.");
     expect(output).not.toContain("No recipe package is installed");
-    expect(readFileSync(flow("review"), "utf8")).toBe(recipeFiles(["review"])["flows/review.ts"]);
+    expect(readFileSync(flow("review"), "utf8")).not.toContain("Review.fixTrigger");
     expect(manifest()).not.toHaveProperty("engines");
     expect(await compatible()).toContain("demo: incompatible: .chernabog/: flows import what");
 
@@ -275,11 +285,12 @@ describe("a repo baked before recipes were packages", () => {
   let sandbox: Sandbox;
   const flow = () => join(sandbox.checkout, ".chernabog/flows/implement.ts");
 
-  // implement as an earlier chernabog baked it, before claims were refs.
-  const baked = recipeFiles(["implement"])["flows/implement.ts"].replace(
-    "        StatusLabels.releasing(Claims.issue(issue)),\n",
-    "",
-  );
+  // implement as an earlier chernabog baked it, before claims were refs: the
+  // last TypeScript implement recipe, without its release.
+  const baked = readFileSync(
+    new URL("fixtures/implement-recipe.flow.txt", import.meta.url),
+    "utf8",
+  ).replace("        StatusLabels.releasing(Claims.issue(issue)),\n", "");
 
   beforeAll(() => {
     sandbox = openSandbox({}, { recipes: [], repoFiles: { "flows/implement.ts": baked } });
@@ -296,7 +307,7 @@ describe("a repo baked before recipes were packages", () => {
     await sandbox.github.stop();
   });
 
-  test("recipes diff points to init, which installs @chernabog/recipes without touching a flow, so diff then shows what the recipe changed", async () => {
+  test("recipes diff points to init, which installs @chernabog/recipes without touching a flow, whose recipes are organisms now", async () => {
     expect(baked).not.toContain("StatusLabels.releasing");
 
     const before = await sandbox.runCli(["recipes", "diff"]);
@@ -311,12 +322,11 @@ describe("a repo baked before recipes were packages", () => {
     expect(init.output).toContain("added @chernabog/recipes 0.2.0 to .chernabog/package.json");
     expect(readFileSync(flow(), "utf8")).toBe(baked);
 
-    const after = await sandbox.runCli(["recipes", "diff", "implement"]);
+    // The package's implement is an organism, which the baked flow isn't a
+    // copy of: it stays the repo's own, to move to the organism by hand.
+    const after = await sandbox.runCli(["recipes", "diff"]);
     expect(after.code).toBe(0);
-    expect(after.output).toContain(
-      ".chernabog/flows/implement.ts: differs from the implement recipe in @chernabog/recipes@0.2.0, the version installed",
-    );
-    expect(after.output).toContain("-        StatusLabels.releasing(Claims.issue(issue)),");
+    expect(after.output).toContain(".chernabog/flows/implement.ts: from no recipe");
     expect(after.output).not.toContain("No recipe package is installed");
   }, 90_000);
 });

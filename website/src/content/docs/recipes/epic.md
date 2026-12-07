@@ -7,7 +7,7 @@ description: The epic recipe, which works through an epic's tasks as pull reques
 chernabog recipes add epic
 ```
 
-Bakes `.chernabog/flows/epic.ts` and the prompt its tasks are implemented from, `.chernabog/prompts/implement.md`.
+An [organism](/chernabog/flows/documents/): copying it writes `.chernabog/documents/epic.yaml`, which `chernabog recipes compile` turns into `.chernabog/flows/epic.ts` and the modules of the [molecules](/chernabog/flows/documents/#molecules) it uses. It also copies the prompt its tasks are implemented from, `.chernabog/prompts/implement.md`.
 
 The [`plan`](/chernabog/recipes/plan/) recipe leaves an epic in GitHub: sub-issues, and what blocks what. This recipe works through it. One run claims the epic and implements each of its `auto` tasks as [`implement`](/chernabog/recipes/implement/) does, but on the branch of the task it builds on, so a chain of tasks becomes a stack of pull requests before the bottom one merges.
 

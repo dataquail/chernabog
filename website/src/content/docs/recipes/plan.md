@@ -7,7 +7,7 @@ description: The plan recipe, which turns a spec issue into an epic of sub-issue
 chernabog recipes add plan
 ```
 
-Bakes `.chernabog/flows/plan.ts` and its prompt, `.chernabog/prompts/plan.md`.
+An [organism](/chernabog/flows/documents/): copying it writes `.chernabog/documents/plan.yaml`, which `chernabog recipes compile` turns into `.chernabog/flows/plan.ts` and the modules of the [molecules](/chernabog/flows/documents/#molecules) it uses. It also copies its prompt, `.chernabog/prompts/plan.md`.
 
 A spec bigger than one pull request has to be split into issues, and the order they land in kept somewhere. GitHub holds that structure itself: sub-issues give an epic its tasks, and issue dependencies (blocked by) give their order. This recipe has the agent propose that split, and a person approve it, then writes it into GitHub. **The agent answers with data, never a flow:** the repo's other flows pick each task up by its labels, and no run stays alive for the epic.
 

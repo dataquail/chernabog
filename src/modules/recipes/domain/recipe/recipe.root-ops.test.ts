@@ -92,4 +92,54 @@ describe("RecipeRootOps", () => {
       ).map(RecipeRootOps.refOf),
     ).toEqual(["@acme/r/tuned"]);
   });
+
+  // A TypeScript recipe's flow a repo copied, once the recipe is an
+  // organism: the repo's own, which nothing updates, so said rather than
+  // skipped. A file the recipe still ships, or one the repo deleted, isn't.
+  test("a copy recorded from a recipe that no longer ships it has outgrown it", () => {
+    const organism = RecipeRoot.make({
+      ...recipe("@acme/r", "tuned", ["prompts/tuned.md"]),
+      flow: "documents/tuned.yaml",
+    });
+
+    const packages = [pkg("@acme/r", [organism])];
+    const from = { from: "@acme/r/tuned", version: "0.9.0" };
+
+    const records = {
+      "flows/tuned.ts": from,
+      "flows/gone.ts": from,
+      "prompts/tuned.md": from,
+      "flows/elsewhere.ts": { from: "@globex/r/tuned", version: "1.0.0" },
+    };
+
+    // The repo has the old flow and the prompt, but not flows/gone.ts.
+    const has = (file: string) =>
+      ["flows/tuned.ts", "prompts/tuned.md", "flows/elsewhere.ts"].includes(file);
+
+    expect(RecipeRootOps.outgrown(packages, records, has).map((copy) => copy.file)).toEqual([
+      "flows/tuned.ts",
+    ]);
+    expect(RecipeRootOps.copiesIn(packages, records, has).map((copy) => copy.file)).toEqual([
+      "prompts/tuned.md",
+    ]);
+  });
+
+  // What a document compiles to is generated, named for the document.
+  test("a flow document compiles to the flow file named for it, and nothing else does", () => {
+    expect(RecipeRootOps.compiledFlowOf("documents/acme-tuned.yaml")).toEqual(
+      Option.some("flows/acme-tuned.ts"),
+    );
+    expect(RecipeRootOps.compiledFlowOf("documents/review.yml")).toEqual(
+      Option.some("flows/review.ts"),
+    );
+    expect(RecipeRootOps.compiledFlowOf("flows/review.ts")).toEqual(Option.none());
+    expect(RecipeRootOps.compiledFlowOf("prompts/review.yaml")).toEqual(Option.none());
+    expect([
+      ...RecipeRootOps.compiledFlowsOf([
+        "documents/plan.yaml",
+        "flows/own.ts",
+        "documents/notes.md",
+      ]),
+    ]).toEqual(["flows/plan.ts"]);
+  });
 });

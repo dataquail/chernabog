@@ -7,7 +7,7 @@ description: The review recipe, which reviews a pull request whose review is req
 chernabog recipes add review
 ```
 
-Bakes `.chernabog/flows/review.ts` and its prompt, `.chernabog/prompts/review.md`.
+An [organism](/chernabog/flows/documents/): copying it writes `.chernabog/documents/review.yaml`, which `chernabog recipes compile` turns into `.chernabog/flows/review.ts` and the modules of the [molecules](/chernabog/flows/documents/#molecules) it uses. It also copies its prompt, `.chernabog/prompts/review.md`.
 
 **Picks up** an open pull request whose review is requested of the persona this runs as, and whose [phase](/chernabog/operate/progress/) says it waits for its first review: `review-asked`, which `implement`'s hand-off records, or `draft` or `ready-for-person` when the persona hasn't reviewed it yet (`Review.requestedFirst`). It leaves alone one another flow's run owns. One whose record says `review-asked` though the persona has reviewed it already, such as a pull request adopted after its review, is `re-review`'s. A pull request with no record, one a person opened or one handed off before chernabog recorded phases, is reviewed when the persona hasn't reviewed it yet. Its trigger checks the persona's own login, so it needs no `reviewRequested` setting.
 

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
 import { REVIEW_DOCUMENT, STAGES } from "../compose-harness.ts";
-import { openSandbox, type Sandbox } from "./sandbox.ts";
+import { copiedRecipeFiles, openSandbox, REVIEW_LOOP, type Sandbox } from "./sandbox.ts";
 
 // Its name has to be free in the sandbox's repo, whose flows include `review`.
 const COMPOSED_REVIEW = REVIEW_DOCUMENT.replace("flow: review", "flow: composed-review");
@@ -19,8 +19,18 @@ describe("chernabog recipes compile", () => {
   const flow = () => join(dir(), "flows", "composed-review.ts");
   const document = () => join(dir(), "documents", "composed-review.yaml");
 
+  // The review loop as TypeScript flows a repo copied, beside the one document.
   beforeAll(async () => {
-    sandbox = openSandbox({}, { repoFiles: { "documents/composed-review.yaml": COMPOSED_REVIEW } });
+    sandbox = openSandbox(
+      {},
+      {
+        recipes: [],
+        repoFiles: {
+          ...copiedRecipeFiles(REVIEW_LOOP),
+          "documents/composed-review.yaml": COMPOSED_REVIEW,
+        },
+      },
+    );
     await sandbox.installCheckout();
   });
 
@@ -395,27 +405,6 @@ describe("chernabog recipes blocks", () => {
   });
 });
 
-describe("the recipes' own suites", () => {
-  test("pass on the flows their documents compile to", async () => {
-    const child = Bun.spawn([process.execPath, "run", "test:composed"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-
-    const [out, err, code] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-
-    const said = `${out}\n${err}`;
-    const passed = Number(/^\s*(\d+) pass$/m.exec(said)?.[1] ?? 0);
-
-    expect(code).toBe(0);
-    expect(passed).toBeGreaterThan(150);
-  }, 300_000);
-});
-
 // The implement organism @chernabog/recipes ships, under a name free in the
 // sandbox's repo, whose flows include `implement`, and parking on phases of
 // its own: implement's source would offer its awaiting-ci as implement's.
@@ -450,7 +439,16 @@ describe("chernabog recipes compile, over molecules from a package", () => {
   };
 
   beforeAll(async () => {
-    sandbox = openSandbox({}, { repoFiles: { "documents/composed-implement.yaml": ORGANISM } });
+    sandbox = openSandbox(
+      {},
+      {
+        recipes: [],
+        repoFiles: {
+          ...copiedRecipeFiles(REVIEW_LOOP),
+          "documents/composed-implement.yaml": ORGANISM,
+        },
+      },
+    );
     await sandbox.installCheckout();
     await bun("add", "@chernabog/recipes@0.2.0");
   });

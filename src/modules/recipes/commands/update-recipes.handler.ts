@@ -235,6 +235,35 @@ export const updateRecipesHandler = Effect.fn("updateRecipesHandler")(
       }
     }
 
+    // A copy its recipe no longer ships is the repo's now: said, not updated.
+    // A flow a document compiles to is the document's, whatever was once
+    // recorded for that file, so it is never outgrown.
+    const compiled = RecipeRootOps.compiledFlowsOf(flows);
+
+    for (const copy of RecipeRootOps.outgrown(
+      installed,
+      records,
+      (file) => flows.includes(file) && !compiled.has(file),
+    )) {
+      const chosen = Option.match(named, {
+        onNone: () => true,
+        onSome: (some) =>
+          some.some(
+            (each) => each.package === copy.recipe.package && each.name === copy.recipe.name,
+          ),
+      });
+
+      if (chosen) {
+        changes.push({
+          file: `.chernabog/${copy.file}`,
+          recipe: RecipeRootOps.refOf(copy.recipe),
+          from: Option.map(Record.get(records, copy.file), (found) => found.version),
+          to: copy.recipe.version,
+          change: "outgrown",
+        });
+      }
+    }
+
     if (!Record.isEmptyRecord(recorded)) {
       yield* dir.write(root, MANIFEST, yield* Effect.fromResult(withCopied(text, recorded)));
     }

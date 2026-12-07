@@ -3,7 +3,9 @@
 // snapshot's node_modules under the binary's SDK, with the package's prompt
 // unless the repo overrides it; doctor says where it comes from; a package
 // written for another SDK is refused, naming it; and eject turns the flow
-// into the repo's own, under the same name.
+// into the repo's own, under the same name. @chernabog/recipes' recipes are
+// organisms, which a repo copies, so the flow imported is a company's
+// TypeScript one, @acme/recipes' implement.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -58,41 +60,54 @@ describe("imported flows", () => {
   });
 
   test("recipes add --import writes the from and moves the package to dependencies, copying nothing", async () => {
-    await bun("add", "--dev", "--exact", "@chernabog/recipes@0.2.0");
-    const { code, output } = await sandbox.runCli(["recipes", "add", "--import", "implement"]);
+    await bun("add", "--dev", "--exact", "@acme/recipes@1.0.0");
+
+    const { code, output } = await sandbox.runCli([
+      "recipes",
+      "add",
+      "--import",
+      "@acme/recipes/implement",
+    ]);
 
     expect(code).toBe(0);
     expect(output).toContain(
-      "imported implement from the implement recipe, 0.2.0 (flows.implement.from in .chernabog/config.yaml)",
+      "imported implement from the @acme/recipes/implement recipe, 1.0.0 (flows.implement.from in .chernabog/config.yaml)",
     );
     expect(output).toContain(
-      ".chernabog/package.json: @chernabog/recipes in dependencies, which a snapshot installs",
+      ".chernabog/package.json: @acme/recipes in dependencies, which a snapshot installs",
     );
     expect(readFileSync(join(dir(), "config.yaml"), "utf8")).toContain(
-      'from: "@chernabog/recipes/implement"',
+      'from: "@acme/recipes/implement"',
     );
     expect(existsSync(join(dir(), "flows"))).toBe(false);
     expect(existsSync(join(dir(), "prompts"))).toBe(false);
-    expect((await sandbox.runCli(["recipes", "list"])).output).toContain("→ implement:");
+    expect((await sandbox.runCli(["recipes", "list"])).output).toContain(
+      "→ @acme/recipes/implement:",
+    );
     push("chore: import implement");
   }, 60_000);
 
   test("recipes add --import moves the package back out of devDependencies when its flow is already imported", async () => {
     // As init leaves it: a dev dependency.
-    await bun("remove", "@chernabog/recipes");
-    await bun("add", "--dev", "--exact", "@chernabog/recipes@0.2.0");
+    await bun("remove", "@acme/recipes");
+    await bun("add", "--dev", "--exact", "@acme/recipes@1.0.0");
 
-    const { code, output } = await sandbox.runCli(["recipes", "add", "--import", "implement"]);
+    const { code, output } = await sandbox.runCli([
+      "recipes",
+      "add",
+      "--import",
+      "@acme/recipes/implement",
+    ]);
 
     expect(code).toBe(0);
-    expect(output).toContain("@chernabog/recipes in dependencies, which a snapshot installs");
+    expect(output).toContain("@acme/recipes in dependencies, which a snapshot installs");
 
     const manifest = Result.getOrThrow(
       decodeRepoManifest(readFileSync(join(dir(), "package.json"), "utf8")),
     );
 
-    expect(manifest.dependencies?.["@chernabog/recipes"]).toBe("0.2.0");
-    expect(manifest.devDependencies?.["@chernabog/recipes"]).toBeUndefined();
+    expect(manifest.dependencies?.["@acme/recipes"]).toBe("1.0.0");
+    expect(manifest.devDependencies?.["@acme/recipes"]).toBeUndefined();
   }, 60_000);
 
   test("the imported flow runs from the snapshot's node_modules, with the package's prompt", async () => {
@@ -104,7 +119,7 @@ describe("imported flows", () => {
     expect(sandbox.claudeCalls().at(-1)).toContain("# Implement issue #1 in dataquail/demo");
 
     const doctor = (await sandbox.runCli(["doctor"])).output;
-    expect(doctor).toContain("demo: runs implement · @chernabog/recipes@0.2.0");
+    expect(doctor).toContain("demo: runs implement · @acme/recipes@1.0.0");
   }, 90_000);
 
   test("a prompt of the repo's own overrides the package's", async () => {
@@ -130,7 +145,7 @@ describe("imported flows", () => {
 
     expect(code).not.toBe(0);
     expect(output).toContain(
-      "flows.implement in config.yaml imports @chernabog/recipes/implement, and flows/implement.ts is a flow of the same name",
+      "flows.implement in config.yaml imports @acme/recipes/implement, and flows/implement.ts is a flow of the same name",
     );
     await Bun.file(join(dir(), "flows", "implement.ts")).delete();
   }, 60_000);
@@ -163,12 +178,14 @@ describe("imported flows", () => {
     const { code, output } = await sandbox.runCli(["recipes", "eject", "implement"]);
 
     expect(code).toBe(0);
-    expect(output).toContain("wrote .chernabog/flows/implement.ts (implement recipe, 0.2.0)");
+    expect(output).toContain(
+      "wrote .chernabog/flows/implement.ts (@acme/recipes/implement recipe, 1.0.0)",
+    );
     expect(output).toContain(
       "kept .chernabog/prompts/implement.md, which the repo has already and which overrode the package's",
     );
     expect(readFileSync(join(dir(), "config.yaml"), "utf8")).not.toContain(
-      "@chernabog/recipes/implement",
+      "@acme/recipes/implement",
     );
     push("chore: eject implement");
 
@@ -179,8 +196,8 @@ describe("imported flows", () => {
 
     const doctor = (await sandbox.runCli(["doctor"])).output;
     expect(doctor).toContain("demo: runs implement\n");
-    expect((await sandbox.runCli(["recipes", "diff", "implement"])).output).toContain(
-      ".chernabog/flows/implement.ts: the same as the implement recipe in @chernabog/recipes@0.2.0",
+    expect((await sandbox.runCli(["recipes", "diff", "@acme/recipes/implement"])).output).toContain(
+      ".chernabog/flows/implement.ts: the same as the @acme/recipes/implement recipe in @acme/recipes@1.0.0",
     );
   }, 90_000);
 });

@@ -5,8 +5,8 @@
 import { describe, expect } from "bun:test";
 import * as Effect from "effect/Effect";
 
-import reviewRecipe from "../packages/recipes/flows/review.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
+import reviewRecipe from "./compiled-organisms/review.ts";
 import { effect } from "./effect-test.ts";
 import { organismFlow } from "./organisms.ts";
 import {

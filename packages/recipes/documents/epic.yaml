@@ -10,8 +10,8 @@
 #
 # With nothing to start, the run parks on the epic's waiting record, and
 # ends: a new run takes the epic up once a layer changes, a task's CI it
-# left pending settles, or a day passes. A repo copies it into
-# .chernabog/documents/.
+# left pending settles, or a day passes. It is a recipe: a repo copies it
+# into .chernabog/documents/ and compiles it.
 flow: epic
 subject: epic
 gate: usage

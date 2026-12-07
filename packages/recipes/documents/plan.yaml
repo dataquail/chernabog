@@ -11,7 +11,8 @@
 # A person may take days to answer, so the run parks on the spec's proposed
 # record, which keeps the plan, and ends; a new run takes the spec up at the
 # answer once a person gives one. Nobody answering within 14 days goes to a
-# person. A repo copies it into .chernabog/documents/.
+# person. It is a recipe: a repo copies it
+# into .chernabog/documents/ and compiles it.
 flow: plan
 subject: spec
 gate: usage

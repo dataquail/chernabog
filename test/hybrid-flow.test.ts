@@ -16,13 +16,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 
-import addressReview from "../packages/recipes/flows/address-review.ts";
-import implement from "../packages/recipes/flows/implement.ts";
-import review from "../packages/recipes/flows/review.ts";
 import { sessionFilesIn } from "../src/modules/runs/infrastructure/runtime/agents/session-files.ts";
 import { stopHook } from "../src/modules/runs/infrastructure/runtime/agents/stop-hook.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { Exec } from "../src/platform/exec.ts";
+import addressReview from "./compiled-organisms/address-review.ts";
+import implement from "./compiled-organisms/implement.ts";
+import review from "./compiled-organisms/review.ts";
 import { effect } from "./effect-test.ts";
 import { organismFlow } from "./organisms.ts";
 import {

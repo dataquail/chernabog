@@ -22,7 +22,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import epic from "../packages/recipes/flows/epic.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import {
   EPIC,
@@ -31,6 +30,7 @@ import {
   observe,
   type Observed,
 } from "./compose-scenarios.ts";
+import epic from "./copied-recipes/epic.ts";
 import { effect } from "./effect-test.ts";
 import { organism } from "./organisms.ts";
 import { type Fake, flowTriggered, quietLog, repo, runToEnd, summaryOf } from "./sdk-fakes.ts";

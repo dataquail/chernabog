@@ -19,13 +19,13 @@ import { describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import addressReview from "../packages/recipes/flows/address-review.ts";
-import humanInitiated from "../packages/recipes/flows/human-initiated.ts";
-import implement from "../packages/recipes/flows/implement.ts";
-import plan from "../packages/recipes/flows/plan.ts";
-import reReview from "../packages/recipes/flows/re-review.ts";
-import resolveConflicts from "../packages/recipes/flows/resolve-conflicts.ts";
-import review from "../packages/recipes/flows/review.ts";
+import addressReview from "./compiled-organisms/address-review.ts";
+import humanInitiated from "./compiled-organisms/human-initiated.ts";
+import implement from "./compiled-organisms/implement.ts";
+import plan from "./compiled-organisms/plan.ts";
+import reReview from "./compiled-organisms/re-review.ts";
+import resolveConflicts from "./compiled-organisms/resolve-conflicts.ts";
+import review from "./compiled-organisms/review.ts";
 import { effect } from "./effect-test.ts";
 import { type Fake, ISSUE, item, makeFake, PULL } from "./sdk-fakes.ts";
 

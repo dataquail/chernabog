@@ -27,11 +27,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import epic from "../packages/recipes/flows/epic.ts";
 import { mayStart } from "../src/modules/runs/domain/run/work-item.value-object.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { listRunWaitsHandler } from "../src/modules/runs/queries/list-run-waits.handler.ts";
 import { documentOf, EPIC_DOCUMENT, loadFlow } from "./compose-harness.ts";
+import epic from "./copied-recipes/epic.ts";
 import { effect } from "./effect-test.ts";
 import {
   type EngineRun,

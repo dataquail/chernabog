@@ -11,7 +11,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import postMerge from "../packages/recipes/flows/post-merge.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import {
   MERGE_SHA,
@@ -22,6 +21,7 @@ import {
   POST_MERGE_SCENARIOS,
   POST_MERGE_WORK_ITEM,
 } from "./compose-scenarios.ts";
+import postMerge from "./copied-recipes/post-merge.ts";
 import { effect } from "./effect-test.ts";
 import { organism } from "./organisms.ts";
 import { type Fake, flowTriggered, PULL, repo, runToEnd, summaryOf } from "./sdk-fakes.ts";

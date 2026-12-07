@@ -25,13 +25,24 @@ export const PackageMove = Schema.Struct({
 // - conflicted: merged, with conflict markers where both changed the same lines;
 // - adopted: nothing recorded where it came from, so kept as it is and
 //   recorded as from `to`, its differences being the repo's own edits;
-// - replaced: nothing recorded, and replaced by the recipe (recipes upgrade).
+// - replaced: nothing recorded, and replaced by the recipe (recipes upgrade);
+// - outgrown: recorded as copied from a recipe that no longer ships it, such
+//   as a TypeScript recipe's flow once the recipe is an organism: kept as it
+//   is, and left to the person to move.
 export const UpdateChange = Schema.Struct({
   file: Schema.String,
   recipe: Schema.String,
   from: Schema.Option(Schema.String),
   to: Schema.String,
-  change: Schema.Literals(["written", "updated", "merged", "conflicted", "adopted", "replaced"]),
+  change: Schema.Literals([
+    "written",
+    "updated",
+    "merged",
+    "conflicted",
+    "adopted",
+    "replaced",
+    "outgrown",
+  ]),
 });
 
 export class RecipesUpdated extends Schema.Class<

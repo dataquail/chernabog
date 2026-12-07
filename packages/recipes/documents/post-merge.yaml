@@ -14,8 +14,8 @@
 # Push CI can take minutes or hours, so while it pends the run parks, and
 # ends; a new run takes the merge up at the reading once CI settles, or none
 # started within noCiGrace. Still pending past ciTimeout, both counted from
-# when the watch began, it goes to a person. A repo copies it into
-# .chernabog/documents/.
+# when the watch began, it goes to a person. It is a recipe: a repo copies it
+# into .chernabog/documents/ and compiles it.
 flow: post-merge
 subject: merged
 concurrency: 4

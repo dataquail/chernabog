@@ -8,9 +8,9 @@ import { describe, expect } from "bun:test";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import addressReview from "../packages/recipes/flows/address-review.ts";
-import implement from "../packages/recipes/flows/implement.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
+import addressReview from "./compiled-organisms/address-review.ts";
+import implement from "./compiled-organisms/implement.ts";
 import { effect } from "./effect-test.ts";
 import { type Fake, HEAD, ISSUE, item, makeFake, PULL, repo, runToEnd } from "./sdk-fakes.ts";
 

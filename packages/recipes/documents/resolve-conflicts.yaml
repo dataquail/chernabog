@@ -12,8 +12,8 @@
 # CI the resolving session fixes for a few rounds before a person is asked,
 # and once CI is through, a reviewer who had approved is asked again, since
 # they approved the code before the merge. A run owns the pull request
-# throughout, by its subject, and a run that takes it up owns it again. A
-# repo copies it into .chernabog/documents/.
+# throughout, by its subject, and a run that takes it up owns it again. It
+# is a recipe: a repo copies it into .chernabog/documents/ and compiles it.
 flow: resolve-conflicts
 subject: conflict
 gate: usage
