@@ -33,6 +33,11 @@ const componentOf = (config: ReleaseConfig, path: string) =>
       }),
   });
 
+// release-please parses a merged PR's body, writes it out again and parses
+// that: the first parse decodes &lt;name&gt; back into <name>, so only the
+// second sees what a release is built from.
+const roundTrip = (body: string): string => PullRequestBody.parse(body)?.toString() ?? body;
+
 // Each version the PR moves that the body has no section for, said so a
 // person can fix the body before merging.
 export const unreleased = (
@@ -41,13 +46,19 @@ export const unreleased = (
   before: Manifest,
   after: Manifest,
 ): ReadonlyArray<string> => {
-  const sections = PullRequestBody.parse(body)?.releaseData ?? [];
-  const tags = Arr.dedupe(body.match(TAG_LIKE) ?? []);
+  const roundTripped = roundTrip(body);
+
+  const sections = PullRequestBody.parse(roundTripped)?.releaseData ?? [];
+
+  const tags = Arr.dedupe([
+    ...(body.match(TAG_LIKE) ?? []),
+    ...(roundTripped.match(TAG_LIKE) ?? []),
+  ]);
 
   const hint = Arr.match(tags, {
     onEmpty: () => "",
     onNonEmpty: (found) =>
-      ` The body has text HTML reads as a tag (${found.join(", ")}): write it as &lt;…&gt; in the body, then check again.`,
+      ` The body has text HTML reads as a tag (${found.join(", ")}): rephrase it without angle brackets (flows.NAME.from), never escape them, then check again.`,
   });
 
   return Record.toEntries(after)
