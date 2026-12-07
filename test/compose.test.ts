@@ -286,6 +286,19 @@ describe("Compose.check", () => {
     expect(Compose.check(review)).toEqual([]);
   });
 
+  test("says a park must carry a field of the step whose branch holds its resume node", () => {
+    const uncarried = documentOf(
+      IMPLEMENT_DOCUMENT.replace(
+        "carry: [adopted, claim.branch, claim.base]",
+        "carry: [adopted, claim.base]",
+      ),
+    );
+
+    expect(messages(uncarried)).toContain(
+      "ready and the steps after it read claim.branch, from before it, and a run that takes up awaiting-ready starts at ready without it: carry it, or read it again after ready",
+    );
+  });
+
   test("names a removed step everywhere that used it, by where in the document", () => {
     expect(paths(without(implement, "worktree"))).toEqual([
       "steps[1].in.worktree",
@@ -563,8 +576,10 @@ describe("Compose.check", () => {
       in: { ...step.in, draft: "claim.adopted" },
     }));
 
-    expect(messages(wired)).toEqual(["draft is a fixed value: put it under with, not in"]);
-    expect(paths(wired)).toEqual(["steps[5].in.draft"]);
+    // Wired from a step the parks' resume nodes sit inside, it is also read
+    // uncarried there: that is said too, and isn't what this test is about.
+    expect(messages(wired)[0]).toBe("draft is a fixed value: put it under with, not in");
+    expect(paths(wired)[0]).toBe("steps[5].in.draft");
   });
 
   // pr.readyForPerson's message is a fixed value, which the document says under with.
@@ -1329,7 +1344,7 @@ describe("tsc on a document's flow file", () => {
 
   rejected(
     "an output a block doesn't have",
-    wiring(implement, "worktree", "branch", "claim.ref"),
+    wiring(implement, "worktree", "branch", "claim.branch.ref"),
     "ref",
   );
 
