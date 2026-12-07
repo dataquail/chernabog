@@ -43,7 +43,9 @@ steps:
           - end: done
             summary: review.changesAsked
   # Only what pr.landing says ships merges, on every way here, a run that
-  # takes a held merge up included.
+  # takes a held merge up included. Where it doesn't merge, the record goes
+  # back to approved, which a first run's review left it on already, so a
+  # held merge taken up leaves merge-held and isn't offered again.
   - id: land
     use: "@chernabog/recipes/pr.landing@0"
     in: { pr: trigger.pr }
@@ -51,16 +53,25 @@ steps:
       unshipped:
         as: person
         steps:
+          - id: unshippedApproved
+            use: progress.advance
+            with: { phase: approved }
           - end: done
             summary: person.summary
       stacked:
         as: below
         steps:
+          - id: stackedApproved
+            use: progress.advance
+            with: { phase: approved }
           - end: done
             summary: below.summary
       conflicts:
         as: conflicting
         steps:
+          - id: conflictsApproved
+            use: progress.advance
+            with: { phase: approved }
           - end: done
             summary: conflicting.summary
       # While its own checks run, the run parks and ends, waiting for none
@@ -86,8 +97,8 @@ steps:
               - end: needs-human
                 reason: stillRunning
       # While CI on the base is red, the run says so, parks and ends. A run
-      # that takes the pull request up lands it again; one whose base stayed
-      # red for a day hands it to a person.
+      # that takes the pull request up lands it again; one held for a day
+      # hands it to a person, who decides whether it lands.
       held:
         as: holding
         steps:
@@ -103,7 +114,10 @@ steps:
               - id: stayedRed
                 use: pr.handToPerson
                 in: { pr: trigger.pr }
-                with: { reason: "CI on its base stayed red for a day, so the merge didn't go on." }
+                with:
+                  {
+                    reason: "The merge held for a day while CI on its base was red, and didn't go on: a person decides whether it lands.",
+                  }
               - end: needs-human
                 reason: stayedRed
   - end: done

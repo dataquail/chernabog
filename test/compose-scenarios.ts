@@ -122,7 +122,8 @@ const isParks = (wake: Wake | Parks): wake is Parks => "changes" in wake;
 export type FlowInput = Settings.FlowSettings["Service"]["input"];
 
 // The settings of a repo's config.yaml, for every flow.
-const inRepo = (shared: FlowInput) => ({
+// The repo, its personas sharing `shared` as their flow settings.
+export const inRepo = (shared: FlowInput) => ({
   ...repo,
   personas: Arr.map(repo.personas, (persona) => ({ ...persona, shared })),
 });
@@ -655,8 +656,16 @@ export const REVIEW_WORK_ITEM = REVIEW_WORK;
 export const reviewAsked = (
   verdict: "approve" | "request-changes",
   labels: ReadonlyArray<string> = [],
+  personas?: ReadonlyArray<string>,
 ) => {
-  const fake = repoFake(verdict);
+  const fake = repoFake(
+    verdict,
+    Option.match(Option.fromUndefinedOr(personas), {
+      onNone: () => ({}),
+      onSome: (logins) => ({ personas: logins }),
+    }),
+  );
+
   fake.people.me = "data-quail";
   fake.people.requested = ["data-quail"];
   fake.setLabels(PULL, [...labels]);

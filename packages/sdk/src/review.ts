@@ -34,6 +34,7 @@ import {
 } from "@chernabog/core";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -44,6 +45,7 @@ import type { Observed } from "./ledger-check.ts";
 import * as Phases from "./phases.ts";
 import { renderPrompt, renderPromptOr } from "./prompt.ts";
 import * as PullRequestSteps from "./pull-request.ts";
+import * as Resume from "./resume.ts";
 import * as Routing from "./routing.ts";
 import * as Settings from "./settings.ts";
 import * as StatusLabels from "./status-labels.ts";
@@ -111,34 +113,6 @@ export const routed = (pull: PullRequest, item: WorkItem) =>
 // The pull request a record names (`pr-7`), if it names one.
 const pullRequestNamed = (name: string) =>
   Option.map(Option.fromNullOr(/^pr-(\d+)$/.exec(name)), (found) => Number(found[1]));
-
-// For a flow document on a pull request whose organism parked (ADR 25,
-// decision 11): the open pull request its record `name` is kept for, as the
-// work item of the run that parked, by its `key` (a re-review's is
-// `pr-7-review-2`, not the record's), routed. None for one closed or gone.
-export const parkedPullRequest = (name: string, key: Option.Option<string>) =>
-  Effect.gen(function* () {
-    for (const number of Option.toArray(pullRequestNamed(name))) {
-      const pull = yield* GitHub.use((github) => github.pullRequest(number)).pipe(
-        Effect.asSome,
-        Effect.catchTag("NotFound", () => Effect.succeedNone),
-      );
-
-      for (const open of Option.toArray(Option.filter(pull, (found) => found.state === "open"))) {
-        return Option.some(
-          yield* routed(
-            open,
-            reviewItem(
-              open,
-              Option.getOrElse(key, () => name),
-            ),
-          ),
-        );
-      }
-    }
-
-    return Option.none<WorkItem>();
-  });
 
 // Whether a run of another flow owns the pull request, by its claim ref; the standalone flows leave it alone.
 export const ownedByARun = (pull: PullRequest) =>
@@ -1108,6 +1082,12 @@ export const latestOwnReview = (pullRequest: number) =>
     Schema.Option(ReviewResult),
   );
 
+// Whether `me` wrote the pull request, or adopted it for an issue it closes.
+const mine = (pull: PullRequest, me: string, all: ReadonlyMap<string, PhaseRecord>) =>
+  sameLogin(pull.author, me) ||
+  (StatusLabels.saysAdopted(Phases.recordOf(all, Phases.pullRequestItem(pull.number))) &&
+    pull.assignees.some((login) => sameLogin(login, me)));
+
 // Open pull requests this persona wrote, and those it adopted for an issue
 // they close: the pull request's record says adopted (StatusLabels.saysAdopted),
 // with the persona assigned. Not its auto:adopted label, the record's
@@ -1117,13 +1097,16 @@ export const authoredByMe = Effect.gen(function* () {
   const me = yield* github.login;
   const all = yield* Phases.records;
 
-  return (yield* github.openPullRequests).filter(
-    (pull) =>
-      sameLogin(pull.author, me) ||
-      (StatusLabels.saysAdopted(Phases.recordOf(all, Phases.pullRequestItem(pull.number))) &&
-        pull.assignees.some((login) => sameLogin(login, me))),
-  );
+  return (yield* github.openPullRequests).filter((pull) => mine(pull, me, all));
 });
+
+// Whether this persona wrote the pull request, or adopted it, as authoredByMe
+// says, by the records the caller read.
+const isMine = (pull: PullRequest, all: ReadonlyMap<string, PhaseRecord>) =>
+  Effect.map(
+    GitHub.use((github) => github.login),
+    (me) => mine(pull, me, all),
+  );
 
 // The pull request's approvals and requests for changes, oldest first; comments don't count.
 export const decisiveReviews = (pullRequest: number) =>
@@ -1394,13 +1377,8 @@ const fixAwaitingCi = (pull: PullRequest, found: PhaseRecord, round: number) =>
     );
   });
 
-// For an address-review organism that parked on its fix's CI (ADR 25,
-// decision 11): the pull request its record `name` is kept for, as the work
-// item of the run that parked, by its `key`, while the review the fix
-// answers is still the latest decisive one (fixWaits). An approval of the
-// fix since moves the record to approved, as fixAwaitingCi does; anything
-// else, or one another run owns, offers nothing.
-export const parkedFix = (name: string, key: Option.Option<string>) =>
+// The open pull request a record `name` names; none for one closed or gone.
+const openPullRequestNamed = (name: string) =>
   Effect.gen(function* () {
     for (const number of Option.toArray(pullRequestNamed(name))) {
       const pull = yield* GitHub.use((github) => github.pullRequest(number)).pipe(
@@ -1408,34 +1386,145 @@ export const parkedFix = (name: string, key: Option.Option<string>) =>
         Effect.catchTag("NotFound", () => Effect.succeedNone),
       );
 
-      for (const open of Option.toArray(Option.filter(pull, (found) => found.state === "open"))) {
-        if (yield* ownedByARun(open)) {
-          return Option.none<WorkItem>();
-        }
+      return Option.filter(pull, (found) => found.state === "open");
+    }
 
-        const waits = fixWaits(open, Arr.last(yield* decisiveReviews(number)));
+    return Option.none<PullRequest>();
+  });
 
-        if (waits.kind === "approved") {
-          const found = yield* Phases.current(name);
+// Why a park recorded before parks named their persona, with nothing on the
+// pull request to say whose it is, is held: a person moves it on.
+export const parkedByNoOneWhy = (phase: string) =>
+  `parked on ${phase} before parks named their persona, and nothing on the pull request says whose it is: a person moves it on`;
 
-          yield* Phases.reconcile(name, found, P.approved, observer("review.approved"));
-        }
+// For a flow document on a pull request whose organism parked (ADR 25,
+// decision 11): the open pull request its record `name` is kept for, as the
+// work item of the run that parked, by its `key` (a re-review's is
+// `pr-7-review-2`, not the record's). Only the persona that parked takes it
+// up while its wait lasts (Resume.routeParked). A park recorded before parks
+// named it goes to the persona whose approval is on the head, which is what
+// parked a held merge, when that is one of the repo's personas; otherwise it
+// is held for a person, saying why. None for one closed or gone.
+export const parkedPullRequest = (name: string, parked: Resume.Parked) =>
+  Effect.gen(function* () {
+    for (const open of Option.toArray(yield* openPullRequestNamed(name))) {
+      const item = reviewItem(
+        open,
+        Option.getOrElse(parked.key, () => name),
+      );
 
-        if (waits.kind !== "resume") {
-          return Option.none<WorkItem>();
-        }
-
-        return Option.some(
-          yield* routed(
-            open,
-            addressItem(
-              open,
-              waits.review,
-              Option.getOrElse(key, () => name),
-            ),
-          ),
-        );
+      if (Option.isSome(parked.persona)) {
+        return Option.some(yield* Resume.routeParked(item, parked, routed(open, item)));
       }
+
+      const personas = (yield* Repo).personas;
+
+      const approver = Option.map(
+        Arr.findLast(
+          yield* decisiveReviews(open.number),
+          (review) =>
+            review.state === "APPROVED" &&
+            review.commitSha === open.headSha &&
+            personas.some((persona) => sameLogin(persona, review.author)),
+        ),
+        (review) => review.author,
+      );
+
+      return Option.some(
+        yield* Option.match(approver, {
+          onSome: (persona) =>
+            Resume.routeParked(
+              item,
+              { ...parked, persona: Option.some(persona) },
+              routed(open, item),
+            ),
+          onNone: () => Effect.succeed<WorkItem>({ ...item, held: parkedByNoOneWhy(parked.phase) }),
+        }),
+      );
+    }
+
+    return Option.none<WorkItem>();
+  });
+
+// The review an address-review item names when the review its fix answers
+// is no longer the latest decisive one: the latest that asked for changes.
+// One with none left (each dismissed) names the head, with no reviewer, which
+// only the park's expired steps read, by the pull request alone.
+const lastChangesAsked = (pull: PullRequest, reviews: ReadonlyArray<SubmittedReview>) =>
+  Option.getOrElse(
+    Arr.findLast(reviews, (review) => review.state === "CHANGES_REQUESTED"),
+    (): SubmittedReview => ({ author: "", state: "CHANGES_REQUESTED", commitSha: pull.headSha }),
+  );
+
+// Why a parked fix whose review moved on is held until its park expires.
+export const fixMovedOnWhy =
+  "the review its fix answers is no longer the latest decisive one: once its wait's time is up, it goes to a person";
+
+// The item a parked fix is offered as: the review it answers while that
+// stands; held while another moved it on, until the park's within passes.
+const fixItem = (
+  open: PullRequest,
+  waits: FixWaits,
+  reviews: ReadonlyArray<SubmittedReview>,
+  key: string,
+  expired: boolean,
+): WorkItem => {
+  if (waits.kind === "resume") {
+    return addressItem(open, waits.review, key);
+  }
+
+  const answered = addressItem(open, lastChangesAsked(open, reviews), key);
+
+  if (expired) {
+    return answered;
+  }
+
+  return { ...answered, held: fixMovedOnWhy };
+};
+
+// For an address-review organism that parked on its fix's CI (ADR 25,
+// decision 11): the pull request its record `name` is kept for, as the work
+// item of the run that parked, by its `key`, while the review the fix
+// answers is still the latest decisive one (fixWaits). Only its author
+// (authoredByMe) takes it up, and of them the persona that parked. An
+// approval of the fix since moves the record to approved, as fixAwaitingCi
+// does. Any other review since holds it until the park's within has passed,
+// when it is offered so its expired steps tell a person, never stranded.
+// None for one another run owns.
+export const parkedFix = (name: string, parked: Resume.Parked) =>
+  Effect.gen(function* () {
+    for (const open of Option.toArray(yield* openPullRequestNamed(name))) {
+      if (yield* ownedByARun(open)) {
+        return Option.none<WorkItem>();
+      }
+
+      // Only its author reads it further, its reviews and its CI.
+      if (!(yield* isMine(open, parked.records))) {
+        return Option.some<WorkItem>({
+          ...addressItem(
+            open,
+            lastChangesAsked(open, []),
+            Option.getOrElse(parked.key, () => name),
+          ),
+          elsewhere: "not this persona's pull request",
+        });
+      }
+
+      const reviews = yield* decisiveReviews(open.number);
+      const waits = fixWaits(open, Arr.last(reviews));
+      const key = Option.getOrElse(parked.key, () => name);
+
+      if (waits.kind === "approved") {
+        const found = yield* Phases.current(name);
+
+        yield* Phases.reconcile(name, found, P.approved, observer("review.approved"));
+
+        return Option.none<WorkItem>();
+      }
+
+      const item = fixItem(open, waits, reviews, key, parked.expired);
+
+      return Option.some(yield* Resume.routeParked(item, parked, routed(open, item)));
     }
 
     return Option.none<WorkItem>();
@@ -1474,17 +1563,32 @@ export const resumingCi = (address: AddressItem): Option.Option<ResumingCi> =>
 
 // The author's session, from the issue's handed-off record that names the
 // pull request (Phases.authorOf), not from the comment that tells people; a
-// fresh one for `purpose` if no record names it. Outside an activity, for a
-// block that reads it under a name of its own.
-export const findAuthorSession = (pullRequest: number, purpose: string) =>
+// fresh one for `purpose` if no record names it, keyed by the run, or by its
+// work item for address-review, whose runs across a park share it (a refresh
+// of a stack's layer keeps its run's, so a later run starts its own
+// conversation). Outside an activity, for a block that reads it under a name
+// of its own.
+export const findAuthorSession = (
+  pullRequest: number,
+  purpose: string,
+  keyedBy: "run" | "item" = "run",
+) =>
   Effect.gen(function* () {
     const run = yield* Run;
     const repo = yield* Repo;
     const found = Phases.authorOf(yield* Phases.records, pullRequest);
 
+    // By the run, or by its work item, which a run that takes a park up
+    // shares with the run that parked, so the two find the same fresh session.
+    const keyed = Match.value(keyedBy).pipe(
+      Match.when("item", () => `${repo.slug}#${run.item.key}`),
+      Match.when("run", () => run.runId),
+      Match.exhaustive,
+    );
+
     return Option.getOrElse(found, (): SessionMarker => ({
       adapter: repo.agent,
-      sessionId: sessionIdFor(run.runId, purpose),
+      sessionId: sessionIdFor(keyed, purpose),
       issue: 0,
       branch: "",
     }));
@@ -1494,7 +1598,7 @@ export const findAuthorSession = (pullRequest: number, purpose: string) =>
 // The author's session, in a step of the caller's naming, as a CI fix finds
 // it again in its round.
 export const authorSessionIn = (pullRequest: number, step: string) =>
-  activity(step, findAuthorSession(pullRequest, "address-review"), SessionMarker);
+  activity(step, findAuthorSession(pullRequest, "address-review", "item"), SessionMarker);
 
 export const authorSession = (pullRequest: number) => authorSessionIn(pullRequest, "find-author");
 

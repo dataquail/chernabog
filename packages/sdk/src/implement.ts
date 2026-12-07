@@ -1993,14 +1993,18 @@ const openIssue = (number: number) =>
     return Option.filter(issue, (found) => found.state !== "closed");
   });
 
-// The issue a record is on, as work a run may start again, routed by its
-// assignees: none for a record on anything else, or an issue closed or gone.
-// What a document's park offers its item as (Resume.parkedOn).
-export const parkedIssue = (name: string) =>
+// The issue a record is on, as work a run may start again: only the persona
+// that parked it takes it up while its wait lasts, as any park
+// (Resume.routeParked); otherwise routed by its assignees. None for a record
+// on anything else, or an issue closed or gone. What a document's park offers
+// its item as (Resume.parkedOn).
+export const parkedIssue = (name: string, parked: Resume.Parked) =>
   Effect.gen(function* () {
     for (const number of Option.toArray(issueNamed(name))) {
       for (const issue of Option.toArray(yield* openIssue(number))) {
-        return Option.some(yield* routed(issue, issueItem(issue)));
+        const item = issueItem(issue);
+
+        return Option.some(yield* Resume.routeParked(item, parked, routed(issue, item)));
       }
     }
 

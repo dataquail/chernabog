@@ -117,11 +117,13 @@ describe("an organism that parks", () => {
         expect(run.status).toBe("ended-at-park");
         expect(fake.phases()[ISSUE_ITEM]).toBe("checks-pending");
         const data = dataOf(fake);
-        expect(Object.keys(data)).toEqual(["since", "flow", "node", "key", "carried"]);
-        // The run's work item's key, which the item is offered again under.
+        expect(Object.keys(data)).toEqual(["since", "flow", "node", "key", "persona", "carried"]);
+        // The run's work item's key, which the item is offered again under,
+        // and the persona that parked, who alone takes it up.
         expect(data).toMatchObject({
           ...PARKED_BY,
           key: `issue-${ISSUE}`,
+          persona: fake.people.me,
           carried: { "opened.number": PULL, round: 1 },
         });
       }),
@@ -184,6 +186,39 @@ describe("an organism that parks", () => {
 
         recording({ ...PARKED_BY, carried: { "opened.number": PULL, round: 1 } });
         expect((yield* takenUp(fake, flow)).map((found) => found.key)).toEqual([`issue-${ISSUE}`]);
+      }),
+    ENGINE_TIMEOUT,
+  );
+
+  effect(
+    "is left for the persona that parked it, while that persona is one of the repo's",
+    () =>
+      Effect.gen(function* () {
+        const flow = yield* loaded;
+        const now = yield* DateTime.now;
+
+        const offeredTo = (personas: ReadonlyArray<string>) => {
+          const fake = makeFake("approve", { ...POOL, personas });
+          fake.setLabels(ISSUE, [DEFAULT_LABELS.inProgress]);
+          fake.merge.ci = { state: "green" };
+          fake.recordPhase(ISSUE_ITEM, "checks-pending", {
+            at: now,
+            data: {
+              since: DateTime.formatIso(now),
+              ...PARKED_BY,
+              persona: "zach",
+              carried: { "opened.number": PULL, round: 1 },
+            },
+          });
+
+          return takenUp(fake, flow);
+        };
+
+        const [theirs] = yield* offeredTo(["chernabog-bot", "zach"]);
+        const [gone] = yield* offeredTo(["chernabog-bot"]);
+
+        expect(theirs.elsewhere).toBe("parked by zach");
+        expect(gone.elsewhere).toBeUndefined();
       }),
     ENGINE_TIMEOUT,
   );

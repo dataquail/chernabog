@@ -12,6 +12,7 @@ import {
   Phases,
   PullRequest,
   Resume,
+  Review,
 } from "@chernabog/sdk";
 import { describe, expect } from "bun:test";
 import * as Arr from "effect/Array";
@@ -34,6 +35,7 @@ import {
   ADDRESS_REVIEW_LAYER_WORK_ITEM,
   ADDRESS_REVIEW_SCENARIOS,
   ADDRESS_REVIEW_WORK_ITEM,
+  inRepo,
   observe,
   type Observed,
   RE_REVIEW_SCENARIOS,
@@ -107,9 +109,11 @@ const organism = (name: string) =>
 
 // The steps that park, which each form names apart: the recipe's hold, and
 // its wait for a merge's checks after the first reading of them, and the
-// organism's park on its phase.
+// organism's park on its phase, and its move back to approved where the
+// landing doesn't merge, which takes a held merge up off merge-held and
+// writes nothing on a first run, whose review left it approved.
 const PARKING_STEP =
-  /^(held-since-pr-\d+|merge-hold-limit-pr-\d+|merge-held-pr-\d+-.+|merge-pr-\d+-\d+|merge-ci-pr-\d+-1-(?:[2-9]|\d{2,})|merge-ci-wait-pr-\d+-.+|park-.+|await-.+)$/;
+  /^(held-since-pr-\d+|merge-hold-limit-pr-\d+|merge-held-pr-\d+-.+|merge-pr-\d+-\d+|merge-ci-pr-\d+-1-(?:[2-9]|\d{2,})|merge-ci-wait-pr-\d+-.+|park-.+|await-.+|progress-(unshipped|stacked|conflicts)Approved)$/;
 
 // The record a park leaves where the recipe, waiting in its run, leaves the
 // one before: the organism's wait for a merge's checks records merge-pending
@@ -249,6 +253,9 @@ describe("the review organism merges only what ships", () => {
         expect(fromOrganism.merges).toEqual([]);
         expect(fromOrganism.status).toBe("done");
         expect(fromOrganism.summary).toBe(`#${PULL} approved; a person merges`);
+        // It took the pull request off merge-held, so its source doesn't
+        // offer it again on every tick.
+        expect(fromOrganism.phases[`pr-${PULL}`]).toBe("approved");
       }),
     60_000,
   );
@@ -291,13 +298,15 @@ describe("the review organism merges only what ships", () => {
 
 // The record a review's run that parked on a held merge (or, with `phase`, a
 // merge waiting for its checks) leaves on the pull request: the flow and the
-// node that parked, the work item's key, and since when, `since`.
+// node that parked, the work item's key, the persona that parked, and since
+// when, `since`. A park recorded before parks named their persona has none.
 const heldSince = (
   fake: Fake,
   flow: string,
   key: string,
   node: string,
   since: number,
+  persona: Option.Option<string> = Option.some("data-quail"),
   phase = "merge-held",
 ) => {
   fake.recordPhase(`pr-${PULL}`, phase, {
@@ -307,8 +316,25 @@ const heldSince = (
       flow,
       node,
       key,
+      ...Option.match(persona, { onNone: () => ({}), onSome: (login) => ({ persona: login }) }),
       carried: {},
     },
+  });
+};
+
+// The data of the record on the pull request, as a park wrote it.
+const recordData = (fake: Fake) =>
+  Option.getOrThrow(
+    Option.flatMap(Option.fromUndefinedOr(fake.records().get(`pr-${PULL}`)), (found) => found.data),
+  );
+
+// The record on the pull request, as its park wrote it, moved back to `since`.
+const parkedSince = (fake: Fake, phase: string, since: number) => {
+  const data = recordData(fake);
+
+  fake.recordPhase(`pr-${PULL}`, phase, {
+    at: DateTime.makeUnsafe(since),
+    data: { ...data, since: DateTime.formatIso(DateTime.makeUnsafe(since)) },
   });
 };
 
@@ -361,11 +387,160 @@ describe("the review organism's held merge", () => {
         const finished = yield* runToEnd(flowHandle(repo, "review", flow), fake, late);
 
         expect(finished.status).toBe("needs-human");
-        expect(summaryOf(finished)).toContain("CI on its base stayed red for a day");
+        expect(summaryOf(finished)).toContain("The merge held for a day");
         expect(fake.merge.requests).toEqual([]);
         expect(fake.labelsOf(PULL)).toContain(DEFAULT_LABELS.needsHuman);
         expect(fake.phases()[`pr-${PULL}`]).toBe("with-person");
         expect(yield* parkedItems(fake, flow)).toEqual([]);
+      }),
+    60_000,
+  );
+});
+
+describe("the review organism's held merge is taken up only by the persona that parked", () => {
+  // The repo's personas, as its committed config lists them.
+  const PERSONAS = ["data-quail", "zach"];
+
+  // A held merge on a red base, parked by `persona` `ago` milliseconds ago,
+  // offered to data-quail in a repo of `personas`.
+  const offeredOf = (
+    persona: Option.Option<string>,
+    setup: (fake: Fake) => void = () => {},
+    personas: ReadonlyArray<string> = PERSONAS,
+    ago = 0,
+  ) =>
+    Effect.gen(function* () {
+      const flow = (yield* organism("review")).default;
+      const fake = reviewAsked("approve", [DEFAULT_LABELS.ship], personas);
+      fake.people.requested = [];
+      fake.merge.baseCi = Option.some({ state: "red", failedChecks: ["test"] });
+      const now = yield* Clock.currentTimeMillis;
+      heldSince(fake, "review", `pr-${PULL}`, REVIEW_PARK, now - ago, persona);
+      setup(fake);
+
+      return yield* parkedItems(fake, flow, { holdMergesOnBrokenBase: true });
+    });
+
+  effect(
+    "records the persona that parked",
+    () =>
+      Effect.gen(function* () {
+        const fake = unshippedWhileHeld.setup();
+        const flow = (yield* organism("review")).default;
+        const handle = flowHandle(inRepo(unshippedWhileHeld.settings), "review", flow);
+
+        const parked = yield* runToEnd(handle, fake, REVIEW_WORK_ITEM);
+
+        expect(parked.status).toBe("ended-at-park");
+        expect(recordData(fake)).toMatchObject({ persona: "data-quail" });
+      }),
+    60_000,
+  );
+
+  effect(
+    "is the parking persona's, though no review of it is requested any more",
+    () =>
+      Effect.gen(function* () {
+        const items = yield* offeredOf(Option.some("data-quail"));
+
+        expect(items).toHaveLength(1);
+        expect(items[0].elsewhere).toBeUndefined();
+      }),
+    60_000,
+  );
+
+  effect(
+    "is left for the persona that parked by any other",
+    () =>
+      Effect.gen(function* () {
+        const [item] = yield* offeredOf(Option.some("zach"));
+
+        expect(item.elsewhere).toBe("parked by zach");
+      }),
+    60_000,
+  );
+
+  effect(
+    "recorded before parks named their persona, goes to the persona whose approval is on the head",
+    () =>
+      Effect.gen(function* () {
+        const approvedBy = (login: string) => (fake: Fake) => {
+          fake.submitted.push({ author: login, state: "APPROVED", commitSha: fake.git.head });
+        };
+
+        const [mine] = yield* offeredOf(Option.none(), approvedBy("data-quail"));
+        const [theirs] = yield* offeredOf(Option.none(), approvedBy("zach"));
+
+        expect(mine.elsewhere).toBeUndefined();
+        expect(mine.held).toBe(`holds the merge of #${PULL}: CI failing on main`);
+        expect(theirs.elsewhere).toBe("parked by zach");
+      }),
+    60_000,
+  );
+
+  effect(
+    "recorded before parks named their persona, with no approval on the head, is held for a person",
+    () =>
+      Effect.gen(function* () {
+        const [item] = yield* offeredOf(Option.none());
+
+        expect(item.held).toBe(Review.parkedByNoOneWhy("merge-held"));
+        expect(item.elsewhere).toBeUndefined();
+      }),
+    60_000,
+  );
+
+  effect(
+    "parked by a persona the repo no longer has, goes as any item is routed, never stranded",
+    () =>
+      Effect.gen(function* () {
+        const [item] = yield* offeredOf(Option.some("zach"), () => {}, ["data-quail"]);
+
+        expect(item.elsewhere).toBeUndefined();
+        expect(item.held).toBe(`holds the merge of #${PULL}: CI failing on main`);
+      }),
+    60_000,
+  );
+
+  effect(
+    "past its within, goes as any item is routed, so its expired steps run somewhere",
+    () =>
+      Effect.gen(function* () {
+        const [item] = yield* offeredOf(
+          Option.some("zach"),
+          () => {},
+          PERSONAS,
+          3 * 24 * 60 * 60 * 1000,
+        );
+
+        expect(Option.map(Resume.takenUp(item), (park) => park.expired)).toEqual(Option.some(true));
+        expect(item.elsewhere).toBeUndefined();
+      }),
+    60_000,
+  );
+
+  effect(
+    "recorded before parks named their persona, approved by someone no persona here is, is held for a person",
+    () =>
+      Effect.gen(function* () {
+        const [item] = yield* offeredOf(Option.none(), (fake) => {
+          fake.submitted.push({ author: "a-person", state: "APPROVED", commitSha: fake.git.head });
+        });
+
+        expect(item.held).toBe(Review.parkedByNoOneWhy("merge-held"));
+        expect(item.elsewhere).toBeUndefined();
+      }),
+    60_000,
+  );
+
+  effect(
+    "recorded before parks named their persona and held for a person, stays held past its within",
+    () =>
+      Effect.gen(function* () {
+        const [item] = yield* offeredOf(Option.none(), () => {}, PERSONAS, 3 * 24 * 60 * 60 * 1000);
+
+        expect(Option.map(Resume.takenUp(item), (park) => park.expired)).toEqual(Option.some(true));
+        expect(item.held).toBe(Review.parkedByNoOneWhy("merge-held"));
       }),
     60_000,
   );
@@ -416,17 +591,65 @@ describe("the re-review organism's held merge", () => {
         // nothing is kept, or claimed, under that.
         expect(fake.phases()[`pr-${PULL}`]).toBe("merge-held");
         expect(Object.keys(fake.phases())).not.toContain(RE_REVIEW_WORK_ITEM.key);
+        expect(
+          [...fake.refs.keys()].filter((ref) => ref.includes(RE_REVIEW_WORK_ITEM.key)),
+        ).toEqual([]);
 
         fake.merge.baseCi = Option.some({ state: "green" });
         fake.people.requested = [];
 
-        const [again] = yield* parkedItems(fake, flow, settings);
+        const offered = yield* parkedItems(fake, flow, settings);
 
+        expect(offered).toHaveLength(1);
+
+        const [again] = offered;
+
+        expect(again.held).toBeUndefined();
         expect(again.key).toBe(RE_REVIEW_WORK_ITEM.key);
         expect(again.data).toMatchObject({ pullRequest: PULL });
         expect(Option.map(Resume.takenUp(again), (park) => park.phase)).toEqual(
           Option.some("merge-held"),
         );
+      }),
+    60_000,
+  );
+});
+
+describe("the re-review organism's held merge, past a day", () => {
+  effect(
+    "goes to a person and merges nothing",
+    () =>
+      Effect.gen(function* () {
+        const flow = (yield* organism("re-review")).default;
+
+        const { settings, setup } = Option.getOrThrow(
+          Arr.findFirst(RE_REVIEW_SCENARIOS, (each) => each.title.includes("merge holds")),
+        );
+
+        const handle = flowHandle(inRepo(settings), "re-review", flow);
+
+        const fake = setup();
+        const parked = yield* runToEnd(handle, fake, RE_REVIEW_WORK_ITEM);
+
+        expect(parked.status).toBe("ended-at-park");
+
+        parkedSince(fake, "merge-held", 0);
+        fake.people.requested = [];
+
+        const late = yield* Effect.fromOption(
+          Arr.head(yield* parkedItems(fake, flow, settings)),
+        ).pipe(Effect.orDie);
+
+        expect(Option.map(Resume.takenUp(late), (park) => park.expired)).toEqual(Option.some(true));
+
+        const finished = yield* runToEnd(handle, fake, late);
+
+        expect(finished.status).toBe("needs-human");
+        expect(summaryOf(finished)).toContain("The merge held for a day");
+        expect(fake.merge.requests).toEqual([]);
+        expect(fake.labelsOf(PULL)).toContain(DEFAULT_LABELS.needsHuman);
+        expect(fake.phases()[`pr-${PULL}`]).toBe("with-person");
+        expect(yield* parkedItems(fake, flow, settings)).toEqual([]);
       }),
     60_000,
   );
@@ -558,6 +781,127 @@ describe("the address-review organism's wait for its fix's CI", () => {
   );
 });
 
+describe("the address-review organism's parked fix", () => {
+  const greenFix = Option.getOrThrow(
+    Arr.findFirst(ADDRESS_REVIEW_SCENARIOS, (each) => each.title.includes("CI is green")),
+  );
+
+  // A fix parked on its pending CI, by the run `setup`'s fake starts.
+  const parkedFix = (setup: () => Fake = greenFix.setup) =>
+    Effect.gen(function* () {
+      const flow = (yield* organism("address-review")).default;
+      const handle = flowHandle(repo, "address-review", flow);
+      const fake = setup();
+      fake.merge.ci = { state: "pending", waitingOn: ["test"] };
+
+      const parked = yield* runToEnd(handle, fake, ADDRESS_REVIEW_WORK_ITEM);
+
+      expect(parked.status).toBe("ended-at-park");
+      expect(recordData(fake)).toMatchObject({ persona: fake.people.me });
+
+      return { fake, flow, handle };
+    });
+
+  effect(
+    "is taken up by none but its author, and of them the persona that parked",
+    () =>
+      Effect.gen(function* () {
+        const { fake, flow } = yield* parkedFix();
+        const author = fake.people.me;
+        fake.merge.ci = { state: "green" };
+
+        // The reviewer runs address-review too, and isn't the pull request's author.
+        fake.people.me = "data-quail";
+        const [byReviewer] = yield* parkedItems(fake, flow);
+
+        expect(byReviewer.elsewhere).toBe("not this persona's pull request");
+
+        fake.people.me = author;
+        const [byAuthor] = yield* parkedItems(fake, flow);
+
+        expect(byAuthor.elsewhere).toBeUndefined();
+      }),
+    60_000,
+  );
+
+  effect(
+    "recorded before parks named their persona, is still offered to its author as routing says",
+    () =>
+      Effect.gen(function* () {
+        const { fake, flow } = yield* parkedFix();
+        fake.merge.ci = { state: "green" };
+        const { persona: _parker, ...data } = recordData(fake);
+        fake.recordPhase(`pr-${PULL}`, "awaiting-fix-ci", { at: yield* DateTime.now, data });
+
+        const [item] = yield* parkedItems(fake, flow);
+
+        expect(item.elsewhere).toBeUndefined();
+        expect(item.held).toBeUndefined();
+      }),
+    60_000,
+  );
+
+  effect(
+    "whose review moved on is held, and once its wait's time is up, goes to a person",
+    () =>
+      Effect.gen(function* () {
+        const { fake, flow, handle } = yield* parkedFix();
+
+        // The review the fix answers is dismissed while CI runs: no decisive
+        // review is left, so nothing else takes the pull request up.
+        fake.submitted.splice(0);
+
+        const [held] = yield* parkedItems(fake, flow);
+
+        expect(held.held).toBe(Review.fixMovedOnWhy);
+        expect(fake.phases()[`pr-${PULL}`]).toBe("awaiting-fix-ci");
+
+        parkedSince(fake, "awaiting-fix-ci", 0);
+
+        const late = yield* Effect.fromOption(Arr.head(yield* parkedItems(fake, flow))).pipe(
+          Effect.orDie,
+        );
+
+        expect(late.held).toBeUndefined();
+        expect(Option.map(Resume.takenUp(late), (park) => park.expired)).toEqual(Option.some(true));
+
+        const finished = yield* runToEnd(handle, fake, late);
+
+        expect(finished.status).toBe("needs-human");
+        expect(fake.phases()[`pr-${PULL}`]).toBe("with-person");
+        expect(yield* parkedItems(fake, flow)).toEqual([]);
+      }),
+    60_000,
+  );
+
+  effect(
+    "with no session a run left, fixes CI in the fresh session it answered in",
+    () =>
+      Effect.gen(function* () {
+        const fresh = Option.getOrThrow(
+          Arr.findFirst(ADDRESS_REVIEW_SCENARIOS, (each) => each.title.includes("a fresh one")),
+        );
+
+        const { fake, flow, handle } = yield* parkedFix(fresh.setup);
+        fake.merge.ci = { state: "red", failedChecks: ["test"] };
+        fake.agent.during.push(() => {
+          fake.merge.ci = { state: "green" };
+        });
+
+        const [again] = yield* parkedItems(fake, flow);
+        const finished = yield* runToEnd(handle, fake, again);
+
+        expect(finished.status).toBe("done");
+
+        const sessions = new Set(fake.acts.sessions.map((each) => each.sessionId));
+
+        expect(fake.acts.sessions.length).toBeGreaterThan(1);
+        expect(sessions.size).toBe(1);
+      }),
+    60_000,
+  );
+});
+
 describe("the review organism's merge waiting for its checks", () => {
   effect(
     "is held while its checks run, saying why",
@@ -573,6 +917,7 @@ describe("the review organism's merge waiting for its checks", () => {
           `pr-${PULL}`,
           PENDING_PARK,
           yield* Clock.currentTimeMillis,
+          Option.some("data-quail"),
           "merge-pending",
         );
 
@@ -580,6 +925,31 @@ describe("the review organism's merge waiting for its checks", () => {
 
         expect(held.key).toBe(`pr-${PULL}`);
         expect(held.held).toBe(`waits on CI for #${PULL}`);
+      }),
+    60_000,
+  );
+
+  effect(
+    "recorded before parks named their persona, with no persona's approval on the head, is held saying it waited on its checks",
+    () =>
+      Effect.gen(function* () {
+        const flow = (yield* organism("review")).default;
+        const fake = reviewAsked("approve", [DEFAULT_LABELS.ship]);
+        fake.people.requested = [];
+        fake.merge.ci = { state: "pending", waitingOn: ["test"] };
+        heldSince(
+          fake,
+          "review",
+          `pr-${PULL}`,
+          PENDING_PARK,
+          yield* Clock.currentTimeMillis,
+          Option.none(),
+          "merge-pending",
+        );
+
+        const [held] = yield* parkedItems(fake, flow);
+
+        expect(held.held).toBe(Review.parkedByNoOneWhy("merge-pending"));
       }),
     60_000,
   );
@@ -594,7 +964,15 @@ describe("the review organism's merge waiting for its checks", () => {
         const fake = reviewAsked("approve", [DEFAULT_LABELS.ship]);
         fake.people.requested = [];
         fake.merge.ci = { state: "pending", waitingOn: ["test"] };
-        heldSince(fake, "review", `pr-${PULL}`, PENDING_PARK, 0, "merge-pending");
+        heldSince(
+          fake,
+          "review",
+          `pr-${PULL}`,
+          PENDING_PARK,
+          0,
+          Option.some("data-quail"),
+          "merge-pending",
+        );
 
         const late = yield* Effect.fromOption(Arr.head(yield* parkedItems(fake, flow))).pipe(
           Effect.orDie,

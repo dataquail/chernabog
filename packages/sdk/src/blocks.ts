@@ -20,9 +20,7 @@ import {
   NeedsHuman,
   Repo,
   reportAs,
-  type ReportedError,
   type StillValid,
-  type TriggerServices,
   type WorkflowServices,
   type WorkItem,
 } from "@chernabog/core";
@@ -887,7 +885,8 @@ export const catalogue = elsewhere.and("blocks.ts", {
     inputKinds: { pr: "PullRequestNumber" },
     outputKinds: { ships: "whether it may merge", summary: "a summary, for `end`'s summary" },
     outcomeKinds: { unshipped: "an object: summary, that a person merges it" },
-    stepNames: [],
+    // It reads in ships-pr-7.
+    stepNames: ["ships"],
     inputs: { pr: "required" },
     run: (input: { readonly pr: PullRequestNumber }) =>
       Effect.map(PullRequest.shipping(input.pr), (ships) => ({
@@ -910,7 +909,8 @@ export const catalogue = elsewhere.and("blocks.ts", {
     inputKinds: { pr: "PullRequestNumber" },
     outputKinds: { waiting: "whether it waits", summary: "a summary, for `end`'s summary" },
     outcomeKinds: { stacked: "an object: summary, what it waits on" },
-    stepNames: [],
+    // It reads in layer-below-pr-7.
+    stepNames: ["layer-below"],
     inputs: { pr: "required" },
     run: (input: { readonly pr: PullRequestNumber }) =>
       Effect.map(PullRequest.waitingOnLayer(input.pr), (waiting) => ({
@@ -956,7 +956,8 @@ export const catalogue = elsewhere.and("blocks.ts", {
     inputKinds: { pr: "PullRequestNumber", base: "the base branch, from pr.baseRed's red" },
     outputKinds: "nothing",
     outcomeKinds: {},
-    stepNames: [],
+    // It comments in comment-pr-7-<hash>.
+    stepNames: ["comment"],
     inputs: { pr: "required", base: "required" },
     run: (input: { readonly pr: PullRequestNumber; readonly base: string }) =>
       PullRequest.sayHeld(input.pr, input.base),
@@ -1008,7 +1009,11 @@ export const catalogue = elsewhere.and("blocks.ts", {
       conflicts: "an object: summary, that resolve-conflicts takes it",
       pending: "an object: summary, that it merges once its checks settle",
     },
-    stepNames: ["merge"],
+    // The families of the steps it writes (merge-pr-7, merge-ci-pr-7-1-1,
+    // spec-guard-merge-pr-7, conflicts-pr-7), and pr.land's, which merges in
+    // merge-pr-7 too, so compose refuses the two on one path. A hand-off it
+    // makes (needs-human-pr-7) ends the run, so nothing after it shares that.
+    stepNames: ["merge", "merge-ci", "spec-guard-merge", "conflicts", "pr.land"],
     inputs: { pr: "required", method: "required" },
     run: (input: { readonly pr: PullRequestNumber; readonly method: MergeMethod }) =>
       mergeOnce(input.pr, input.method).pipe(Effect.catchTag("NeedsHuman", toldPerson)),
@@ -1427,11 +1432,6 @@ export const checked =
 
 // How a subject's item a park left is offered again: its record's item as
 // work, routed, or none. Only these subjects' flows can park (Compose.check).
-type ParkedItem = (
-  name: string,
-  key: Option.Option<string>,
-) => Effect.Effect<Option.Option<WorkItem>, FlowError | ReportedError, TriggerServices>;
-
 export const parkingSubjects: ReadonlyArray<SubjectName> = [
   "issue",
   "pull-request",
@@ -1439,18 +1439,18 @@ export const parkingSubjects: ReadonlyArray<SubjectName> = [
 ];
 
 const parkedItemOf =
-  (subject: SubjectName): ParkedItem =>
-  (name, key) => {
+  (subject: SubjectName): Resume.OfferParked =>
+  (name, parked) => {
     if (subject === "issue") {
-      return Implement.parkedIssue(name).pipe(reportAs("trigger"));
+      return Implement.parkedIssue(name, parked).pipe(reportAs("trigger"));
     }
 
     if (subject === "pull-request") {
-      return Review.parkedPullRequest(name, key).pipe(reportAs("trigger"));
+      return Review.parkedPullRequest(name, parked).pipe(reportAs("trigger"));
     }
 
     if (subject === "changes-asked") {
-      return Review.parkedFix(name, key).pipe(reportAs("trigger"));
+      return Review.parkedFix(name, parked).pipe(reportAs("trigger"));
     }
 
     return Effect.succeedNone;
