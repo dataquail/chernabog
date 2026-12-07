@@ -70,6 +70,8 @@ describe("the catalogue's events", () => {
       ],
       "issues.queued": ["issues: labeled"],
       "plan.queued": ["issues: labeled"],
+      // CI finishing on a base wakes a merge land held; its approval is a phase event.
+      "pr.approvedToLand": ["workflow_run: completed"],
       "pr.conflicting": ["pull_request: closed"],
       "pr.mergedRecently": ["pull_request: closed"],
       "review.changesRequested": ["pull_request_review: submitted"],

@@ -896,6 +896,7 @@ const sourcesByName: {
     readonly reads: ReadonlyArray<Reading>;
     readonly reconciles: ReadonlyArray<Reconciling>;
     readonly events: ReadonlyArray<WakingEvent>;
+    readonly wakesOnPhases: boolean;
   };
 } = sources;
 
@@ -5737,7 +5738,9 @@ export const eventsOf = (document: FlowDocument, library: Library = NO_MOLECULES
       ],
       (one, other) => eventKey(one) === eventKey(other),
     ),
-    readsPhases: progressOf(document, library).reads.length > 0,
+    readsPhases:
+      progressOf(document, library).reads.length > 0 ||
+      found.some((source) => source.wakesOnPhases),
   };
 };
 

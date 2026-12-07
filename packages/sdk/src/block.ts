@@ -422,6 +422,11 @@ export type Source = {
 // events that can change what it finds (events.ts).
 export type SourceDeclarations = Partial<SourceProgress> & {
   readonly events: ReadonlyArray<WakingEvent>;
+  // Whether a phase advance wakes it, as one that reads a record does,
+  // though it declares no reads: one that reads a phase only some teams hand
+  // off on, so the phases across a repo's flows don't count it (land reads
+  // approved, a hand-off only to a team with a reviewer App).
+  readonly wakesOnPhases?: boolean;
 };
 
 // A source, by the name a document uses it by, the subject of the work items
@@ -440,12 +445,13 @@ export const defineSource = <Subject extends string, Input extends ReadonlyArray
     find: (...input: Input): Source => ({
       ...find(...input),
       events: declared.events,
-      readsPhases: reads.length > 0,
+      readsPhases: reads.length > 0 || declared.wakesOnPhases === true,
       reads,
     }),
     reads,
     reconciles: declared.reconciles ?? [],
     events: declared.events,
+    wakesOnPhases: declared.wakesOnPhases === true,
   };
 };
 

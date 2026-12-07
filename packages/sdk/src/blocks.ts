@@ -1247,6 +1247,24 @@ export const sources = sourcesElsewhere.and("blocks.ts", {
     },
   ),
 
+  // The author's side of a reviewer App's approval (#477): open pull requests
+  // this persona opened, auto:ship, whose record says a reviewer App
+  // approved their current head (PullRequest.approvedToLand), as land-pr-<n>.
+  // A person reviewer's approval is their review run's to land.
+  "pr.approvedToLand": defineSource(
+    "pr.approvedToLand",
+    "pull-request",
+    () => ({
+      trigger: PullRequest.approvedToLand.pipe(reportAs("trigger")),
+      // Which logins are the team's reviewer Apps.
+      contributes: { settings: Settings.Reviewers.fields, ownWork: true },
+    }),
+    // It reads approved, which is a hand-off only to a team with a reviewer
+    // App: the phases across a repo's flows don't count it, but an advance
+    // to it wakes the flow in CI.
+    { events: [Events.ciCompleted], wakesOnPhases: true },
+  ),
+
   // Those waiting on a reviewer no persona on this machine acts as, which
   // status lists.
   "review.waitingElsewhere": defineSource(
@@ -1313,6 +1331,11 @@ export const sourceDescriptions = {
   "pr.mergedRecently": {
     about:
       "Pull requests this persona wrote that merged into the flow's base branch (its base setting, or GitHub's default branch) in the last day, among the 30 closed most lately, and that no run has watched yet: merged.markWatched leaves a marker that this looks for. Each run's key is the pull request's: merged-7.",
+    with: {},
+  },
+  "pr.approvedToLand": {
+    about:
+      "Pull requests this persona opened, labelled auto:ship, whose record says the team's reviewer App approved their current head, except those owned by another run. The App never merges, so their author lands them. Each run's key is land-pr-7.",
     with: {},
   },
   "review.requested": {

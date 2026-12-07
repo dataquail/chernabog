@@ -4,6 +4,7 @@
 // and say what happened; the organism's `repeat` decides.
 
 import { activity, type FlowError, reportAs, StepFailed } from "@chernabog/core";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -40,6 +41,11 @@ const readingOf = (reading: {
 // The step names they share with ci.waitAndFix, which a path can't take twice.
 const CI_STEPS = "ci";
 
+// ci.deadline's step, and what it journals.
+const DEADLINE_STEP = "ci-deadline";
+
+const Deadline = Schema.Struct({ at: Schema.String });
+
 // A reading of CI as ci.read journals it.
 const Reading = Schema.Struct({
   state: Schema.Literals(["pending", "red", "clear"]),
@@ -57,22 +63,63 @@ const onlyStepFailed = (step: string) => (error: FlowError) => {
 };
 
 export const ciAtomBlocks = {
+  // When a run that waits for CI in itself, over rounds, must stop waiting,
+  // so all its rounds together stay inside a spoke's phase bound: a flow no
+  // park can serve, as human-initiated, which a person starts. Journaled, so
+  // a replay reads the same deadline.
+  "ci.deadline": defineAtom({
+    name: "ci.deadline",
+    about:
+      "Sets when this run stops waiting for CI: Settings.InRunWaitMost (an hour) from now, well inside a spoke's phase bound. ci.await given it as until waits no longer, in every round together.",
+    inputKinds: {},
+    outputKinds: { at: "when the run stops waiting for CI, as an ISO time" },
+    outcomeKinds: {},
+    stepNames: [DEADLINE_STEP],
+    inputs: {},
+    run: () =>
+      activity(
+        DEADLINE_STEP,
+        Effect.gen(function* () {
+          const most = yield* Settings.InRunWaitMost;
+
+          return { at: DateTime.formatIso(DateTime.addDuration(yield* DateTime.now, most)) };
+        }),
+        Deadline,
+      ).pipe(Effect.mapError(onlyStepFailed(DEADLINE_STEP))),
+    raises: ["StepFailed"],
+    contributes: {},
+    outcomes: {},
+    mustRoute: [],
+  }),
+
   // It polls CI inside the run, holding its process until CI settles or
   // ciTimeout passes, and never parks: an organism's own park (#830, ADR 25's
   // amendment #837) replaces the polling, so the run ends while CI runs and a
-  // new one takes the item up once it settles.
+  // new one takes the item up once it settles. A run that waits over rounds
+  // gives it ci.deadline's time as `until`, so all its rounds stay inside a
+  // spoke's phase bound.
   "ci.await": defineAtom({
     name: "ci.await",
     about:
-      "Waits for the pull request's CI to settle, in a round of its own, and says whether it is red, with the checks that failed, or clear: green, or conflicting with its base, where CI won't run.",
-    inputKinds: { pr: "PullRequestNumber", round: "the round of the loop it reads in" },
+      "Waits for the pull request's CI to settle, in a round of its own, and says whether it is red, with the checks that failed, or clear: green, or conflicting with its base, where CI won't run. It waits in its run for ciTimeout, and given until (from ci.deadline), never past it, reading CI once at least; then it raises CiTimedOut. A flow that can park reads CI with ci.read instead.",
+    inputKinds: {
+      pr: "PullRequestNumber",
+      round: "the round of the loop it reads in",
+      until: "from ci.deadline: when the run stops waiting for CI",
+    },
     outputKinds: { state: "red or clear", failedChecks: "the checks that failed" },
     outcomeKinds: { red: "the checks that failed", clear: "nothing" },
     stepNames: [CI_STEPS],
     waits: true,
-    inputs: { pr: "required", round: "required" },
-    run: (input: { readonly pr: PullRequestNumber; readonly round: number }) =>
-      Implement.awaitCiRound(input.pr, input.round, {}).pipe(Effect.map(readingOf)),
+    inputs: { pr: "required", round: "required", until: "optional" },
+    run: (input: {
+      readonly pr: PullRequestNumber;
+      readonly round: number;
+      readonly until?: string;
+    }) =>
+      Implement.awaitCiRound(input.pr, input.round, {
+        until: Option.map(Option.fromUndefinedOr(input.until), DateTime.makeUnsafe),
+      }).pipe(Effect.map(readingOf)),
     raises: ["CiTimedOut", "NeedsHuman", "Skip", "StepFailed"],
     contributes: { settings: Settings.Ci.fields },
     outcomes: {

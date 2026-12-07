@@ -17,7 +17,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 
 import addressReview from "../packages/recipes/flows/address-review.ts";
-import humanInitiated from "../packages/recipes/flows/human-initiated.ts";
 import implement from "../packages/recipes/flows/implement.ts";
 import review from "../packages/recipes/flows/review.ts";
 import { sessionFilesIn } from "../src/modules/runs/infrastructure/runtime/agents/session-files.ts";
@@ -25,6 +24,7 @@ import { stopHook } from "../src/modules/runs/infrastructure/runtime/agents/stop
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { Exec } from "../src/platform/exec.ts";
 import { effect } from "./effect-test.ts";
+import { organismFlow } from "./organisms.ts";
 import {
   HEAD,
   ISSUE,
@@ -38,7 +38,11 @@ import {
   triggered,
 } from "./sdk-fakes.ts";
 
-const starting = flowHandle(repo, "human-initiated", humanInitiated);
+// The human-initiated organism (ADR 25), which the recipe ships as.
+const starting = Effect.map(organismFlow("human-initiated"), (flow) =>
+  flowHandle(repo, "human-initiated", flow),
+);
+
 const reviewing = flowHandle(repo, "review", review);
 const addressing = flowHandle(repo, "address-review", addressReview);
 const implementing = flowHandle(repo, "implement", implement);
@@ -64,7 +68,7 @@ describe("human-initiated", () => {
       Effect.gen(function* () {
         const fake = makeFake("approve", POOL);
         fake.setLabels(ISSUE, [DEFAULT_LABELS.eligible]);
-        const finished = yield* runToEnd(starting, fake, work);
+        const finished = yield* runToEnd(yield* starting, fake, work);
         expect(finished.status).toBe("done");
         expect(summaryOf(finished)).toBe(
           `#${ISSUE}: https://github.com/dataquail/demo/pull/${PULL} is ready for review; a person merges`,
@@ -109,7 +113,7 @@ describe("human-initiated", () => {
       Effect.gen(function* () {
         const fake = makeFake("approve", POOL);
         fake.author.closes = true;
-        const finished = yield* runToEnd(starting, fake, work);
+        const finished = yield* runToEnd(yield* starting, fake, work);
         expect(finished.status).toBe("failed");
         expect(summaryOf(finished)).toContain("the person closed the session");
         // auto:in-progress shows a run's claim (StatusLabels), which the run's end let go.
@@ -132,7 +136,7 @@ describe("human-initiated", () => {
             withPerson: true,
           }),
         );
-        expect((yield* runToEnd(starting, earlier, work)).status).toBe("done");
+        expect((yield* runToEnd(yield* starting, earlier, work)).status).toBe("done");
 
         const unattended = makeFake("approve", POOL);
         unattended.existing.branch = true;
@@ -143,7 +147,7 @@ describe("human-initiated", () => {
             branch: `auto/issue-${ISSUE}`,
           }),
         );
-        expect((yield* runToEnd(starting, unattended, work)).status).toBe("done");
+        expect((yield* runToEnd(yield* starting, unattended, work)).status).toBe("done");
       }),
   );
 
@@ -153,7 +157,7 @@ describe("human-initiated", () => {
       Effect.gen(function* () {
         const fake = makeFake("approve", POOL);
         fake.merge.files = ["src/a.ts", ".github/workflows/ci.yml"];
-        const finished = yield* runToEnd(starting, fake, work);
+        const finished = yield* runToEnd(yield* starting, fake, work);
         expect(finished.status).toBe("done");
         expect(fake.git.pushes).toBe(1);
         expect(fake.labelsOf(PULL)).toContain(DEFAULT_LABELS.hybrid);
@@ -176,7 +180,7 @@ describe("human-initiated", () => {
       const fake = makeFake("approve", POOL);
       fake.merge.files = [".github/workflows/ci.yml"];
       fake.merge.ci = { state: "red", failedChecks: ["test"] };
-      const finished = yield* runToEnd(starting, fake, work);
+      const finished = yield* runToEnd(yield* starting, fake, work);
       expect(finished.status).toBe("needs-human");
       expect(summaryOf(finished)).toContain("CI is still red after 3 fix attempts");
       expect(fake.git.pushes).toBe(4);
@@ -195,7 +199,7 @@ describe("human-initiated", () => {
         fake.git.rejects = Option.some(
           new PushRejected({ branch: `auto/issue-${ISSUE}`, reason, missingScope: "workflow" }),
         );
-        const finished = yield* runToEnd(starting, fake, work);
+        const finished = yield* runToEnd(yield* starting, fake, work);
         expect(finished.status).toBe("needs-human");
         expect(summaryOf(finished)).toContain(`pushing auto/issue-${ISSUE} was rejected`);
         expect(summaryOf(finished)).toContain(
@@ -215,7 +219,7 @@ describe("human-initiated", () => {
       Effect.gen(function* () {
         const fake = makeFake("approve", POOL);
         fake.merge.ci = { state: "red", failedChecks: ["test"] };
-        const finished = yield* runToEnd(starting, fake, work);
+        const finished = yield* runToEnd(yield* starting, fake, work);
         expect(finished.status).toBe("needs-human");
         expect(
           fake.requests

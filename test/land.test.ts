@@ -1,17 +1,17 @@
-// The land recipe (#794): the reviewer App never merges what it approves, so
+// The land organism (#794, ADR 25): the reviewer App never merges what it approves, so
 // the author lands an auto:ship pull request the App approved on its head. A
 // person reviewer's approval stays their review run's to merge.
 
-import { PullRequest } from "@chernabog/sdk";
 import { describe, expect } from "bun:test";
 import * as Effect from "effect/Effect";
 
-import landRecipe from "../packages/recipes/flows/land.ts";
 import reviewRecipe from "../packages/recipes/flows/review.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { effect } from "./effect-test.ts";
+import { organismFlow } from "./organisms.ts";
 import {
   type Fake,
+  flowTriggered,
   HEAD,
   item,
   makeFake,
@@ -20,7 +20,6 @@ import {
   runToEnd,
   settings,
   summaryOf,
-  triggered,
 } from "./sdk-fakes.ts";
 
 const APP = "chernabog-review[bot]";
@@ -35,7 +34,9 @@ const withApp = {
 };
 
 const repo = repoAs({ ...settings, ...withApp });
-const land = flowHandle(repo, "land", landRecipe);
+
+// The land organism (ADR 25), which the recipe ships as.
+const land = Effect.map(organismFlow("land"), (flow) => flowHandle(repo, "land", flow));
 const review = flowHandle(repo, "review", reviewRecipe);
 
 // The author App's auto:ship pull request, approved on its head by `reviewer`.
@@ -60,8 +61,15 @@ const approvedBy = (reviewer: string, sha: string = HEAD) => {
   return fake;
 };
 
+// What the land organism's trigger offers.
 const found = (fake: Fake) =>
-  Effect.map(triggered(fake, PullRequest.approvedToLand), (items) => items.map((each) => each.key));
+  Effect.gen(function* () {
+    const items = yield* flowTriggered(fake, yield* organismFlow("land"), withApp).pipe(
+      Effect.orDie,
+    );
+
+    return items.map((each) => each.key);
+  });
 
 describe("what the author lands", () => {
   effect("its own auto:ship pull request the reviewer App approved on its head", () =>
@@ -102,7 +110,7 @@ describe("landing", () => {
       const fake = approvedBy(APP);
 
       const finished = yield* runToEnd(
-        land,
+        yield* land,
         fake,
         item(`land-pr-${PULL}`, {
           pullRequest: PULL,

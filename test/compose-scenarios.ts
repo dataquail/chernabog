@@ -798,6 +798,160 @@ export const REVIEW_SCENARIOS = scenarios((scenario) => {
   );
 });
 
+// The land flow's (#794): the reviewer App approved the author's auto:ship
+// pull request on its head, and the author lands it.
+export const REVIEWER_APP = "chernabog-review[bot]";
+export const AUTHOR_APP = "chernabog-author[bot]";
+
+export const WITH_APPS = {
+  apps: {
+    author: { id: 5714322, slug: "chernabog-author", login: AUTHOR_APP },
+    reviewer: { id: 5714350, slug: "chernabog-review", login: REVIEWER_APP },
+  },
+  reviewers: ["app:reviewer"],
+};
+
+// The author App's auto:ship pull request, approved on its head by `reviewer`.
+export const approvedBy = (reviewer: string, sha: string = HEAD) => {
+  const fake = repoFake("approve", WITH_APPS);
+  fake.people.me = AUTHOR_APP;
+  fake.authored.author = AUTHOR_APP;
+  fake.setLabels(PULL, [DEFAULT_LABELS.ship]);
+  fake.recordPhase(`pr-${PULL}`, "approved", {
+    data: {
+      review: { sha, round: 1, verdict: "approve", reviewer, sessionId: "s-1", adapter: "claude" },
+    },
+  });
+
+  return fake;
+};
+
+export const LAND_WORK_ITEM = item(`land-pr-${PULL}`, {
+  pullRequest: PULL,
+  headRef: "auto/issue-1",
+  agentWritten: true,
+});
+
+export const LAND_SCENARIOS = scenarios((scenario) => {
+  scenario(
+    "when the reviewer App approved it on its head",
+    () => approvedBy(REVIEWER_APP),
+    "done",
+    void 0,
+    {},
+    (recipe) => {
+      expect(recipe.merges).toEqual([{ method: "squash", sha: HEAD }]);
+    },
+  );
+
+  scenario(
+    "when it lost its ship label since",
+    () => {
+      const fake = approvedBy(REVIEWER_APP);
+      fake.setLabels(PULL, []);
+
+      return fake;
+    },
+    "done",
+    void 0,
+    {},
+    (recipe) => {
+      expect(recipe.summary).toBe(`#${PULL} approved; a person merges`);
+      expect(recipe.merges).toEqual([]);
+    },
+  );
+
+  scenario(
+    "when it conflicts with its base",
+    () => {
+      const fake = approvedBy(REVIEWER_APP);
+      fake.merge.refusal = Option.some("Pull Request is not mergeable");
+      fake.merge.state = "dirty";
+
+      return fake;
+    },
+    "done",
+  );
+
+  scenario(
+    "when GitHub refuses the merge for another reason",
+    () => {
+      const fake = approvedBy(REVIEWER_APP);
+      fake.merge.refusal = Option.some("Required status check is expected");
+
+      return fake;
+    },
+    "needs-human",
+  );
+
+  scenario(
+    "when it waits on the layer below",
+    () => {
+      const fake = approvedBy(REVIEWER_APP);
+      stackOn(fake, "auto/issue-2");
+
+      return fake;
+    },
+    "done",
+  );
+
+  scenario(
+    "when the merge holds on a red base, and the base turns green",
+    () => {
+      const fake = approvedBy(REVIEWER_APP);
+      fake.merge.baseCi = Option.some({ state: "red", failedChecks: ["test"] });
+
+      return fake;
+    },
+    "done",
+    {
+      // The recipe's wait on its own signal; the organism's park on its phase.
+      signal: [PullRequest.BASE_GREEN, "merge-held"],
+      change: (fake) => {
+        fake.merge.baseCi = Option.some({ state: "green" });
+      },
+    },
+    { holdMergesOnBrokenBase: true, mergeHoldTimeout: "8 seconds" },
+    (recipe) => {
+      expect(recipe.merges).toHaveLength(1);
+    },
+  );
+
+  // Checks still running at the App's approval: the merge waits for them
+  // and lands, as the review organisms' does. The organism parks until they
+  // settle.
+  scenario(
+    "when the checks are still pending at approval and then pass",
+    () => {
+      const fake = approvedBy(REVIEWER_APP);
+      fake.merge.ciReads.push({ state: "pending", waitingOn: ["test"] });
+
+      return fake;
+    },
+    "done",
+    // The recipe waits for the checks in its run; the organism parks on
+    // merge-pending, and the run that takes it up finds them passed.
+    { signal: "merge-pending", change: () => {} },
+    // Polls a second apart.
+    { ciTimeout: "4 seconds" },
+    (recipe) => {
+      expect(recipe.merges).toHaveLength(1);
+      expect(recipe.pullLabels).not.toContain(DEFAULT_LABELS.needsHuman);
+    },
+  );
+
+  scenario(
+    "when the pull request closes before it can land",
+    () => {
+      const fake = approvedBy(REVIEWER_APP);
+      fake.states.pull = "closed";
+
+      return fake;
+    },
+    "skipped",
+  );
+});
+
 const RE_REVIEW_WORK = item(`pr-${PULL}-review-2`, {
   pullRequest: PULL,
   headRef: "auto/issue-3",
@@ -2015,7 +2169,8 @@ const ciReadsTake = (fake: Fake, elapsed: Duration.Duration): Fake => {
   };
 };
 
-const started = () => repoFake("approve", POOL);
+// An issue a person started with `chernabog start`.
+export const started = () => repoFake("approve", POOL);
 
 // The issue's branch, and the claim marker of the run that left it.
 const startedEarlier = (claim: Parameters<typeof claimMarker.write>[0]) => {
