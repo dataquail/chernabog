@@ -1,4 +1,4 @@
-// The post-merge recipe end to end through the engine, on an in-memory
+// The post-merge organism end to end through the engine, on an in-memory
 // GitHub: which merged pull requests it watches, and what it does about the
 // CI on their merge commits.
 
@@ -9,9 +9,9 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import postMerge from "../packages/recipes/flows/post-merge.ts";
 import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts";
 import { effect } from "./effect-test.ts";
+import { organismFlow } from "./organisms.ts";
 import {
   flowTriggered,
   ISSUE,
@@ -23,7 +23,13 @@ import {
   summaryOf,
 } from "./sdk-fakes.ts";
 
-const watching = flowHandle(repo, "post-merge", postMerge);
+// The post-merge organism (ADR 25). The TypeScript recipe still ships
+// beside it until the recipes ship as organisms (#879), which removes it;
+// post-merge-organism.test.ts runs every scenario through both, so these
+// test the organism alone.
+const postMerge = organismFlow("post-merge");
+
+const watching = Effect.map(postMerge, (flow) => flowHandle(repo, "post-merge", flow));
 
 const MERGE = "merge5678";
 const RUN = "https://github.com/dataquail/demo/actions/runs/41/job/42";
@@ -52,29 +58,28 @@ const mergedPull = (overrides: Parameters<typeof makeFake>[1] = {}) => {
 };
 
 const keys = (fake: ReturnType<typeof makeFake>) =>
-  Effect.map(flowTriggered(fake, postMerge), (items) => items.map((found) => found.key));
+  Effect.gen(function* () {
+    const items = yield* flowTriggered(fake, yield* postMerge);
+
+    return items.map((found) => found.key);
+  });
 
 // The issues the run filed, apart from the fake's queued one.
 const filed = (fake: ReturnType<typeof makeFake>) => [...fake.graph.made.values()];
 
 describe("post-merge's flow", () => {
   effect("is one flow, on the persona's own work, with no agent and so no usage gate", () =>
-    Effect.sync(() => {
-      expect(Object.keys(postMerge).toSorted()).toEqual([
-        "concurrency",
-        "labels",
-        "ownWork",
-        "settings",
-        "trigger",
-        "workflow",
-      ]);
-      expect(postMerge.ownWork).toBe(true);
+    Effect.gen(function* () {
+      const flow = yield* postMerge;
+
+      expect(flow.ownWork).toBe(true);
+      expect(flow.gate).toBeUndefined();
     }),
   );
 
   effect("declares noCiGrace among its settings, and refuses one that isn't a duration", () =>
     Effect.gen(function* () {
-      const schema = Option.fromUndefinedOr(postMerge.settings);
+      const schema = Option.fromUndefinedOr((yield* postMerge).settings);
       expect(Option.isSome(schema)).toBe(true);
 
       for (const found of Option.toArray(schema)) {
@@ -93,7 +98,7 @@ describe("post-merge's trigger", () => {
   effect("picks up a pull request the persona wrote that merged into the base branch", () =>
     Effect.gen(function* () {
       const fake = mergedPull();
-      const items = yield* flowTriggered(fake, postMerge);
+      const items = yield* flowTriggered(fake, yield* postMerge);
       expect(items.map((found) => found.key)).toEqual([`merged-${PULL}`]);
       expect(items[0]?.data).toEqual(work.data);
     }),
@@ -127,7 +132,7 @@ describe("post-merge's trigger", () => {
   effect("watches each pull request once", () =>
     Effect.gen(function* () {
       const fake = mergedPull();
-      const finished = yield* runToEnd(watching, fake, work);
+      const finished = yield* runToEnd(yield* watching, fake, work);
       expect(finished.status).toBe("done");
       expect(yield* keys(fake)).toEqual([]);
     }),
@@ -138,7 +143,7 @@ describe("post-merge", () => {
   effect("ends done when CI on the merge commit is green, and files nothing", () =>
     Effect.gen(function* () {
       const fake = mergedPull();
-      const finished = yield* runToEnd(watching, fake, work);
+      const finished = yield* runToEnd(yield* watching, fake, work);
       expect(finished.status).toBe("done");
       expect(summaryOf(finished)).toBe(`#${PULL}: CI on merge56 is green`);
       expect(fake.ciReads).toEqual([MERGE]);
@@ -157,7 +162,7 @@ describe("post-merge", () => {
           personas: [{ ...own, flows: { "post-merge": { settings: { noCiGrace: "0 millis" } } } }],
         },
         "post-merge",
-        postMerge,
+        yield* postMerge,
       );
 
       const fake = mergedPull();
@@ -178,7 +183,7 @@ describe("post-merge", () => {
         const fake = mergedPull();
         fake.commitCi.set(MERGE, red);
         fake.logTails.set(RUN, "error: expected 2, got 3");
-        const finished = yield* runToEnd(watching, fake, work);
+        const finished = yield* runToEnd(yield* watching, fake, work);
         expect(finished.status).toBe("done");
 
         const [followUp, ...more] = filed(fake);
@@ -216,7 +221,7 @@ describe("post-merge", () => {
       });
       fake.graph.next = 101;
 
-      const finished = yield* runToEnd(watching, fake, work);
+      const finished = yield* runToEnd(yield* watching, fake, work);
       expect(finished.status).toBe("done");
       expect(filed(fake).map((issue) => issue.number)).toEqual([100]);
       expect(summaryOf(finished)).toBe(`#${PULL}: CI on merge56 is red; filed #100 to fix it`);
@@ -228,7 +233,7 @@ describe("post-merge", () => {
       const fake = mergedPull();
       fake.commitCi.set(MERGE, red);
       fake.issueText.body = `<!-- chernabog-post-merge {"sha":"older123","pullRequest":5} -->`;
-      const finished = yield* runToEnd(watching, fake, work);
+      const finished = yield* runToEnd(yield* watching, fake, work);
       expect(finished.status).toBe("done");
 
       const [followUp] = filed(fake);
@@ -246,7 +251,7 @@ describe("post-merge", () => {
       const fake = mergedPull();
       fake.commitCi.set(MERGE, red);
       fake.commitCi.set(fake.merged.parent, red);
-      const finished = yield* runToEnd(watching, fake, work);
+      const finished = yield* runToEnd(yield* watching, fake, work);
       expect(finished.status).toBe("done");
       expect(summaryOf(finished)).toBe(
         `#${PULL}: CI on merge56 is red, as it already was before the merge; filed nothing`,

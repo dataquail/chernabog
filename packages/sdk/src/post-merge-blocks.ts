@@ -50,6 +50,7 @@ import {
 import * as Events from "./events.ts";
 import {
   current,
+  expiredPhase,
   issueItem,
   park,
   PHASES,
@@ -60,6 +61,7 @@ import {
   recordWithPerson,
 } from "./phases.ts";
 import * as PullRequest from "./pull-request.ts";
+import { type Parked, routeParked, type Settled } from "./resume.ts";
 import * as Settings from "./settings.ts";
 
 // A commit, by its sha: the merge commit a run watches.
@@ -158,19 +160,19 @@ const MergedItem = Schema.Struct({
   issue: Schema.optionalKey(Schema.Finite),
 });
 
-const ClosedPulls = Schema.Array(
-  Schema.Struct({
-    number: Schema.Finite,
-    title: Schema.String,
-    html_url: Schema.String,
-    body: Schema.OptionFromNullOr(Schema.String),
-    user: Schema.Struct({ login: Schema.String }),
-    merged_at: Schema.OptionFromNullOr(Schema.String),
-    merge_commit_sha: Schema.OptionFromNullOr(Schema.String),
-    base: Schema.Struct({ ref: Schema.String }),
-    head: Schema.Struct({ ref: Schema.String }),
-  }),
-);
+const ClosedPull = Schema.Struct({
+  number: Schema.Finite,
+  title: Schema.String,
+  html_url: Schema.String,
+  body: Schema.OptionFromNullOr(Schema.String),
+  user: Schema.Struct({ login: Schema.String }),
+  merged_at: Schema.OptionFromNullOr(Schema.String),
+  merge_commit_sha: Schema.OptionFromNullOr(Schema.String),
+  base: Schema.Struct({ ref: Schema.String }),
+  head: Schema.Struct({ ref: Schema.String }),
+});
+
+const ClosedPulls = Schema.Array(ClosedPull);
 
 const decodeIn =
   <A>(schema: Schema.Codec<A, Json>, step: string) =>
@@ -639,6 +641,35 @@ const watchMerge = (merge: Merge) =>
 // ci-<round>-<poll>, and this watch's ci-<poll>.
 const CI_STEPS = "ci";
 
+// The merged pull request a work item names, as pr.mergedRecently gives it.
+const mergedItem = (
+  pull: (typeof ClosedPulls.Type)[number],
+  sha: string,
+  key: string,
+): WorkItem => {
+  const issue = closedIssue(
+    Option.getOrElse(pull.body, () => ""),
+    pull.head.ref,
+  );
+
+  return {
+    key,
+    title: pull.title,
+    url: pull.html_url,
+    data: {
+      pullRequest: pull.number,
+      url: pull.html_url,
+      title: pull.title,
+      mergeSha: sha,
+      baseRef: pull.base.ref,
+      ...Option.match(issue, {
+        onNone: () => ({}),
+        onSome: (number) => ({ issue: number }),
+      }),
+    },
+  };
+};
+
 // Pull requests this persona wrote that merged into the base branch in the
 // last day, among the 30 closed most lately, each as a work item, with how
 // far a run has watched it by its record: finished (watched), or parked
@@ -652,6 +683,7 @@ const recentMerges = Effect.gen(function* () {
   const all = yield* records;
 
   const merges: Array<{
+    readonly pr: number;
     readonly item: WorkItem;
     readonly sha: string;
     readonly watch: Option.Option<"finished" | { readonly since: DateTime.Utc }>;
@@ -685,39 +717,174 @@ const recentMerges = Effect.gen(function* () {
           return Option.some("finished");
         }
 
+        // An organism's watch parked on its phase, or past its within, whose
+        // park offers it again (ADR 25, decision 11).
+        const organisms = [AWAITING, expiredPhase(AWAITING)];
+
+        if (organisms.includes(found.phase) && Option.isNone(parkedSince(found, sha))) {
+          return Option.some({ since: found.at });
+        }
+
         return Option.map(parkedSince(found, sha), (since) => ({ since }));
       },
     );
 
-    const issue = closedIssue(
-      Option.getOrElse(pull.body, () => ""),
-      pull.head.ref,
-    );
-
     merges.push({
+      pr: pull.number,
       sha,
       watch,
-      item: {
-        key: `merged-${pull.number}`,
-        title: pull.title,
-        url: pull.html_url,
-        data: {
-          pullRequest: pull.number,
-          url: pull.html_url,
-          title: pull.title,
-          mergeSha: sha,
-          baseRef: pull.base.ref,
-          ...Option.match(issue, {
-            onNone: () => ({}),
-            onSome: (number) => ({ issue: number }),
-          }),
-        },
-      },
+      item: mergedItem(pull, sha, `merged-${pull.number}`),
     });
   }
 
   return merges;
 });
+
+// An organism's watch (ADR 25, decision 11), which parks on its phase
+// rather than the recipe's signal: when it began, as ISO text, which the
+// park carries, so noCiGrace and ciTimeout count from it across the runs
+// that take it up.
+// The settings it is read by first, as the recipe's watch reads them.
+const watchBegan = Effect.andThen(
+  watchLimits,
+  activity(
+    "watch-since",
+    Effect.map(DateTime.now, (now) => DateTime.formatIso(now)),
+    Schema.String,
+  ),
+);
+
+// What a reading of the watch decides by, journaled (watch-read): the
+// flow's settings and the clock, so a run that resumes past
+// merged.watchSince, and its replay, decide alike.
+const watchRead = activity(
+  "watch-read",
+  Effect.zipWith(limitsNow, DateTime.now, (limits, now) => ({
+    limits,
+    now: DateTime.formatIso(now),
+  })),
+  Schema.Struct({ limits: WatchLimits, now: Schema.String }),
+);
+
+// How long the watch has gone at `now`, from when it began. A `since` that
+// won't parse has gone for ever, as merged.ciSettled reads it, so the watch
+// ends rather than parking again on every tick.
+const waitedSince = (since: string, now: string) =>
+  Option.match(Option.all([DateTime.make(since), DateTime.make(now)]), {
+    onNone: () => Duration.infinity,
+    onSome: ([began, at]) =>
+      Duration.millis(Math.max(0, DateTime.toEpochMillis(at) - DateTime.toEpochMillis(began))),
+  });
+
+// The watch is over: a pull request an organism's watch parked on
+// (awaiting-merge-ci) is recorded watched again, which the source takes for
+// finished. One whose watch never parked holds watched already.
+const endParkedWatch = (pr: number, sha: string) =>
+  activity(
+    "watch-ended",
+    Effect.gen(function* () {
+      const found = yield* current(pullRequestItem(pr));
+
+      // Parked, or past the park's within, which records its expired phase.
+      if (
+        Option.exists(found, (parked) =>
+          [AWAITING, expiredPhase(AWAITING)].some((phase) => parked.phase === phase),
+        )
+      ) {
+        yield* record(pullRequestItem(pr), WATCHED, { sha });
+      }
+    }),
+  );
+
+// Why a watch still pending past ciTimeout is a person's.
+const stayedPending = (merge: Merge, limits: WatchLimits) =>
+  new NeedsHuman({
+    reason: `CI on ${merge.base} at ${merge.sha} stayed pending for ${Duration.format(limits.timeout)} after #${merge.pr} merged`,
+  });
+
+// What one reading of the merge commit's push CI comes to, for an organism:
+// pending while there is time left; none once no run started within
+// noCiGrace; green or red; and a person's once ciTimeout has passed, all
+// counted from when the watch began. Any end but pending ends the watch.
+type Reading =
+  | Watched
+  | { readonly state: "pending"; readonly summary: string; readonly red: Option.Option<RedCi> };
+
+const PENDING: Reading = { state: "pending", summary: "", red: Option.none() };
+
+const asReading = (ended: Watched): Reading => ended;
+
+const readWatch = (merge: Merge, since: string) =>
+  Effect.gen(function* () {
+    const { limits, now } = yield* watchRead;
+    const reading = yield* readMergeCi(merge.sha, 1);
+    const waited = waitedSince(since, now);
+    const ended = endParkedWatch(merge.pr, merge.sha);
+
+    if (reading.state !== "pending") {
+      yield* ended;
+
+      return asReading(watched(merge, limits, reading));
+    }
+
+    if (reading.waitingOn.length === 0 && Duration.isGreaterThanOrEqualTo(waited, limits.grace)) {
+      yield* ended;
+
+      return asReading(watched(merge, limits, { state: "none" }));
+    }
+
+    if (Duration.isGreaterThanOrEqualTo(waited, limits.timeout)) {
+      yield* ended;
+
+      return yield* stayedPending(merge, limits);
+    }
+
+    return PENDING;
+  });
+
+// Why a watch of `sha` that began `since` can't go on yet, for a source to
+// hold its item with: push CI still pending, with a run to wait on inside
+// ciTimeout, or none yet inside noCiGrace. None once a run that takes it up
+// goes on: CI green or red, no CI within the grace, or time up.
+const watchHeld = (sha: string, since: DateTime.Utc, limits: WatchLimits) =>
+  Effect.gen(function* () {
+    const report = yield* (yield* GitHub).commitCiState(sha, { event: "push" });
+    const now = yield* DateTime.now;
+
+    if (report.state !== "pending") {
+      return Option.none<string>();
+    }
+
+    const waited = Duration.millis(DateTime.toEpochMillis(now) - DateTime.toEpochMillis(since));
+    const timedOut = Duration.isGreaterThanOrEqualTo(waited, limits.timeout);
+
+    const noCi =
+      report.waitingOn.length === 0 && Duration.isGreaterThanOrEqualTo(waited, limits.grace);
+
+    if (timedOut || noCi) {
+      return Option.none<string>();
+    }
+
+    return Option.some(
+      Arr.match(report.waitingOn, {
+        onEmpty: () => `waits for push CI to start on ${sha.slice(0, 7)}`,
+        onNonEmpty: (names) => `waits on push CI on ${sha.slice(0, 7)}: ${names.join(", ")}`,
+      }),
+    );
+  });
+
+// Whether the watch has something to go on: push CI settled, or no run
+// started within noCiGrace of when the watch began. A park's until.
+const watchSettled = (sha: CommitSha, since: string) =>
+  Effect.gen(function* () {
+    const limits = yield* limitsNow;
+    const began = Option.getOrElse(DateTime.make(since), () => DateTime.makeUnsafe(0));
+
+    return Option.match(yield* watchHeld(sha, began, limits), {
+      onNone: (): Settled => ({ settled: true, why: "" }),
+      onSome: (why): Settled => ({ settled: false, why }),
+    });
+  });
 
 export const postMergeBlocks = {
   "merged.markWatched": defineAtom({
@@ -785,6 +952,117 @@ export const postMergeBlocks = {
     },
     mustRoute: ["none", "green", "red"],
     exhaustive: true,
+    contributes: { settings: { ...Settings.Ci.fields, ...Own.fields } },
+  }),
+
+  // The organism's watch (ADR 25, decision 11): when it began, one reading
+  // at a time, a park on its phase until push CI settles, and a person's
+  // once ciTimeout has passed.
+  "merged.watchSince": defineAtom({
+    name: "merged.watchSince",
+    about:
+      "Reads the noCiGrace and ciTimeout settings (watch-limits), then says when the watch of the merge commit began, as ISO text (watch-since), for merged.readCi and merged.ciSettled to count noCiGrace and ciTimeout from, and for a park to carry.",
+    inputKinds: {},
+    outputKinds: "when the watch began, as ISO text",
+    outcomeKinds: {},
+    stepNames: ["watch-limits", "watch-since"],
+    inputs: {},
+    run: () => watchBegan,
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    outcomes: {},
+    mustRoute: [],
+    contributes: {},
+  }),
+
+  "merged.readCi": defineAtom({
+    name: "merged.readCi",
+    about:
+      "Reads push CI on the merge commit once (ci-1), by the noCiGrace and ciTimeout settings, and never waits: pending while there is time left, none when no CI run started within noCiGrace (10 minutes by default), green or red. Still pending after ciTimeout, the run ends needing a person. Both count from when the watch began. Any end but pending records the pull request watched again if a park left it awaiting-merge-ci (watch-ended). Only push runs count.",
+    inputKinds: {
+      pr: "PullRequestNumber: the merged pull request, trigger.pr",
+      sha: "CommitSha: its merge commit, trigger.sha",
+      base: "BaseBranch: the branch it merged into, trigger.base",
+      since: "when the watch began, from merged.watchSince",
+    },
+    outputKinds: {
+      state: "pending, none, green or red",
+      summary: "for `end`'s summary, on none and green",
+      red: "the red CI, on red",
+    },
+    outcomeKinds: {
+      pending: "nothing",
+      none: "an object: summary, for end's summary",
+      green: "an object: summary, for end's summary",
+      red: "the red CI: failedChecks and failedRuns, for merged.failureDetails and merged.fileFollowUp",
+    },
+    stepNames: ["watch-read", "watch-ended", CI_STEPS],
+    inputs: { pr: "required", sha: "required", base: "required", since: "required" },
+    run: (input: Merge & { readonly since: string }) => readWatch(input, input.since),
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    outcomes: {
+      pending: (ci: Reading) => Option.liftPredicate({}, () => ci.state === "pending"),
+      none: (ci: Reading) =>
+        Option.liftPredicate({ summary: ci.summary }, () => ci.state === "none"),
+      green: (ci: Reading) =>
+        Option.liftPredicate({ summary: ci.summary }, () => ci.state === "green"),
+      red: (ci: Reading) => ci.red,
+    },
+    mustRoute: ["pending", "none", "green", "red"],
+    exhaustive: true,
+    contributes: { settings: { ...Settings.Ci.fields, ...Own.fields } },
+  }),
+
+  "merged.ciSettled": defineAtom({
+    name: "merged.ciSettled",
+    about:
+      "Says whether the watch of the merge commit has something to go on: push CI settled, or no run started within noCiGrace of when the watch began. A park's until: its item is held, with why, while CI pends.",
+    inputKinds: {
+      sha: "CommitSha: its merge commit, trigger.sha",
+      since: "when the watch began, from merged.watchSince",
+    },
+    outputKinds: {
+      settled: "whether the watch can go on",
+      why: "why the item waits, while it does; empty once settled",
+    },
+    outcomeKinds: {},
+    stepNames: [],
+    inputs: { sha: "required", since: "required" },
+    run: (input: { readonly sha: CommitSha; readonly since: string }) =>
+      watchSettled(input.sha, input.since).pipe(reportAs("merge-ci-settled")),
+    raises: ["StepFailed"],
+    // Push CI finishing on the default branch settles the watch whose record
+    // names its commit, which the park carries.
+    contributes: {
+      settings: { ...Settings.Ci.fields, ...Own.fields },
+      wakeEvents: [Events.mergeCiCompleted],
+    },
+    outcomes: {},
+    mustRoute: [],
+  }),
+
+  "merged.stayedPending": defineAtom({
+    name: "merged.stayedPending",
+    about:
+      "Ends the watch of a merge commit whose push CI stayed pending past ciTimeout (watch-ended), and stops the run for a person, saying so: a park's expired.",
+    inputKinds: {
+      pr: "PullRequestNumber: the merged pull request, trigger.pr",
+      sha: "CommitSha: its merge commit, trigger.sha",
+      base: "BaseBranch: the branch it merged into, trigger.base",
+    },
+    outputKinds: "nothing",
+    outcomeKinds: {},
+    stepNames: ["watch-ended"],
+    inputs: { pr: "required", sha: "required", base: "required" },
+    run: (input: Merge) =>
+      Effect.gen(function* () {
+        const limits = yield* limitsNow;
+        yield* endParkedWatch(input.pr, input.sha);
+
+        return yield* stayedPending(input, limits);
+      }),
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    outcomes: {},
+    mustRoute: [],
     contributes: { settings: { ...Settings.Ci.fields, ...Own.fields } },
   }),
 
@@ -951,6 +1229,53 @@ export const postMergeBlocks = {
     contributes: {},
   }),
 };
+
+// The pull request a record names (`pr-7`), if it names one.
+const pullRequestNamed = (name: string) =>
+  Option.map(Option.fromNullOr(/^pr-(\d+)$/.exec(name)), (found) => Number(found[1]));
+
+// For a post-merge organism whose watch parked on push CI (ADR 25, decision
+// 11): the merged pull request its record `name` is kept for, read by its
+// number, wherever it is among the closed ones, as the work item of the run
+// that parked, by its `key`. Only the persona that parked takes it up while
+// its wait lasts (Resume.routeParked); past within, or with that persona
+// gone, its author's persona does, as pr.mergedRecently offers a merge. None
+// for one not merged.
+export const parkedMerge = (name: string, parked: Parked) =>
+  Effect.gen(function* () {
+    for (const number of Option.toArray(pullRequestNamed(name))) {
+      const github = yield* GitHub;
+      const repo = yield* Repo;
+
+      const pull = yield* github
+        .request("GET", `/repos/${repo.slug}/pulls/${number}`, Option.none())
+        .pipe(Effect.flatMap(decodeIn(ClosedPull, "trigger")));
+
+      const merged = Option.filter(pull.merge_commit_sha, () => Option.isSome(pull.merged_at));
+
+      for (const sha of Option.toArray(merged)) {
+        const item = mergedItem(
+          pull,
+          sha,
+          Option.getOrElse(parked.key, () => `merged-${number}`),
+        );
+
+        const mine = sameLogin(pull.user.login, yield* github.login);
+
+        const ordinary = Option.match(
+          Option.liftPredicate(item, () => mine),
+          {
+            onNone: (): WorkItem => ({ ...item, elsewhere: "not this persona's merge" }),
+            onSome: (own): WorkItem => own,
+          },
+        );
+
+        return Option.some(yield* routeParked(item, parked, Effect.succeed(ordinary)));
+      }
+    }
+
+    return Option.none<WorkItem>();
+  });
 
 export const postMergeSources = {
   // Pull requests this persona wrote that merged into the base branch in the

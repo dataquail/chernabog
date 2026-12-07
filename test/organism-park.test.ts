@@ -551,7 +551,7 @@ describe("what a park says", () => {
   });
 
   test("a park on a subject whose items can't be offered again", () => {
-    const problems = problemsOf(edited("subject: issue", "subject: merged"));
+    const problems = problemsOf(edited("subject: issue", "subject: spec"));
 
     expect(problems.some((problem) => problem.includes("can't park yet"))).toBe(true);
   });
