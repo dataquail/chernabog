@@ -455,7 +455,7 @@ describe("what a park says", () => {
   // awaiting-ci.
   test("a phase another flow's park site records, whose source would offer the item as its own", () => {
     expect(problemsOf(edited("park: checks-pending", "park: proposed"))).toContain(
-      `${PARK_NODE}.park: proposed is where plan: a person's answer to the plan (Plan.awaitAnswer) parks, whose source would offer the item as its own: name a phase of the park's own`,
+      `${PARK_NODE}.park: proposed is where plan: a person's answer to the plan (Plan.awaitAnswer; the plan organism's park) parks, whose source would offer the item as its own: name a phase of the park's own`,
     );
     expect(problemsOf(edited("park: checks-pending", "park: awaiting-ci"))).toEqual([]);
   });

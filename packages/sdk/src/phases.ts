@@ -181,13 +181,13 @@ export const PARKS: ReadonlyArray<ParkSite> = [
     flows: ["implement"],
   },
   {
-    site: "implement: an adopted draft its author marks ready (pr.awaitReady)",
+    site: "implement: an adopted draft its author marks ready (pr.awaitReady; the implement organism's park)",
     item: "issue",
     phase: PHASES.issue.awaitingReady,
     flows: ["implement"],
   },
   {
-    site: "plan: a person's answer to the plan (Plan.awaitAnswer)",
+    site: "plan: a person's answer to the plan (Plan.awaitAnswer; the plan organism's park)",
     item: "issue",
     phase: PHASES.issue.proposed,
     flows: ["plan"],
@@ -205,7 +205,7 @@ export const PARKS: ReadonlyArray<ParkSite> = [
     flows: ["resolve-conflicts"],
   },
   {
-    site: "post-merge: push CI on the merge commit (the post-merge recipe's watch)",
+    site: "post-merge: push CI on the merge commit (the post-merge recipe's watch; the post-merge organism's park)",
     item: "pull-request",
     phase: PHASES.pullRequest.awaitingMergeCi,
     flows: ["post-merge"],

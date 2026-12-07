@@ -79,7 +79,10 @@ describe("the park sites' catalogue", () => {
     [{ block: "plan.propose", phase: Phases.PHASES.issue.proposed }];
 
   // The block a site names, as "(block.name)" at the end of its description.
-  const siteBlock = (site: Phases.ParkSite) => /\(([\w.]+)\)$/.exec(site.site)?.[1] ?? site.site;
+  // The block a site names in its parentheses, before any note on the
+  // organism that parks there too.
+  const siteBlock = (site: Phases.ParkSite) =>
+    /\(([\w.]+)(?:;[^)]*)?\)$/.exec(site.site)?.[1] ?? site.site;
 
   // A block parks no more where an organism can park instead (ADR 25,
   // decision 11), and a block that recorded another site's phase would be a

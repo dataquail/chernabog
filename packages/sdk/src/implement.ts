@@ -2003,6 +2003,49 @@ export const awaitReady = (issue: number, pullRequest: number, timeout: Duration
 
 const DraftState = Schema.Struct({ draft: Schema.Boolean });
 
+// Whether the pull request `pullRequest` is still a draft, read now.
+const draftNow = (pullRequest: number) =>
+  Effect.gen(function* () {
+    const github = yield* GitHub;
+    const repo = yield* Repo;
+
+    const pull = yield* github.request(
+      "GET",
+      `/repos/${repo.slug}/pulls/${pullRequest}`,
+      Option.none(),
+    );
+
+    return Option.exists(Schema.decodeUnknownOption(DraftState)(pull), (state) => state.draft);
+  });
+
+// For the implement organism (ADR 25, decision 11): whether the adopted
+// draft `pullRequest` is still a draft, read once and journaled; a run parks
+// on awaiting-ready while it is.
+export const draftRead = (pullRequest: number) =>
+  activity(`draft-read-${pullRequest}`, draftNow(pullRequest), Schema.Boolean);
+
+// The implement organism's park on awaiting-ready settles once the author
+// marks the draft ready; held, saying why, until then.
+export const readySettled = (pullRequest: number) =>
+  Effect.map(draftNow(pullRequest), (draft) => ({
+    settled: !draft,
+    why: Option.match(
+      Option.liftPredicate(draft, (still) => still),
+      {
+        onNone: () => "",
+        onSome: () => `waits on its author to mark #${pullRequest} ready for review`,
+      },
+    ),
+  }));
+
+// The wait on the adopted draft ran out: the issue's record says so, so a
+// person who queues it again starts a fresh wait, as awaitReady records.
+export const readyTimedOut = (issue: number, pullRequest: number) =>
+  activity(
+    `ready-timed-out-${pullRequest}`,
+    Phases.record(Phases.issueItem(issue), Phases.PHASES.issue.readyTimedOut, { pullRequest }),
+  );
+
 const ISSUE_RECORD = /^issue-(\d+)$/;
 
 // The issue an item's record is kept for, by its claim's name; none for another item.
