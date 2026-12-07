@@ -238,6 +238,27 @@ describe("the plan organism's park on a person's answer", () => {
     60_000,
   );
 
+  // An earlier version's wait on proposed names no park either, and nothing
+  // puts auto:plan back on its spec: held for a person, once, saying why,
+  // rather than offered by nobody.
+  effect(
+    "is held for a person, once, when an earlier version's wait left it on proposed",
+    () =>
+      Effect.gen(function* () {
+        const flow = (yield* organism("plan")).default;
+        const fake = repoFake("approve");
+        fake.setLabels(ISSUE, [Plan.LABELS.proposed]);
+        fake.recordPhase(SPEC, "proposed", { data: { round: 1, plan: "abc", after: 0 } });
+
+        const offered = yield* flowTriggered(fake, flow).pipe(Effect.orDie);
+
+        expect(offered.map((found) => [found.key, Option.fromUndefinedOr(found.held)])).toEqual([
+          [SPEC, Option.some(Resume.fromBeforeWhy("proposed"))],
+        ]);
+      }),
+    60_000,
+  );
+
   effect(
     "past 14 days with no answer, hands the spec to a person",
     () =>

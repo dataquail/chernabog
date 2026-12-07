@@ -120,16 +120,20 @@ export const claimAgainKeeping = (keepOn: ReadonlyArray<Markers.Ending>) =>
 // (`restore`).
 
 // What a value a park carries may be: ids and scalars, which encode to JSON
-// and mean the same in another run, lists of them, options of those, and a
+// and mean the same in another run, lists of them, options of those, a
 // record of those, such as an agent session (its id, its adapter, whether a
-// person is in it), which a fix after the park resumes.
+// person is in it), which a fix after the park resumes, and a block's proof
+// that something happened before the park (block.ts's Committed, Pushed,
+// Approved), which holds nothing but its tag.
 type Scalar = string | number | boolean;
 
 type Plain = Scalar | ReadonlyArray<Scalar>;
 
 type Field = Plain | Option.Option<Plain>;
 
-export type Carryable = Field | { readonly [field: string]: Field };
+type Proof = { readonly _tag: "Committed" | "Pushed" | "Approved" };
+
+export type Carryable = Field | Proof | { readonly [field: string]: Field };
 
 // A value local to the run that made it, which another run can't use: it
 // makes its own again. A worktree's path (block.ts's WorktreePath), by its brand.
