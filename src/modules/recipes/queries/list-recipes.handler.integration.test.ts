@@ -28,11 +28,13 @@ describe("listRecipesHandler", () => {
           { name: "@chernabog/recipes", version: "0.1.0" },
           { name: "@acme/recipes", version: "1.0.0" },
         ]);
-        expect(recipes.map((recipe) => [recipe.ref, recipe.state])).toEqual([
-          ["implement", "available"],
-          ["review", "copied"],
-          ["re-review", "available"],
-          ["@acme/recipes/deploy", "imported"],
+        // Each says whether it is a flow document, which a person copies and never imports.
+        expect(recipes.map((recipe) => [recipe.ref, recipe.state, recipe.document])).toEqual([
+          ["implement", "available", false],
+          ["review", "copied", false],
+          ["re-review", "available", false],
+          ["@acme/recipes/deploy", "imported", false],
+          ["@acme/recipes/tuned", "available", true],
         ]);
         expect(recipes[0].docs).toEqual(Option.some("https://docs/implement/"));
       }).pipe(Effect.provide(repos.layer)),

@@ -23,7 +23,10 @@ import * as Schema from "effect/Schema";
 import YAML from "yaml";
 
 import { DaemonStatus } from "../../src/interface/daemon/daemon.protocol.ts";
-import { RecipePackageManifest } from "../../src/modules/recipes/domain/recipe/recipe-package.value-object.ts";
+import {
+  recipeEntryOf,
+  RecipePackageManifest,
+} from "../../src/modules/recipes/domain/recipe/recipe-package.value-object.ts";
 import { scaffoldFiles } from "../../src/modules/recipes/infrastructure/clients/bundle.client-live.ts";
 import { startFakeGitHub } from "./fake-github.ts";
 import { type FakeRegistry, startFakeRegistry } from "./fake-registry.ts";
@@ -40,7 +43,7 @@ export const recipeFiles = (names: ReadonlyArray<string>): Readonly<Record<strin
   return Object.fromEntries(
     Object.entries(catalog)
       .filter(([name]) => names.includes(name))
-      .flatMap(([, recipe]) => [recipe.flow, ...(recipe.prompts ?? [])])
+      .flatMap(([, recipe]) => [recipeEntryOf(recipe), ...(recipe.prompts ?? [])])
       .map((file) => [file, readFileSync(join(RECIPES, file), "utf8")]),
   );
 };

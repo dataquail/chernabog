@@ -12,8 +12,9 @@ export class RecipeRoot extends Schema.Class<RecipeRoot, { readonly brand: "Reci
   name: Schema.String,
   // One line, for the list a person chooses from.
   description: Schema.String,
-  // Its flow, then the prompts it renders and the steps it runs, by path in
-  // the package, which is also their path under .chernabog/.
+  // Its flow (flows/), or its flow document (documents/), then the prompts
+  // it renders and the steps it runs, by path in the package, which is also
+  // their path under .chernabog/.
   flow: Schema.String,
   prompts: Schema.Array(Schema.String),
   stages: Schema.Array(Schema.String),

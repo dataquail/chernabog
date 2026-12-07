@@ -81,4 +81,25 @@ describe("importRecipesHandler", () => {
       expect(manifest.devDependencies).toEqual({ "@chernabog/sdk": "0.6.0" });
     }).pipe(Effect.provide([strayed.layer, PassThroughUnitOfWork])),
   );
+
+  const organisms = recipeRepo({
+    ".chernabog/package.json": manifestWith({ "@acme/recipes": "1.0.0" }),
+  });
+
+  effect("refuses a flow document, which a repo copies, before importing anything", () =>
+    Effect.gen(function* () {
+      const refused = yield* Effect.flip(
+        importRecipesHandler({
+          root: "/repo",
+          names: ["@acme/recipes/deploy", "@acme/recipes/tuned"],
+        }),
+      );
+
+      expect(refused.message).toBe(
+        "@acme/recipes/tuned is a flow document, which a repo copies rather than imports: chernabog recipes add @acme/recipes/tuned copies it into .chernabog/documents/ and compiles it",
+      );
+      expect(yield* importedFlows).toEqual([]);
+      expect(manifestOf(organisms.stored).dependencies).toBeUndefined();
+    }).pipe(Effect.provide([organisms.layer, PassThroughUnitOfWork])),
+  );
 });

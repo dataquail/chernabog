@@ -22,7 +22,11 @@ import * as Predicate from "effect/Predicate";
 import type * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { parseRecipeRef, RecipePackageManifest } from "../kernel/recipe-package.value-object.ts";
+import {
+  formatRecipeRef,
+  parseRecipeRef,
+  RecipePackageManifest,
+} from "../kernel/recipe-package.value-object.ts";
 import { effectModules, effectRoot } from "./effect-modules.ts";
 
 export class LoadError extends Schema.TaggedError<LoadError, { readonly brand: "LoadError" }>()(
@@ -563,6 +567,18 @@ const resolveImport = (
       ),
     );
 
+    // A flow document is the team's file: a repo copies and compiles it,
+    // and runs nothing from the package's YAML.
+    const flow = yield* Effect.fromOption(Option.fromUndefinedOr(recipe.flow)).pipe(
+      Effect.mapError(
+        () =>
+          new LoadError({
+            path: `${dir}/package.json`,
+            message: `${where}, but ${ref.package}'s ${ref.name} is a flow document, which a repo copies rather than imports: remove flows.${name}.from, then chernabog recipes add ${formatRecipeRef(ref)}`,
+          }),
+      ),
+    );
+
     const source: FlowSource = {
       package: ref.package,
       version: manifest.version,
@@ -570,7 +586,7 @@ const resolveImport = (
       dir,
     };
 
-    return { path: `${dir}/${recipe.flow}`, source };
+    return { path: `${dir}/${flow}`, source };
   }).pipe(
     Effect.catchTag("PlatformError", (error) =>
       Effect.fail(new LoadError({ path: configDir, message: error.message })),

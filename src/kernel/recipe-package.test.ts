@@ -42,4 +42,20 @@ describe("the recipe package format", () => {
       "Failure",
     );
   });
+
+  test("a recipe names its flow or its flow document, never both nor neither", () => {
+    const manifest = (recipe: Readonly<Record<string, string>>) => ({
+      name: "@acme/r",
+      version: "1.0.0",
+      chernabog: { recipes: { deploy: { description: "Deploys", ...recipe } } },
+    });
+
+    expect(decode(manifest({ document: "documents/deploy.yaml" }))._tag).toBe("Success");
+    expect(decode(manifest({ document: "documents/deploy.yml" }))._tag).toBe("Success");
+    expect(decode(manifest({ document: "flows/deploy.yaml" }))._tag).toBe("Failure");
+    expect(
+      decode(manifest({ flow: "flows/deploy.ts", document: "documents/deploy.yaml" }))._tag,
+    ).toBe("Failure");
+    expect(decode(manifest({}))._tag).toBe("Failure");
+  });
 });

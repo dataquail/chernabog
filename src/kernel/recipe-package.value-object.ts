@@ -23,19 +23,43 @@ const under = (folder: string, extension: string) =>
     ),
   );
 
-// One recipe: its flow, the prompts it renders and the steps it runs, by path
-// in the package.
+// One recipe: its flow, or the flow document a repo copies and compiles to
+// one (ADR 25: an organism), then the prompts it renders and the steps it
+// runs, by path in the package. A recipe names exactly one of flow and
+// document.
 export const RecipeManifest = Schema.Struct({
   // One line, for the list a person chooses from.
   description: Schema.String,
-  flow: under("flows", "\\.(?:ts|js|mts|mjs)"),
+  flow: Schema.optionalKey(under("flows", "\\.(?:ts|js|mts|mjs)")),
+  // A flow document, which a repo copies into .chernabog/documents/ and
+  // compiles; it is the team's file, so it is never imported.
+  document: Schema.optionalKey(under("documents", "\\.ya?ml")),
   prompts: Schema.optionalKey(Schema.Array(under("prompts", "\\.md"))),
   stages: Schema.optionalKey(Schema.Array(under("stages", ""))),
   // Where the recipe is documented.
   docs: Schema.optionalKey(Schema.String),
-});
+}).pipe(
+  Schema.check(
+    Schema.makeFilter(
+      (recipe: { readonly flow?: string; readonly document?: string }) =>
+        Option.isSome(Option.fromUndefinedOr(recipe.flow)) !==
+          Option.isSome(Option.fromUndefinedOr(recipe.document)) ||
+        "names exactly one of flow and document",
+    ),
+  ),
+);
 
 export type RecipeManifest = typeof RecipeManifest.Type;
+
+// The file a recipe brings its flow in, by path in the package: its flow
+// file, or its flow document.
+export const recipeEntryOf = (recipe: RecipeManifest): string =>
+  Option.getOrElse(
+    Option.orElse(Option.fromUndefinedOr(recipe.flow), () =>
+      Option.fromUndefinedOr(recipe.document),
+    ),
+    () => "",
+  );
 
 const RecipeName = Schema.String.pipe(
   Schema.check(Schema.isPattern(/^[a-z0-9][\w.-]*$/, { message: "must be a flow name" })),

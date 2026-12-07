@@ -64,4 +64,34 @@ describe("diffRecipesHandler", () => {
       ]);
     }).pipe(Effect.provide(layer)),
   );
+
+  // A checkout that copied acme's tuned organism and compiled it, and has a
+  // document of its own and the flow that compiles to.
+  const organisms = repos.checkout({
+    ".chernabog/package.json": jsonText({
+      devDependencies: { "@chernabog/sdk": "0.6.0", "@acme/recipes": "1.0.0" },
+      chernabog: {
+        copied: { "documents/tuned.yaml": { from: "@acme/recipes/tuned", version: "1.0.0" } },
+      },
+    }),
+    ".chernabog/documents/tuned.yaml": "flow: tuned\n",
+    ".chernabog/flows/tuned.ts": "compiled\n",
+    ".chernabog/documents/ours.yaml": "flow: ours\n",
+    ".chernabog/flows/ours.ts": "compiled\n",
+  });
+
+  effect(
+    "sets a copied organism's document against its recipe, and a flow a document compiles to is the document's",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* organisms;
+
+        const { files } = yield* diffRecipesHandler({ root, names: [] });
+
+        expect(files.map((file) => [file.file, file.state])).toEqual([
+          [".chernabog/documents/tuned.yaml", "same"],
+          [".chernabog/documents/ours.yaml", "unowned"],
+        ]);
+      }).pipe(Effect.provide(layer)),
+  );
 });

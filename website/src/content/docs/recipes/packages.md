@@ -50,11 +50,14 @@ acme-chernabog-recipes/
 | --------------- | ---------- |
 | `description`   | One line, for the list a person chooses from |
 | `flow`          | The recipe's flow, under `flows/`. Its default export is a `defineFlow(...)`, as a repo's own flow is |
+| `document`      | Instead of `flow`: the recipe's [flow document](/chernabog/flows/documents/), under `documents/`, an organism a repo copies and compiles. A recipe names one of `flow` and `document` |
 | `prompts`       | The prompts it renders, under `prompts/` |
 | `stages`        | The steps it runs with `step(...)`, under `stages/` |
 | `docs`          | Where it's documented; `recipes list` shows it |
 
 The files keep the layout of a repo's `.chernabog/`. A copy lands at the same path, and an imported flow finds its prompts and steps in the package, after any of the repo's own. A recipe is named after its key, so this one is `@acme/chernabog-recipes/deploy`.
+
+A recipe that is a flow document (an organism, built from molecules and the SDK's atoms) is the team's file once copied: `recipes add` writes it to `.chernabog/documents/` and compiles it to `.chernabog/flows/<flow>.ts`, with the molecules it uses, and `recipes update` merges your changes into a team's edits and compiles it again. A repo never imports one: `recipes add --import` refuses it, and so does a `flows.<name>.from` that names it.
 
 A flow imports `@chernabog/sdk` and `effect` like any flow. At runtime it runs on the SDK the repo installed, and chernabog substitutes its own copies of `@chernabog/core` and `effect`, whatever is installed. Any other package a recipe imports goes in its `dependencies`.
 

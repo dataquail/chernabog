@@ -29,8 +29,23 @@ const filesOf = (recipe: RecipeRoot): ReadonlyArray<string> => [
   ...recipe.stages,
 ];
 
-// The flow it brings, by which a repo is said to have copied it.
+const DOCUMENTS = "documents/";
+
+// The flow it brings, or the flow document, by which a repo is said to have
+// copied it.
 const flowFileOf = (recipe: RecipeRoot) => recipe.flow;
+
+// Whether it is a flow document (an organism, ADR 25), which a repo copies
+// into .chernabog/documents/ and compiles, and never imports.
+const isDocument = (recipe: RecipeRoot) => recipe.flow.startsWith(DOCUMENTS);
+
+// The flow file a repo runs it from: its own, or the one its document
+// compiles to, which takes the document's file name, whatever the recipe's.
+const runsFrom = (recipe: RecipeRoot) =>
+  Option.match(Option.liftPredicate(recipe, isDocument), {
+    onNone: () => recipe.flow,
+    onSome: (document) => document.flow.replace(/^documents\/(.+)\.ya?ml$/, "flows/$1.ts"),
+  });
 
 // The official package first, then the rest by name, so where two packages
 // bring the same file the official one is matched.
@@ -111,9 +126,10 @@ const copiesIn = (
     onSome: (chosen) => chosen,
   }).flatMap((recipe) => filesOf(recipe).map((file) => ({ file, packageFile: file, recipe })));
 
-  // A recorded flow counts while the repo has it; a deleted one isn't brought back.
+  // A recorded flow or document counts while the repo has it; a deleted one
+  // isn't brought back.
   const byRecord = Object.entries(records)
-    .filter(([file]) => !file.startsWith("flows/") || has(file))
+    .filter(([file]) => !(file.startsWith("flows/") || file.startsWith(DOCUMENTS)) || has(file))
     .flatMap(([file, record]) =>
       Option.toArray(
         Option.map(Result.getSuccess(named(packages, record.from)), (recipe): Copy => ({
@@ -144,6 +160,8 @@ export const RecipeRootOps = {
   refOf,
   filesOf,
   flowFileOf,
+  isDocument,
+  runsFrom,
   recipesOf,
   named,
   allNamed,

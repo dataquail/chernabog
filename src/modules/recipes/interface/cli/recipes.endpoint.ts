@@ -58,7 +58,13 @@ export const recipesFlag = listFlag(
 
 // The recipes to bake: the ones named, else, in a terminal, the ones a person
 // picks from those the repo doesn't have yet. Piped and unnamed, none.
-const chooseRecipes = (root: string, named: Option.Option<ReadonlyArray<string>>) =>
+// The recipes named, or else those a person picks of the ones available:
+// importing, only those a repo may import, which no flow document is.
+const chooseRecipes = (
+  root: string,
+  named: Option.Option<ReadonlyArray<string>>,
+  importing: boolean,
+) =>
   Effect.gen(function* () {
     const asker = yield* Asker;
 
@@ -71,7 +77,7 @@ const chooseRecipes = (root: string, named: Option.Option<ReadonlyArray<string>>
     }
 
     const offered = (yield* (yield* RecipesQueries).ListRecipesQuery({ root })).recipes.filter(
-      (recipe) => recipe.state === "available",
+      (recipe) => recipe.state === "available" && !(importing && recipe.document),
     );
 
     if (offered.length === 0) {
@@ -95,197 +101,6 @@ const describeAdded = (added: RecipesAdded) =>
       () => `wrote ${file} (${recipe} recipe, ${version})`,
     ),
   );
-
-// Copies the recipes chosen into the repo at `root`, and the lines that say
-// what it wrote.
-export const bakeRecipes = (root: string, named: Option.Option<ReadonlyArray<string>>) =>
-  Effect.gen(function* () {
-    const names = yield* chooseRecipes(root, named);
-
-    return describeAdded(yield* (yield* RecipesCommands).AddRecipesCommand({ root, names }));
-  });
-
-const MARKS = { copied: "✓", imported: "→", available: " " } as const;
-
-const describeList = (list: RecipeList) =>
-  Option.match(Option.liftPredicate(list.packages, Arr.isReadonlyArrayNonEmpty), {
-    onNone: () => [
-      "No recipe packages are installed in .chernabog/. chernabog init adds @chernabog/recipes; add another with bun add -d <package> in .chernabog/.",
-    ],
-    onSome: (packages) =>
-      packages.flatMap((found) => [
-        `${found.name} ${found.version}:`,
-        ...list.recipes
-          .filter((recipe) => recipe.package === found.name)
-          .flatMap((recipe) => [
-            `${MARKS[recipe.state]} ${recipe.ref}: ${recipe.description}`,
-            ...Option.toArray(Option.map(recipe.docs, (docs) => `    ${docs}`)),
-          ]),
-      ]),
-  });
-
-const recipesList = Command.make(
-  "list",
-  { path: Argument.String("path").pipe(Argument.optional) },
-  ({ path }) =>
-    Effect.gen(function* () {
-      const root = yield* rootOf(path);
-
-      yield* printLines(describeList(yield* (yield* RecipesQueries).ListRecipesQuery({ root })));
-    }),
-).pipe(
-  Command.withDescription(
-    "List the recipes of each recipe package installed in .chernabog/, with a check by each one the repo has copied",
-  ),
-);
-
-const describeImported = (imported: RecipesImported) => [
-  ...imported.flows.map(({ flow, keptFor, outcome, recipe, version }) => {
-    switch (outcome) {
-      case "imported": {
-        return `imported ${flow} from the ${recipe} recipe, ${version} (flows.${flow}.from in .chernabog/config.yaml)`;
-      }
-
-      case "present": {
-        return `${flow} already imports the ${recipe} recipe`;
-      }
-
-      case "kept": {
-        return `kept ${flow}, which is ${Option.getOrElse(keptFor, () => "")} already; remove it, or name the flow you mean`;
-      }
-    }
-  }),
-  ...imported.dependencies.map(
-    (name) => `.chernabog/package.json: ${name} in dependencies, which a snapshot installs`,
-  ),
-];
-
-// Imports the recipes chosen into the repo at `root`, and the lines that say so.
-const importRecipes = (root: string, named: Option.Option<ReadonlyArray<string>>) =>
-  Effect.gen(function* () {
-    const names = yield* chooseRecipes(root, named);
-
-    if (names.length === 0) {
-      return [];
-    }
-
-    return describeImported(yield* (yield* RecipesCommands).ImportRecipesCommand({ root, names }));
-  });
-
-// Brings .chernabog/'s generated schemas up to date, now that its flows may
-// declare other settings, and the lines that say what it rewrote.
-export const refreshSchemas = (root: string) =>
-  Effect.map(
-    RecipesCommands.use((commands) => commands.ScaffoldRepoCommand({ root })),
-    (scaffolded) =>
-      scaffolded.changes.flatMap(({ change, path }) =>
-        Option.toArray(Option.liftPredicate(`wrote ${path} (updated)`, () => change === "updated")),
-      ),
-  );
-
-// The lines importing, or else copying, the recipes chosen say.
-const addedOrImported = (
-  importing: boolean,
-  root: string,
-  named: Option.Option<ReadonlyArray<string>>,
-) =>
-  Effect.gen(function* () {
-    if (importing) {
-      return yield* importRecipes(root, named);
-    }
-
-    return yield* bakeRecipes(root, named);
-  });
-
-const addOrImport = (
-  importing: boolean,
-  root: string,
-  named: Option.Option<ReadonlyArray<string>>,
-) =>
-  Effect.gen(function* () {
-    const lines = yield* addedOrImported(importing, root, named);
-
-    if (lines.length === 0) {
-      return lines;
-    }
-
-    return [...lines, ...(yield* refreshSchemas(root))];
-  });
-
-const recipesAdd = Command.make(
-  "add",
-  {
-    names: Argument.String("recipe").pipe(
-      Argument.withDescription(
-        `Recipes to copy: ${RECIPE_NAMING}. Asked in a terminal when none is named`,
-      ),
-      Argument.variadic(),
-    ),
-    importing: Flag.Boolean("import").pipe(
-      Flag.withDescription(
-        "Import the recipes instead of copying them: each runs from its package, which its team owns, under flows.<name>.from in config.yaml, and the package moves to dependencies",
-      ),
-      Flag.withDefault(false),
-    ),
-  },
-  ({ importing, names }) =>
-    Effect.gen(function* () {
-      const root = yield* rootOf(Option.none());
-      const named = Option.liftPredicate(names, Arr.isReadonlyArrayNonEmpty);
-
-      const lines = yield* addOrImport(importing, root, named);
-
-      if (lines.length === 0) {
-        return yield* Console.log("Nothing added");
-      }
-
-      yield* printLines(lines);
-      yield* Console.log(
-        "Next: commit and merge them to the base branch, chernabog trust the repo, and chernabog enroll here to choose which personas run them.",
-      );
-    }),
-).pipe(
-  Command.withDescription(
-    "Copy recipes into this repo's .chernabog/, never overwriting a file it has, and record the version each came from; or, with --import, run them from their package",
-  ),
-);
-
-const describeEjected = (ejected: RecipeEjected) => [
-  ...ejected.files.map(({ file, outcome }) =>
-    Option.getOrElse(
-      Option.liftPredicate(
-        `kept ${file}, which the repo has already and which overrode the package's`,
-        () => outcome === "kept",
-      ),
-      () => `wrote ${file} (${ejected.recipe} recipe, ${ejected.version})`,
-    ),
-  ),
-  `removed flows.${ejected.flow}.from from .chernabog/config.yaml; ${ejected.flow} now runs from .chernabog/flows/, under the same name and settings`,
-];
-
-const recipesEject = Command.make(
-  "eject",
-  {
-    flow: Argument.String("flow").pipe(
-      Argument.withDescription("The imported flow to copy in, by its name in config.yaml"),
-    ),
-  },
-  ({ flow }) =>
-    Effect.gen(function* () {
-      const root = yield* rootOf(Option.none());
-
-      yield* printLines(
-        describeEjected(yield* (yield* RecipesCommands).EjectRecipeCommand({ root, flow })),
-      );
-      yield* Console.log(
-        "The flow is the repo's own now: edit it as you like. chernabog recipes diff shows your edits, and chernabog recipes update merges the package's later changes into them. Commit and merge it to the base branch, then chernabog trust the repo.",
-      );
-    }),
-).pipe(
-  Command.withDescription(
-    "Copy an imported flow, with its prompts and steps, into this repo's .chernabog/, so the repo owns it from now on",
-  ),
-);
 
 const COMPILE_OUTCOME = {
   wrote: (flow: string) => `.chernabog/flows/${flow}.ts: written`,
@@ -465,6 +280,230 @@ const refusal = (
     (each) => new FlowDocumentsRefused({ message: each.join("; ") }),
   );
 };
+
+const DOCUMENT_FILE = /^\.chernabog\/documents\/(.+)\.ya?ml$/;
+
+// The flows of the documents copying wrote or found there already, which run
+// only once compiled: a document kept may have no flow file yet.
+const documentFlows = (added: RecipesAdded) =>
+  added.files.flatMap(({ file }) =>
+    Option.toArray(Option.fromNullishOr(DOCUMENT_FILE.exec(file)?.[1])),
+  );
+
+// Copies the recipes chosen into the repo at `root`, and the lines that say
+// what it wrote. A recipe that is a flow document is compiled to its flow
+// file, with the molecules it uses, as recipes compile would, and only it:
+// the repo's other documents are as they were. A compile that fails says
+// what it found, then fails, as recipes compile does.
+export const bakeRecipes = (root: string, named: Option.Option<ReadonlyArray<string>>) =>
+  Effect.gen(function* () {
+    const names = yield* chooseRecipes(root, named, false);
+    const commands = yield* RecipesCommands;
+    const added = yield* commands.AddRecipesCommand({ root, names });
+    const flows = documentFlows(added);
+
+    if (flows.length === 0) {
+      return describeAdded(added);
+    }
+
+    const compiled = yield* commands.CompileFlowDocumentsCommand({
+      root,
+      names: flows,
+      check: false,
+    });
+
+    const lines = [...describeAdded(added), ...describeCompiled(compiled, false)];
+
+    for (const refused of Option.toArray(refusal(compiled, false))) {
+      yield* printLines(lines);
+
+      return yield* refused;
+    }
+
+    return lines;
+  });
+
+const MARKS = { copied: "✓", imported: "→", available: " " } as const;
+
+const describeList = (list: RecipeList) =>
+  Option.match(Option.liftPredicate(list.packages, Arr.isReadonlyArrayNonEmpty), {
+    onNone: () => [
+      "No recipe packages are installed in .chernabog/. chernabog init adds @chernabog/recipes; add another with bun add -d <package> in .chernabog/.",
+    ],
+    onSome: (packages) =>
+      packages.flatMap((found) => [
+        `${found.name} ${found.version}:`,
+        ...list.recipes
+          .filter((recipe) => recipe.package === found.name)
+          .flatMap((recipe) => [
+            `${MARKS[recipe.state]} ${recipe.ref}: ${recipe.description}`,
+            ...Option.toArray(Option.map(recipe.docs, (docs) => `    ${docs}`)),
+          ]),
+      ]),
+  });
+
+const recipesList = Command.make(
+  "list",
+  { path: Argument.String("path").pipe(Argument.optional) },
+  ({ path }) =>
+    Effect.gen(function* () {
+      const root = yield* rootOf(path);
+
+      yield* printLines(describeList(yield* (yield* RecipesQueries).ListRecipesQuery({ root })));
+    }),
+).pipe(
+  Command.withDescription(
+    "List the recipes of each recipe package installed in .chernabog/, with a check by each one the repo has copied",
+  ),
+);
+
+const describeImported = (imported: RecipesImported) => [
+  ...imported.flows.map(({ flow, keptFor, outcome, recipe, version }) => {
+    switch (outcome) {
+      case "imported": {
+        return `imported ${flow} from the ${recipe} recipe, ${version} (flows.${flow}.from in .chernabog/config.yaml)`;
+      }
+
+      case "present": {
+        return `${flow} already imports the ${recipe} recipe`;
+      }
+
+      case "kept": {
+        return `kept ${flow}, which is ${Option.getOrElse(keptFor, () => "")} already; remove it, or name the flow you mean`;
+      }
+    }
+  }),
+  ...imported.dependencies.map(
+    (name) => `.chernabog/package.json: ${name} in dependencies, which a snapshot installs`,
+  ),
+];
+
+// Imports the recipes chosen into the repo at `root`, and the lines that say so.
+const importRecipes = (root: string, named: Option.Option<ReadonlyArray<string>>) =>
+  Effect.gen(function* () {
+    const names = yield* chooseRecipes(root, named, true);
+
+    if (names.length === 0) {
+      return [];
+    }
+
+    return describeImported(yield* (yield* RecipesCommands).ImportRecipesCommand({ root, names }));
+  });
+
+// Brings .chernabog/'s generated schemas up to date, now that its flows may
+// declare other settings, and the lines that say what it rewrote.
+export const refreshSchemas = (root: string) =>
+  Effect.map(
+    RecipesCommands.use((commands) => commands.ScaffoldRepoCommand({ root })),
+    (scaffolded) =>
+      scaffolded.changes.flatMap(({ change, path }) =>
+        Option.toArray(Option.liftPredicate(`wrote ${path} (updated)`, () => change === "updated")),
+      ),
+  );
+
+// The lines importing, or else copying, the recipes chosen say.
+const addedOrImported = (
+  importing: boolean,
+  root: string,
+  named: Option.Option<ReadonlyArray<string>>,
+) =>
+  Effect.gen(function* () {
+    if (importing) {
+      return yield* importRecipes(root, named);
+    }
+
+    return yield* bakeRecipes(root, named);
+  });
+
+const addOrImport = (
+  importing: boolean,
+  root: string,
+  named: Option.Option<ReadonlyArray<string>>,
+) =>
+  Effect.gen(function* () {
+    const lines = yield* addedOrImported(importing, root, named);
+
+    if (lines.length === 0) {
+      return lines;
+    }
+
+    return [...lines, ...(yield* refreshSchemas(root))];
+  });
+
+const recipesAdd = Command.make(
+  "add",
+  {
+    names: Argument.String("recipe").pipe(
+      Argument.withDescription(
+        `Recipes to copy: ${RECIPE_NAMING}. Asked in a terminal when none is named`,
+      ),
+      Argument.variadic(),
+    ),
+    importing: Flag.Boolean("import").pipe(
+      Flag.withDescription(
+        "Import the recipes instead of copying them: each runs from its package, which its team owns, under flows.<name>.from in config.yaml, and the package moves to dependencies",
+      ),
+      Flag.withDefault(false),
+    ),
+  },
+  ({ importing, names }) =>
+    Effect.gen(function* () {
+      const root = yield* rootOf(Option.none());
+      const named = Option.liftPredicate(names, Arr.isReadonlyArrayNonEmpty);
+
+      const lines = yield* addOrImport(importing, root, named);
+
+      if (lines.length === 0) {
+        return yield* Console.log("Nothing added");
+      }
+
+      yield* printLines(lines);
+      yield* Console.log(
+        "Next: commit and merge them to the base branch, chernabog trust the repo, and chernabog enroll here to choose which personas run them.",
+      );
+    }),
+).pipe(
+  Command.withDescription(
+    "Copy recipes into this repo's .chernabog/, never overwriting a file it has, and record the version each came from; or, with --import, run them from their package",
+  ),
+);
+
+const describeEjected = (ejected: RecipeEjected) => [
+  ...ejected.files.map(({ file, outcome }) =>
+    Option.getOrElse(
+      Option.liftPredicate(
+        `kept ${file}, which the repo has already and which overrode the package's`,
+        () => outcome === "kept",
+      ),
+      () => `wrote ${file} (${ejected.recipe} recipe, ${ejected.version})`,
+    ),
+  ),
+  `removed flows.${ejected.flow}.from from .chernabog/config.yaml; ${ejected.flow} now runs from .chernabog/flows/, under the same name and settings`,
+];
+
+const recipesEject = Command.make(
+  "eject",
+  {
+    flow: Argument.String("flow").pipe(
+      Argument.withDescription("The imported flow to copy in, by its name in config.yaml"),
+    ),
+  },
+  ({ flow }) =>
+    Effect.gen(function* () {
+      const root = yield* rootOf(Option.none());
+
+      yield* printLines(
+        describeEjected(yield* (yield* RecipesCommands).EjectRecipeCommand({ root, flow })),
+      );
+      yield* Console.log(
+        "The flow is the repo's own now: edit it as you like. chernabog recipes diff shows your edits, and chernabog recipes update merges the package's later changes into them. Commit and merge it to the base branch, then chernabog trust the repo.",
+      );
+    }),
+).pipe(
+  Command.withDescription(
+    "Copy an imported flow, with its prompts and steps, into this repo's .chernabog/, so the repo owns it from now on",
+  ),
+);
 
 const CompiledText = Schema.fromJsonString(Schema.toCodecJson(FlowDocumentsCompiled));
 
@@ -883,7 +922,10 @@ const describeRefusedMoves = (moved: MoleculeAliasesUpdated) =>
     () => moved.refused.length > 0,
   );
 
-const updateHere = (names: ReadonlyArray<string>, unrecorded: Unrecorded) =>
+// Updates the copied recipes named, or every one, and compiles the documents
+// when anything moved, or always when `compiling` (an SDK that moved changes
+// what they compile to).
+const updateHere = (names: ReadonlyArray<string>, unrecorded: Unrecorded, compiling: boolean) =>
   Effect.gen(function* () {
     const root = yield* rootOf(Option.none());
     const commands = yield* RecipesCommands;
@@ -912,7 +954,7 @@ const updateHere = (names: ReadonlyArray<string>, unrecorded: Unrecorded) =>
       () => moved.refused.length > 0,
     );
 
-    if (lines.length === 0 || Option.isSome(refused)) {
+    if ((lines.length === 0 && !compiling) || Option.isSome(refused)) {
       return { lines, refused };
     }
 
@@ -941,7 +983,7 @@ const recipesUpdate = Command.make(
   { names: recipeNames("update", "every one the repo has copied") },
   ({ names }) =>
     Effect.gen(function* () {
-      const { lines, refused } = yield* updateHere(names, "adopt");
+      const { lines, refused } = yield* updateHere(names, "adopt", false);
 
       if (lines.length === 0) {
         return yield* Console.log("The copied recipes are up to date; nothing changed");
@@ -981,7 +1023,7 @@ const recipesUpgrade = Command.make("upgrade", {}, () =>
   Effect.gen(function* () {
     const root = yield* rootOf(Option.none());
     const upgraded = yield* (yield* RecipesCommands).UpgradeRepoCommand({ root });
-    const updated = yield* updateHere([], "replace");
+    const updated = yield* updateHere([], "replace", upgraded.pinned);
     const lines = [...describeUpgrade(upgraded), ...updated.lines];
 
     if (lines.length === 0) {

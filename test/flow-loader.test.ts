@@ -133,7 +133,12 @@ const withPackage = (
         name: "@acme/recipes",
         version: "1.2.0",
         peerDependencies: { "@chernabog/sdk": range },
-        chernabog: { recipes: { deploy: { description: "Deploys", flow: "flows/deploy.ts" } } },
+        chernabog: {
+          recipes: {
+            deploy: { description: "Deploys", flow: "flows/deploy.ts" },
+            tuned: { description: "Deploys, tuned", document: "documents/tuned.yaml" },
+          },
+        },
       }),
     );
     yield* fs.writeFileString(`${dir}/flows/deploy.ts`, DEPLOY);
@@ -233,7 +238,23 @@ describe("importing flows from a recipe package", () => {
       );
 
       expect(unknown.message).toContain(
-        "@acme/recipes 1.2.0 has no recipe named ship (it has: deploy)",
+        "@acme/recipes 1.2.0 has no recipe named ship (it has: deploy, tuned)",
+      );
+    }),
+  );
+
+  effect("refuses a from naming a flow document, which a repo copies", () =>
+    Effect.gen(function* () {
+      const refused = yield* Effect.flip(
+        Effect.flatMap(
+          withPackage('flows:\n  deploying:\n    from: "@acme/recipes/tuned"\n'),
+          loadFlows,
+        ),
+      );
+
+      // The from to remove is the flow's, which needn't be the recipe's name.
+      expect(refused.message).toContain(
+        "@acme/recipes's tuned is a flow document, which a repo copies rather than imports: remove flows.deploying.from, then chernabog recipes add @acme/recipes/tuned",
       );
     }),
   );

@@ -35,6 +35,20 @@ describe("upgradeRepoHandler", () => {
     }).pipe(Effect.provide([old.layer, PassThroughUnitOfWork])),
   );
 
+  const organisms = recipeRepo({
+    ".chernabog/package.json": OLD,
+    ".chernabog/documents/tuned.yaml": "flow: tuned\n",
+    ".chernabog/flows/tuned.ts": "compiled\n",
+  });
+
+  effect("counts a flow a document compiles to as the document's, not hand-written", () =>
+    Effect.gen(function* () {
+      const { left } = yield* upgradeRepoHandler({ root: "/repo" });
+
+      expect(left).toEqual([]);
+    }).pipe(Effect.provide([organisms.layer, PassThroughUnitOfWork])),
+  );
+
   const current = recipeRepo({
     ".chernabog/package.json": '{ "pinned" }\n',
   });
