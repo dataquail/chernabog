@@ -561,6 +561,37 @@ describe("cancelRunHandler", () => {
       ),
   );
 
+  const epicEnded = fakeEngine();
+  const epicRefs = fakeHoldings({ claimRefs: { "epic-1": ["epic-814"] } });
+
+  effect("a run that ended holding an epic's claim ref lets it go, by its marker's item", () =>
+    Effect.gen(function* () {
+      const released = yield* cancelRunHandler({ target: byId("epic-1"), ...asAlice });
+
+      expect(released.alreadyEnded).toBe(true);
+      expect(released.releasedClaims).toEqual(["refs/chernabog/claims/epic-814"]);
+    }).pipe(
+      Effect.provide(
+        runtime(epicEnded, epicRefs, {
+          runs: [
+            run("epic-1", {
+              ...finished,
+              id: RunId.make("epic-1"),
+              flow: "epic",
+              itemKey: "issue-814",
+            }),
+          ],
+          markers: [
+            heldMarker("epic-1", "chernabog/claim-ref", {
+              args: { item: "epic-814", runId: "epic-1" },
+              status: "released",
+            }),
+          ],
+        }),
+      ),
+    ),
+  );
+
   // Ended well past the grace its ending has to release what it held.
   const endedLongAgo = run("ended-2", {
     ...finished,
