@@ -49,6 +49,7 @@ export const unreleased = (
   const roundTripped = roundTrip(body);
 
   const sections = PullRequestBody.parse(roundTripped)?.releaseData ?? [];
+
   const tags = Arr.dedupe([
     ...(body.match(TAG_LIKE) ?? []),
     ...(roundTripped.match(TAG_LIKE) ?? []),
