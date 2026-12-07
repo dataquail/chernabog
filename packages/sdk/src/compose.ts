@@ -3190,9 +3190,16 @@ const boundOnTheWay = (levels: ReadonlyArray<Level>) => {
   const lastRound = levels.findLastIndex((level) => level.kind === "round");
 
   for (const [depth, level] of levels.entries()) {
+    // The step whose branch or round holds the next level is itself behind
+    // the resume node: a run that takes the park up never ran it.
+    const owner = level.steps
+      .slice(level.index, level.index + 1)
+      .filter(() => depth < levels.length - 1);
+
     const names = [
       ...level.binds,
       ...level.steps.slice(0, level.index).flatMap((step) => [...idOf(step)]),
+      ...owner.flatMap((step) => [...idOf(step)]),
     ];
 
     for (const name of names) {
