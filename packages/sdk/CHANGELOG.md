@@ -1,5 +1,52 @@
 # Changelog
 
+## [0.16.0](https://github.com/dataquail/chernabog/compare/sdk-v0.15.0...sdk-v0.16.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **sdk:** a flow document that uses any of these blocks no longer compiles: author.waitForCi, author.localGate, author.push, ci.waitPreparing, pr.awaitReady, conflict.localGate, conflict.push, conflict.waitForCi, hybrid.localGate, hybrid.push, hybrid.waitForCi, epic.park, merged.awaitCi and plan.awaitAnswer. Use the organisms' forms: ci.read or ci.await with a park, pr.readDraft and a park on awaiting-ready, epic.recordWaiting and a park, merged.readCi and a park, plan.readAnswer and a park, and gate.local with branch.push (or the change.check molecule).
+* **recipes:** @chernabog/recipes ships no TypeScript flows. A repo whose config.yaml imports one (flows.<name>.from: "@chernabog/recipes/<name>") fails to load once it updates the package; copy the organism instead. pr.baseSettled raises StepFailed alone.
+* **sdk:** pr.merge and the pr.landing molecule have a pending outcome a document must route. Neither has been released.
+* **sdk:** the implement organism parks on CI, and no block parks a document's run ([#855](https://github.com/dataquail/chernabog/issues/855))
+* **sdk:** every block an atom, and documents say what each error means ([#841](https://github.com/dataquail/chernabog/issues/841))
+* **sdk:** atoms raise their errors, and organisms say what each means ([#839](https://github.com/dataquail/chernabog/issues/839))
+
+### Features
+
+* **recipes:** compile installs an alias per molecule major and holds each to its recorded contract ([#847](https://github.com/dataquail/chernabog/issues/847)) ([ed354fd](https://github.com/dataquail/chernabog/commit/ed354fde0ed321508c8934e133731c06b3519c80))
+* **recipes:** recipes compile resolves molecules from the repo and its packages ([#844](https://github.com/dataquail/chernabog/issues/844)) ([d9b51a2](https://github.com/dataquail/chernabog/commit/d9b51a283259093c5fd397ad413a4bbfb3e905f1))
+* **recipes:** the address-review organism parks on its fix's CI and asks the reviewer again ([#863](https://github.com/dataquail/chernabog/issues/863)) ([9824040](https://github.com/dataquail/chernabog/commit/9824040f6580a8971a21aef0e3c4102aad982729))
+* **recipes:** the epic organism parks on its waiting record between rounds ([#878](https://github.com/dataquail/chernabog/issues/878)) ([ef03f65](https://github.com/dataquail/chernabog/commit/ef03f65fcf5725ec967ab0df61e678ae7c74b241))
+* **recipes:** the human-initiated and land organisms, with ci.await held inside a run's bound ([#873](https://github.com/dataquail/chernabog/issues/873)) ([84ea0b2](https://github.com/dataquail/chernabog/commit/84ea0b29162b773821148ea5f58168fea54162ec))
+* **recipes:** the implement organism parks on an adopted draft ([#876](https://github.com/dataquail/chernabog/issues/876)) ([4f08e74](https://github.com/dataquail/chernabog/commit/4f08e741ec36503b2e1209c62a1b28368a9f7ef8))
+* **recipes:** the organisms are the recipes @chernabog/recipes ships ([#879](https://github.com/dataquail/chernabog/issues/879)) ([9f3c1ea](https://github.com/dataquail/chernabog/commit/9f3c1ea5310ae463df39368a52ec82e8f5177490))
+* **recipes:** the plan organism parks on a person's answer to its plan ([#875](https://github.com/dataquail/chernabog/issues/875)) ([e5c5c5b](https://github.com/dataquail/chernabog/commit/e5c5c5b6cb70205d1cca92755c1b926844c577c5))
+* **recipes:** the post-merge organism parks on push CI on its merge commit ([#874](https://github.com/dataquail/chernabog/issues/874)) ([69ec703](https://github.com/dataquail/chernabog/commit/69ec7038e561c728d9d0a61a219cd04a1e3b36ca))
+* **recipes:** the resolve-conflicts organism checks its merge with change.check and parks on its CI ([#872](https://github.com/dataquail/chernabog/issues/872)) ([b1982d2](https://github.com/dataquail/chernabog/commit/b1982d29e33b2d4a083c246acac90254e81e5007))
+* **recipes:** the review organism lands through pr.landing and parks a held merge ([#856](https://github.com/dataquail/chernabog/issues/856)) ([e5c9a40](https://github.com/dataquail/chernabog/commit/e5c9a40f80c5c4b40a291aa35141626af562a41f))
+* **sdk:** a claiming atom's contract says what it claims, and how a run takes the claim again ([#851](https://github.com/dataquail/chernabog/issues/851)) ([3b85696](https://github.com/dataquail/chernabog/commit/3b8569644b7b3d3494cf07548107248d108aca27))
+* **sdk:** a park's within reads a team's duration setting, and a held merge says how long it held ([#867](https://github.com/dataquail/chernabog/issues/867)) ([1f3a47b](https://github.com/dataquail/chernabog/commit/1f3a47b58d1b374bf3cf284f14fee379f7198215))
+* **sdk:** a repeat exits with a named value, routed by its on:, and is bounded by a round limit ([#850](https://github.com/dataquail/chernabog/issues/850)) ([5387d1a](https://github.com/dataquail/chernabog/commit/5387d1aeeb09b9c28856b7b389c3825b45226832))
+* **sdk:** an optional input is growth, and address-review checks its fix with change.check ([#869](https://github.com/dataquail/chernabog/issues/869)) ([0068356](https://github.com/dataquail/chernabog/commit/0068356f01c4360d6dc6c088ca71e6cb67e65b0f))
+* **sdk:** an organism parks, and a new run takes it up at its resume node ([#852](https://github.com/dataquail/chernabog/issues/852)) ([6e75f8d](https://github.com/dataquail/chernabog/commit/6e75f8dd8c142add04b3307009b0098819b0ddce))
+* **sdk:** atoms raise their errors, and organisms say what each means ([#839](https://github.com/dataquail/chernabog/issues/839)) ([94a4c11](https://github.com/dataquail/chernabog/commit/94a4c11e834071059fe5d17b178412aa8681a3b7))
+* **sdk:** every block an atom, and documents say what each error means ([#841](https://github.com/dataquail/chernabog/issues/841)) ([3e51b07](https://github.com/dataquail/chernabog/commit/3e51b07c72bd043668f62fd93380ee8e103fb408))
+* **sdk:** molecules named by package and major, with contract and body hashes in the plan ([#846](https://github.com/dataquail/chernabog/issues/846)) ([4026776](https://github.com/dataquail/chernabog/commit/4026776bf655f5c5875e62869b334b3fcd5f9f0f))
+* **sdk:** molecules, the layer between atoms and organisms ([#838](https://github.com/dataquail/chernabog/issues/838)) ([e1e040e](https://github.com/dataquail/chernabog/commit/e1e040eba8f36a1cd4dce4e6d1a3259057138bb4))
+* **sdk:** one contract for atoms and molecules, passed in with no module state ([#842](https://github.com/dataquail/chernabog/issues/842)) ([b6b6c38](https://github.com/dataquail/chernabog/commit/b6b6c38b66c4ea8f6da60b070b62dc72d808ffc8))
+* **sdk:** pr.merge says pending, and the review organisms park until CI settles ([#865](https://github.com/dataquail/chernabog/issues/865)) ([9eb85bc](https://github.com/dataquail/chernabog/commit/9eb85bc0ecc40d85e964dfb7c716fce5573a822d))
+* **sdk:** read a molecule's remaining outcome without nesting under it ([#848](https://github.com/dataquail/chernabog/issues/848)) ([f7a0e50](https://github.com/dataquail/chernabog/commit/f7a0e50a16858898cc33f387ea04f74ef8eb051a))
+* **sdk:** record atoms' contracts and refuse a change within a major ([#834](https://github.com/dataquail/chernabog/issues/834)) ([5489de7](https://github.com/dataquail/chernabog/commit/5489de7a3eb75d7193c8c249261f46192497f1c0))
+* **sdk:** remove the blocks that waited within a run ([#880](https://github.com/dataquail/chernabog/issues/880)) ([fc00ecb](https://github.com/dataquail/chernabog/commit/fc00ecbba3ea63948e5b9a9a00f5cd35530e0981))
+* **sdk:** the implement organism parks on CI, and no block parks a document's run ([#855](https://github.com/dataquail/chernabog/issues/855)) ([3ba5a44](https://github.com/dataquail/chernabog/commit/3ba5a44eadbb5cc55752d5eaf54670bbdcd61f1c))
+
+
+### Bug Fixes
+
+* **sdk:** a park names its persona, and the review organisms' parks are never stranded ([#866](https://github.com/dataquail/chernabog/issues/866)) ([e0398df](https://github.com/dataquail/chernabog/commit/e0398dfe750d5adf5703270c59612cc840fb8d90))
+* **sdk:** in-run waits stay inside a spoke's bound, and a document reads its parks back ([#862](https://github.com/dataquail/chernabog/issues/862)) ([7022a48](https://github.com/dataquail/chernabog/commit/7022a482a49c37e380e45eceefbaa7a02f8577b9))
+
 ## [0.15.0](https://github.com/dataquail/chernabog/compare/sdk-v0.14.0...sdk-v0.15.0) (2026-12-04)
 
 
