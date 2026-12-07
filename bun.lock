@@ -63,7 +63,7 @@
     },
     "packages/recipes": {
       "name": "@chernabog/recipes",
-      "version": "0.9.0",
+      "version": "0.10.0",
       "peerDependencies": {
         "@chernabog/core": "^2.0.0",
         "@chernabog/sdk": ">=0.16.0 <0.17.0",
@@ -71,7 +71,7 @@
     },
     "packages/sdk": {
       "name": "@chernabog/sdk",
-      "version": "0.16.0",
+      "version": "0.17.0",
       "devDependencies": {
         "@chernabog/core": "workspace:*",
       },
