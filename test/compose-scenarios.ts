@@ -113,7 +113,7 @@ export type Wake = {
 // ends its run, and a new run takes the item up. At the park after the last
 // change, no run follows.
 export type Parks = {
-  readonly signal: string;
+  readonly signal: string | ReadonlyArray<string>;
   readonly changes: ReadonlyArray<(fake: Fake) => void>;
 };
 
@@ -2445,7 +2445,7 @@ const task = (key: string, kind: string, blockedBy: ReadonlyArray<string> = []) 
   blockedBy: [...blockedBy],
 });
 
-const PLAN: Json = {
+export const PLAN: Json = {
   status: "plan",
   summary: "The schema first, then the API on it; the name is a person's.",
   nodes: [
@@ -2463,7 +2463,7 @@ const QUESTIONS: Json = {
 };
 
 // A spec queued with auto:plan, and the agent's answers to its plan steps in turn.
-const specWith =
+export const specWith =
   (...plans: ReadonlyArray<Json>) =>
   () => {
     const fake = repoFake("approve");
@@ -2477,7 +2477,12 @@ const specWith =
   };
 
 // A person's answers to each plan the run posts, as it parks on each.
-const personAnswers = (...changes: Parks["changes"]): Parks => ({ signal: "approved", changes });
+// The recipe parks on its answer's signals; the organism on the spec's
+// proposed record (ADR 25, decision 11).
+const personAnswers = (...changes: Parks["changes"]): Parks => ({
+  signal: ["approved", "proposed"],
+  changes,
+});
 
 const approve = (fake: Fake) => {
   fake.setLabels(ISSUE, [...fake.labelsOf(ISSUE), Plan.LABELS.approved]);

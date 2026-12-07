@@ -37,6 +37,7 @@ import * as Events from "./events.ts";
 import * as Implement from "./implement.ts";
 import { PHASES } from "./phases.ts";
 import * as Plan from "./plan.ts";
+import * as Resume from "./resume.ts";
 import * as Routing from "./routing.ts";
 import * as Settings from "./settings.ts";
 import * as StatusLabels from "./status-labels.ts";
@@ -134,7 +135,8 @@ type Waited = "approved" | "changes-requested" | "timeout" | "gone" | "unanswere
 // run: a block never parks (ADR 25, decision 11), so it reads the answer
 // again, durably, for at most Settings.InRunWaitMost, or `within` where that is
 // shorter, and stops early once the spec is closed or a person has it.
-// Interim: #825 makes the plan organism park on the answer.
+// The plan organism parks on the answer instead (plan.readAnswer, then a
+// park on proposed until plan.answerSettled).
 // A wait's time up is `within` run out, or, when the run may not wait that
 // long, the run having waited as long as it may.
 const whenCapped = (found: Plan.Answer, capped: boolean): Waited => {
@@ -342,6 +344,111 @@ export const planBlocks = {
       // plan.awaitAnswer still validates.
       wakes: Plan.answers.pipe(reportAs("trigger")),
     },
+  }),
+
+  "plan.readAnswer": defineAtom({
+    name: "plan.readAnswer",
+    suits: ON_SPEC,
+    about:
+      "Reads a person's answer to the posted plan once, and never waits (plan-answer-<round>): approved when the spec carries auto:plan-approved, with the plan the spec's record keeps (posted-plan-<round>); changes when a member of the repo commented on it since; pending while neither, for a park on proposed with plan.answerSettled as its until. A spec closed or handed to a person meanwhile raises Skip.",
+    inputKinds: { issue: "IssueNumber: the spec", round: "the round" },
+    outputKinds: {
+      answer: "approved, changes-requested or pending",
+      plan: "the plan approved, for plan.create",
+    },
+    outcomeKinds: {
+      approved:
+        "an object: with as: approval, approval.approved (PlanApproved), for plan.create, and approval.plan, the plan approved, for plan.create and plan.becomeEpic",
+      changes: "nothing: plan.changesAsked reads what to change",
+      pending: "nothing: park until a person answers",
+    },
+    inputs: { issue: "required", round: "required" },
+    run: (input: { readonly issue: IssueNumber; readonly round: number }) =>
+      Effect.gen(function* () {
+        const read = yield* Plan.answerRead(input.issue, input.round);
+
+        if (read === "gone") {
+          return yield* new Skip({
+            reason: `#${input.issue} was closed or handed to a person while its plan waited`,
+          });
+        }
+
+        if (read === "approved") {
+          return { answer: read, plan: Option.some(yield* Plan.posted(input.issue, input.round)) };
+        }
+
+        return { answer: read, plan: Option.none<Plan.Plan>() };
+      }),
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    outcomes: {
+      approved: (done: { readonly answer: string; readonly plan: Option.Option<Plan.Plan> }) =>
+        Option.map(
+          Option.filter(done.plan, () => done.answer === "approved"),
+          (plan) => ({ approved: new PlanApproved({}), plan }),
+        ),
+      changes: (done: { readonly answer: string }) =>
+        Option.liftPredicate({}, () => done.answer === "changes-requested"),
+      pending: (done: { readonly answer: string }) =>
+        Option.liftPredicate({}, () => done.answer === "pending"),
+    },
+    mustRoute: ["approved", "changes", "pending"],
+    exhaustive: true,
+    // Changes asked are a person's answer since the plan was posted: the next
+    // round posts another, which only a new answer answers.
+    progressOn: ["changes"],
+    contributes: {},
+  }),
+
+  "plan.answerSettled": defineAtom({
+    name: "plan.answerSettled",
+    suits: ON_SPEC,
+    about:
+      "Says whether a person has answered the posted plan of the round, or the spec was closed or handed to a person, which plan.readAnswer reads. A park's until: the spec is held, with why, while nobody has.",
+    inputKinds: { issue: "IssueNumber: the spec", round: "the round" },
+    outputKinds: {
+      settled: "whether the plan has an answer to read",
+      why: "why the spec waits, while it does; empty once settled",
+    },
+    outcomeKinds: {},
+    stepNames: [],
+    inputs: { issue: "required", round: "required" },
+    run: (input: { readonly issue: IssueNumber; readonly round: number }) =>
+      Plan.answerSettled(input.issue, input.round).pipe(reportAs("plan-answer-settled")),
+    raises: ["StepFailed"],
+    // A person's answer: the approval label, or a comment.
+    contributes: { wakeEvents: [Events.issueLabelled, Events.commentCreated] },
+    outcomes: {},
+    mustRoute: [],
+  }),
+
+  "plan.unanswered": defineAtom({
+    name: "plan.unanswered",
+    suits: ON_SPEC,
+    about:
+      "Hands the spec to a person, since nobody answered the posted plan within the park's within: removes the plan's checkout and records it with a person (needs-human), saying so. A park's expired: its output is the reason to end with, end: needs-human.",
+    inputKinds: { issue: "IssueNumber: the spec" },
+    outputKinds: "the reason, for end: needs-human",
+    outcomeKinds: {},
+    inputs: { issue: "required" },
+    run: (input: { readonly issue: IssueNumber }) =>
+      Effect.gen(function* () {
+        const run = yield* Run;
+
+        const within = Option.getOrElse(
+          Option.map(Resume.takenUp(run.item), (park) => park.within),
+          () => "its time",
+        );
+
+        const reason = `nobody answered the plan within ${within}`;
+
+        yield* Plan.doneDrafting(input.issue);
+
+        return yield* Plan.handToHuman(input.issue, reason);
+      }),
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    outcomes: {},
+    mustRoute: [],
+    contributes: {},
   }),
 
   "plan.changesAsked": defineAtom({

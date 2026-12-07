@@ -83,6 +83,7 @@ import * as Implement from "./implement.ts";
 import * as Ledger from "./ledger-check.ts";
 import * as Phases from "./phases.ts";
 import { NO_RECORD, PHASES } from "./phases.ts";
+import { parkedSpec, queuedAgain } from "./plan.ts";
 import { planBlocks, planLoopStates, planSources, specSubject } from "./plan-blocks.ts";
 import {
   mergedSubject,
@@ -1571,6 +1572,7 @@ export const parkingSubjects: ReadonlyArray<SubjectName> = [
   "changes-asked",
   "conflict",
   "merged",
+  "spec",
 ];
 
 const parkedItemOf =
@@ -1594,6 +1596,23 @@ const parkedItemOf =
 
     if (subject === "merged") {
       return parkedMerge(name, parked).pipe(reportAs("trigger"));
+    }
+
+    // A spec's proposed record with no park's node is plan.propose's, from a
+    // run that stopped before its park, or an earlier version's wait. The
+    // first is queued again (auto:plan), which plan.queued offers: none here,
+    // so it is offered once. The other is held for a person, saying why, as
+    // any earlier version's park is, rather than offered by nobody.
+    if (subject === "spec") {
+      return Effect.flatMap(queuedAgain(name), (queued) =>
+        Option.match(
+          Option.liftPredicate(parked, () => parked.fromBefore === true && queued),
+          {
+            onNone: () => parkedSpec(name, parked),
+            onSome: () => Effect.succeedNone,
+          },
+        ),
+      ).pipe(reportAs("trigger"));
     }
 
     return Effect.succeedNone;
