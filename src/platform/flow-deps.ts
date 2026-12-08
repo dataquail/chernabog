@@ -61,10 +61,20 @@ export const BUNDLED_PACKAGES: Readonly<Record<string, string>> = {
 
 const Dependencies = Schema.Record(Schema.String, Schema.String);
 
+// What .chernabog/package.json says to chernabog itself. `fromRepo` names
+// packages the repo's own tree provides, by package name and the path in the
+// repo (`"@chernabog/sdk": "packages/sdk"`): a snapshot reads each from the
+// same commit as .chernabog/, in place of the version the lockfile installs,
+// and the tree a person trusts covers those paths too. It's for a repo that
+// writes the packages its flows run on, so a change to one runs once it's
+// merged and trusted, with no release between.
+const ChernabogKeys = Schema.Struct({ fromRepo: Schema.optionalKey(Dependencies) });
+
 const Manifest = Schema.Struct({
   dependencies: Schema.optionalKey(Dependencies),
   devDependencies: Schema.optionalKey(Dependencies),
   engines: Schema.optionalKey(Dependencies),
+  chernabog: Schema.optionalKey(ChernabogKeys),
 });
 
 export type Manifest = typeof Manifest.Type;
@@ -346,13 +356,20 @@ const lockedVersion = (lockfile: string, name: string) =>
   );
 
 // Why an installed package isn't the version bun.lock pins; none when it is,
-// or there's no bun.lock.
+// when there's no bun.lock, or when the package is read from the repo's own
+// tree (`chernabog.fromRepo`), whose version is whatever that tree holds.
 const lockProblem = (configDir: string, name: string, installed: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const lockfile = `${configDir}/bun.lock`;
 
     if (!(yield* fs.exists(lockfile))) {
+      return Option.none<string>();
+    }
+
+    const manifest = yield* decodeManifest(yield* fs.readFileString(`${configDir}/package.json`));
+
+    if (Record.has(manifest.chernabog?.fromRepo ?? {}, name)) {
       return Option.none<string>();
     }
 
@@ -528,6 +545,104 @@ export const checkInstalled = (configDir: string, overrides: PackageOverrides = 
 // checkCompatibility, then what's installed.
 export const checkRunnable = (configDir: string, overrides: PackageOverrides = new Map()) =>
   Effect.andThen(checkCompatibility(configDir), checkInstalled(configDir, overrides));
+
+// A package the repo's own tree provides (`chernabog.fromRepo`): its name and
+// its directory in the repo, relative to the repo's root.
+export type RepoPackage = { readonly name: string; readonly path: string };
+
+// A path inside the repo: plain segments, none of them `.` or `..`.
+const REPO_PATH = /^[\w@.-]+(?:\/[\w@.-]+)*$/;
+
+const pathProblem = (path: string): Option.Option<string> => {
+  const segments = path.split("/");
+
+  if (!REPO_PATH.test(path) || segments.some((segment) => segment === "." || segment === "..")) {
+    return Option.some(`${path} isn't a path inside the repo, such as packages/sdk`);
+  }
+
+  if (segments[0] === ".chernabog" || segments[0] === ".git") {
+    return Option.some(
+      `${path} is under ${segments[0]}/, which a snapshot doesn't read packages from`,
+    );
+  }
+
+  return Option.none();
+};
+
+// The packages `chernabog.fromRepo` names, in name order. Fails on a path
+// outside the repo, or a package `dependencies` doesn't list: the lockfile
+// installs each first, so its place in node_modules is there to take.
+export const repoPackages = (manifest: Manifest) =>
+  Effect.gen(function* () {
+    const listed = Record.toEntries(manifest.chernabog?.fromRepo ?? {}).toSorted(([one], [other]) =>
+      Order.String(one, other),
+    );
+
+    for (const [name, path] of listed) {
+      for (const problem of Option.toArray(pathProblem(path))) {
+        return yield* invalid({ message: `chernabog.fromRepo.${name}: ${problem}` });
+      }
+
+      if (!Record.has(manifest.dependencies ?? {}, name)) {
+        return yield* invalid({
+          message: `chernabog.fromRepo names ${name}, which dependencies doesn't list; list it there too, so the lockfile installs it first`,
+        });
+      }
+    }
+
+    return listed.map(([name, path]): RepoPackage => ({ name, path }));
+  });
+
+const RepoPackageJson = Schema.fromJsonString(
+  Schema.Struct({
+    name: Schema.String,
+    dependencies: Schema.optionalKey(Dependencies),
+  }),
+);
+
+// Puts each of `packages`, read from `root` (where the repo's tree was
+// extracted), in place of what the lockfile installed in `configDir`. Fails
+// on a directory that isn't the package it's named as, or one with
+// dependencies of its own, which nothing would install.
+export const useRepoPackages = (
+  root: string,
+  configDir: string,
+  packages: ReadonlyArray<RepoPackage>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+
+    for (const { name, path } of packages) {
+      const from = `${root}/${path}`;
+      const where = `chernabog.fromRepo.${name} (${path})`;
+
+      if (!(yield* fs.exists(`${from}/package.json`))) {
+        return yield* invalid({ message: `${where}: the tree holds no ${path}/package.json` });
+      }
+
+      const found = yield* Schema.decodeEffect(RepoPackageJson)(
+        yield* fs.readFileString(`${from}/package.json`),
+      ).pipe(Effect.mapError((error) => invalid({ message: `${where}: ${error.message}` })));
+
+      if (found.name !== name) {
+        return yield* invalid({ message: `${where}: ${path} holds ${found.name}, not ${name}` });
+      }
+
+      if (!Record.isEmptyRecord(found.dependencies ?? {})) {
+        return yield* invalid({
+          message: `${where}: ${name} has dependencies of its own (${Record.keys(found.dependencies ?? {}).join(", ")}), which a snapshot wouldn't install`,
+        });
+      }
+
+      const into = `${configDir}/node_modules/${name}`;
+      yield* fs.remove(into, { recursive: true, force: true });
+      yield* fs.copy(from, into);
+    }
+  }).pipe(
+    Effect.catchTag("PlatformError", (error) =>
+      Effect.fail(new ConfigError({ message: `.chernabog/: ${error.message}` })),
+    ),
+  );
 
 export type Drift = {
   readonly name: string;
