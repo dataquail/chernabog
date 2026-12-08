@@ -289,4 +289,72 @@ describe("resolve-conflicts", () => {
       expect(fake.labelsOf(PULL)).toContain(DEFAULT_LABELS.needsHuman);
     }),
   );
+
+  effect("closes a pull request the base already does, naming where, and its issue if resolved", () =>
+    Effect.gen(function* () {
+      const fake = conflicting();
+      fake.author.resolve = "superseded";
+      fake.author.by = "#768";
+      fake.author.resolvesIssue = true;
+      const finished = yield* runToEnd(yield* resolving, fake, work);
+      expect(finished.status).toBe("done");
+      expect(fake.git.pushes).toBe(0);
+      expect(fake.comments.some((comment) => comment.body.includes("#768"))).toBe(true);
+      const closed = fake.patches.map((patch) => patch.path);
+      expect(closed).toContain(`/repos/dataquail/demo/pulls/${PULL}`);
+      expect(closed).toContain("/repos/dataquail/demo/issues/3");
+      expect(fake.labelsOf(PULL)).not.toContain(DEFAULT_LABELS.needsHuman);
+    }),
+  );
+
+  effect("leaves the issue open when the base didn't resolve it", () =>
+    Effect.gen(function* () {
+      const fake = conflicting();
+      fake.author.resolve = "superseded";
+      fake.author.resolvesIssue = false;
+      yield* runToEnd(yield* resolving, fake, work);
+      const closed = fake.patches.map((patch) => patch.path);
+      expect(closed).toContain(`/repos/dataquail/demo/pulls/${PULL}`);
+      expect(closed).not.toContain("/repos/dataquail/demo/issues/3");
+    }),
+  );
+
+  effect("redoes a semantic conflict on the base in a fresh session, gates and pushes", () =>
+    Effect.gen(function* () {
+      const fake = conflicting();
+      fake.author.resolve = "redo";
+      const finished = yield* runToEnd(yield* resolving, fake, work);
+      expect(finished.status).toBe("done");
+      expect(fake.requests).toHaveLength(2);
+      const [first, redo] = fake.requests;
+      expect(redo.sessionId).not.toBe(first.sessionId);
+      expect(redo.prompt).not.toMatch(/\{\{/);
+      expect(fake.git.ran).toContain("read-tree -u --reset origin/main");
+      expect(fake.git.pushes).toBe(1);
+      expect(fake.git.ran.some((command) => command.includes("--force"))).toBe(false);
+    }),
+  );
+
+  effect("hands a redo the agent can't finish to a person", () =>
+    Effect.gen(function* () {
+      const fake = conflicting();
+      fake.author.resolve = "redo";
+      fake.author.redo = "needs-human";
+      const finished = yield* runToEnd(yield* resolving, fake, work);
+      expect(finished.status).toBe("needs-human");
+      expect(fake.git.pushes).toBe(0);
+    }),
+  );
+
+  effect("never redoes a branch a person works on", () =>
+    Effect.gen(function* () {
+      const fake = conflicting();
+      fake.author.resolve = "redo";
+      fake.recordPhase(`pr-${PULL}`, "with-person");
+      const finished = yield* runToEnd(yield* resolving, fake, work);
+      expect(finished.status).toBe("needs-human");
+      expect(fake.requests).toHaveLength(1);
+      expect(fake.git.pushes).toBe(0);
+    }),
+  );
 });
