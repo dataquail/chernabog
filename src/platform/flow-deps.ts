@@ -636,8 +636,37 @@ export const useRepoPackages = (
 
       const into = `${configDir}/node_modules/${name}`;
       yield* fs.remove(into, { recursive: true, force: true });
-      yield* fs.copy(from, into);
+      yield* fs.makeDirectory(into, { recursive: true });
+
+      // A checkout's package has its own node_modules, which isn't the package.
+      for (const entry of yield* fs.readDirectory(from)) {
+        if (entry !== "node_modules") {
+          yield* fs.copy(`${from}/${entry}`, `${into}/${entry}`);
+        }
+      }
     }
+  }).pipe(
+    Effect.catchTag("PlatformError", (error) =>
+      Effect.fail(new ConfigError({ message: `.chernabog/: ${error.message}` })),
+    ),
+  );
+
+// Puts the packages a checkout's .chernabog/package.json takes from its own
+// tree (`chernabog.fromRepo`) in place of what bun installed there, as a
+// snapshot does, so what compiles a checkout's documents is what will run
+// them. Nothing for a checkout that names none, or has no package.json.
+export const useCheckoutPackages = (root: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const configDir = `${root}/.chernabog`;
+
+    if (!(yield* fs.exists(`${configDir}/package.json`))) {
+      return;
+    }
+
+    const manifest = yield* decodeManifest(yield* fs.readFileString(`${configDir}/package.json`));
+
+    yield* useRepoPackages(root, configDir, yield* repoPackages(manifest));
   }).pipe(
     Effect.catchTag("PlatformError", (error) =>
       Effect.fail(new ConfigError({ message: `.chernabog/: ${error.message}` })),
