@@ -10,6 +10,9 @@
     "@chernabog/sdk": "0.16.0"
   },
   "chernabog": {
+    "fromRepo": {
+      "@chernabog/sdk": "packages/sdk"
+    },
     "copied": {
       "documents/address-review.yaml": {
         "from": "@chernabog/recipes/address-review",
