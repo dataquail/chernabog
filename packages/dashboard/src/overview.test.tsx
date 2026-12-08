@@ -285,6 +285,30 @@ describe("the overview", () => {
     expect(page).not.toContain("no free slot");
   });
 
+  test("counts a repo waiting on trust, and reviews it on its card on the repos tab", () => {
+    const waiting: DaemonStatus = {
+      ...empty,
+      repos: [
+        repo("api", {
+          status: "untrusted",
+          message: Option.some(".chernabog/ changed on the default branch"),
+        }),
+        repo("web", {}),
+      ],
+    };
+
+    const page = render(shown(waiting));
+    expect(page).toContain("1 needs attention");
+    expect(page).toContain('data-kind="trust"');
+    expect(page).toContain("review it on the Repos tab");
+
+    const repos = render(shown(waiting), "repos");
+    expect(repos).toContain('aria-label="Review api&#x27;s .chernabog/"');
+    expect(repos).toContain("Reading what changed…");
+    // Only the repo that waits on trust.
+    expect(repos).not.toContain("Review web&#x27;s");
+  });
+
   test("shows a flow's last skip beside it, and none on the runs' tabs", () => {
     expect(render(shown(skipped), "flows")).toContain("no free slot");
     expect(render(shown(skipped), "flows")).toContain("(issue-7)");

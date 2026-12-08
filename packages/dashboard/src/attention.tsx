@@ -1,7 +1,7 @@
 // What needs a person, folded into one line at the top that opens to the
-// list: holds, markers whose release is pending or failing, runs whose
-// stillValid check keeps failing, leases at risk, and notification polls
-// that fail. Absent when all is well. Why a tick started nothing is no one's
+// list: repos whose .chernabog/ waits on their trust, holds, markers whose
+// release is pending or failing, runs whose stillValid check keeps failing,
+// leases at risk, and notification polls that fail. Absent when all is well. Why a tick started nothing is no one's
 // to act on, so skips show beside their flows instead (flows.tsx).
 
 import * as Option from "effect/Option";
@@ -11,7 +11,7 @@ import type { DaemonStatus } from "#daemon/protocol";
 import { either, present } from "./show.tsx";
 import { When } from "./time.tsx";
 
-type Kind = "hold" | "marker" | "validity" | "lease" | "notification";
+type Kind = "trust" | "hold" | "marker" | "validity" | "lease" | "notification";
 
 type Concern = {
   readonly kind: Kind;
@@ -22,6 +22,7 @@ type Concern = {
 };
 
 const LABEL = {
+  trust: "untrusted",
   hold: "held",
   marker: "marker",
   validity: "no longer valid?",
@@ -29,7 +30,7 @@ const LABEL = {
   notification: "notifications",
 } satisfies { readonly [K in Kind]: string };
 
-const KINDS: ReadonlyArray<Kind> = ["hold", "marker", "validity", "lease", "notification"];
+const KINDS: ReadonlyArray<Kind> = ["trust", "hold", "marker", "validity", "lease", "notification"];
 
 const as = (persona: Option.Option<string>) =>
   Option.match(persona, { onNone: () => "", onSome: (login) => `@${login}` });
@@ -48,6 +49,15 @@ const markerWaits = (status: string) => {
 
 // Everything in the status that needs a person, in the order the panel lists it.
 export const concerns = (status: DaemonStatus): ReadonlyArray<Concern> => [
+  ...status.repos
+    .filter((repo) => repo.status === "untrusted")
+    .map((repo): Concern => ({
+      kind: "trust",
+      key: `trust-${repo.name}`,
+      what: repo.name,
+      why: "its .chernabog/ changed and starts no new runs until you trust it; review it on the Repos tab",
+      at: Option.none(),
+    })),
   ...(status.holds ?? []).map((hold, index): Concern => ({
     kind: "hold",
     key: `hold-${index}`,

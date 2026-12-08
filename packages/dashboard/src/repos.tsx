@@ -1,4 +1,5 @@
-// Each enrolled repo's own settings: its status, whether it's paused, where
+// Each enrolled repo's own settings: its status, whether it's paused, what
+// changed in its .chernabog/ while it waits on trust (trust-review.tsx), where
 // its sessions run, the accounts its personas spend, and starting one of its
 // flows now. Its flows are the flows tab's (flows.tsx). Each carries the
 // controls that change it (controls.ts), for the persona it belongs to; what
@@ -13,6 +14,7 @@ import { type Act, Persona } from "./flows.tsx";
 import { RunNow } from "./run-actions.tsx";
 import type { Offered } from "./settings.ts";
 import { either, present, shownIf } from "./show.tsx";
+import { TrustReview } from "./trust-review.tsx";
 
 export type { Act } from "./flows.tsx";
 
@@ -133,6 +135,9 @@ const Repo = ({
     </h3>
     {present(repo.message, (message) => (
       <p className="muted">{message}</p>
+    ))}
+    {shownIf(repo.status === "untrusted", () => (
+      <TrustReview name={repo.name} />
     ))}
     <dl className="facts">
       <dt>launcher</dt>
