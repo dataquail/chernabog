@@ -35,7 +35,7 @@ Look for one cause behind several runs: runs that died the same way go in one is
 - **`intended`**: the run ended as its flow means it to, and nothing is wrong: a re-review cap handing a pull request to a person, a question asked on an issue, an issue closed under a run. Say why, so a person can check it in a minute.
 - **`known`**: an open issue already has this cause. Give its number as `existing`; the runs' evidence is added to it as a comment.
 
-When in doubt between `fix` and `person`, choose `person`. A run marked as triage's own is written for a person whatever you choose; still diagnose it.
+When in doubt between `fix` and `person`, choose `person`. A run that worked on an issue or pull request triage wrote is written for a person whatever you choose; still diagnose it.
 
 Repo notes:
 

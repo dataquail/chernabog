@@ -1,7 +1,8 @@
-// This repo's own triage flow (.chernabog/flows/triage.ts): its trigger
-// against a RunHistory of the test's, and its workflow in Effect's in-memory
-// workflow engine, over the SDK fakes with GitHub's issues kept in memory
-// and an agent that answers what each test says.
+// The triage organism (packages/recipes/documents/triage.yaml), compiled:
+// its trigger against a RunHistory of the test's, and its workflow in
+// Effect's in-memory workflow engine, over the SDK fakes with GitHub's issues
+// kept in memory, the recipe's own prompt, and an agent that answers what
+// each test says.
 
 import {
   Agent,
@@ -11,6 +12,7 @@ import {
   type Json,
   Run,
   RunHistory,
+  Settings,
   Signals,
   triggerOf,
   type WorkItem,
@@ -32,7 +34,7 @@ import * as Schema from "effect/Schema";
 import * as Workflow from "effect/workflow/Workflow";
 import * as WorkflowEngine from "effect/workflow/WorkflowEngine";
 
-import triage from "../.chernabog/flows/triage.ts";
+import triage from "./compiled-organisms/triage.ts";
 import { effect } from "./effect-test.ts";
 import { makeFake, quietLog } from "./sdk-fakes.ts";
 
@@ -111,6 +113,38 @@ const makeGitHub = (seeded: ReadonlyArray<Issue> = []) => {
     return {};
   };
 
+  // The GitHub port's own writes, as the triage blocks make them.
+  const createIssue = (fields: {
+    readonly title: string;
+    readonly body: string;
+    readonly labels: ReadonlyArray<string>;
+  }) =>
+    Effect.gen(function* () {
+      requests.push(`POST /repos/${SLUG}/issues`);
+
+      const made = create(Option.some({ ...fields, labels: [...fields.labels] }));
+
+      const { number } = yield* Schema.decodeUnknownEffect(
+        Schema.Struct({ number: Schema.Finite }),
+      )(made).pipe(Effect.orDie);
+
+      return {
+        number,
+        title: fields.title,
+        body: fields.body,
+        url: `https://github.com/${SLUG}/issues/${number}`,
+        createdAt: "2026-12-08T10:00:00Z",
+        labels: fields.labels,
+        assignees: [],
+      };
+    });
+
+  const comment = (on: number, body: string) =>
+    Effect.sync(() => {
+      requests.push(`POST /repos/${SLUG}/issues/${on}/comments`);
+      comments.push({ on, body });
+    });
+
   const request = (method: string, path: string, body: Option.Option<Json>) =>
     Effect.sync((): Json => {
       requests.push(`${method} ${path}`);
@@ -151,7 +185,7 @@ const makeGitHub = (seeded: ReadonlyArray<Issue> = []) => {
       return {};
     });
 
-  return { issues, comments, requests, request };
+  return { issues, comments, requests, request, createIssue, comment };
 };
 
 type FakeGitHub = ReturnType<typeof makeGitHub>;
@@ -207,18 +241,29 @@ const historyOf = (runs: ReadonlyArray<EndedRun>, logs: Record<string, string> =
     logTail: (runId) => Effect.succeed(Option.fromUndefinedOr(logs[runId])),
   });
 
-// The fake's services, with its GitHub answering from `github`, the repo's
-// own prompts, and `answer` from the agent, which records what it was asked.
-const servicesFor = (github: FakeGitHub, answer: (request: AgentRequest) => Json) =>
+// The fake's services, with its GitHub answering from `github`, the recipe's
+// own prompts, the flow's `settings`, and `answer` from the agent, which
+// records what it was asked.
+const servicesFor = (
+  github: FakeGitHub,
+  answer: (request: AgentRequest) => Json,
+  settings: Settings.FlowSettings["Service"]["input"] = {},
+) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
-    const configDir = yield* path.fromFileUrl(new URL("../.chernabog", import.meta.url));
+    const configDir = yield* path.fromFileUrl(new URL("../packages/recipes", import.meta.url));
     const built = yield* Layer.build(makeFake("approve", { configDir }).services);
     const asked: Array<AgentRequest> = [];
     const checkedOut: Array<string> = [];
 
     const context = built.pipe(
-      Context.add(GitHub, { ...Context.get(built, GitHub), request: github.request }),
+      Context.add(GitHub, {
+        ...Context.get(built, GitHub),
+        request: github.request,
+        createIssue: github.createIssue,
+        comment: github.comment,
+      }),
+      Context.add(Settings.FlowSettings, { input: settings }),
       Context.add(Worktree, {
         ...Context.get(built, Worktree),
         checkout: (name: string, ref: string) =>
@@ -273,9 +318,14 @@ const summaryOf = (summary: string | void) =>
 
 // Runs the flow's workflow on `work`, in the in-memory engine, to its end:
 // its summary, or `failed`.
-const workflowRun = (github: FakeGitHub, work: WorkItem, answer: (request: AgentRequest) => Json) =>
+const workflowRun = (
+  github: FakeGitHub,
+  work: WorkItem,
+  answer: (request: AgentRequest) => Json,
+  settings: Settings.FlowSettings["Service"]["input"] = {},
+) =>
   Effect.gen(function* () {
-    const { asked, checkedOut, context } = yield* servicesFor(github, answer);
+    const { asked, checkedOut, context } = yield* servicesFor(github, answer, settings);
 
     const run = Run.of({
       flow: "triage",
@@ -351,7 +401,6 @@ const ItemRuns = Schema.Struct({
     Schema.Struct({
       runId: Schema.String,
       log: Schema.OptionFromNullOr(Schema.String),
-      fromTriage: Schema.Boolean,
       persona: Schema.OptionFromNullOr(Schema.String),
     }),
   ),
@@ -416,43 +465,34 @@ describe("triage's trigger", () => {
     }),
   );
 
-  effect(
-    "hands the workflow the untriaged runs, newest first, with their logs, and which worked on triage's own",
-    () =>
-      Effect.gen(function* () {
-        const github = makeGitHub([
-          seeded(40, ["triage"], marked([RUN_A])),
-          seeded(41, ["triage", "auto:ship"], marked(["someone-else"])),
-          seeded(55, ["auto:review"], "Fixes the gate.\n\nCloses #41"),
-        ]);
+  effect("hands the workflow the untriaged runs, newest first, with their logs", () =>
+    Effect.gen(function* () {
+      const github = makeGitHub([
+        seeded(40, ["triage"], marked([RUN_A])),
+        seeded(41, ["triage", "auto:ship"], marked(["someone-else"])),
+      ]);
 
-        const runs = [
-          ended(RUN_A),
-          ended(RUN_B, { hoursAgo: 3, status: "needs-human", itemKey: "issue-41" }),
-          ended(RUN_C, { hoursAgo: 2, itemKey: "pr-55-changes-1", flow: "address-review" }),
-          ended(RUN_D, { hoursAgo: 5, persona: Option.none(), summary: Option.none() }),
-        ];
+      const runs = [
+        ended(RUN_A),
+        ended(RUN_B, { hoursAgo: 3, status: "needs-human", itemKey: "issue-41" }),
+        ended(RUN_C, { hoursAgo: 2, itemKey: "pr-55-changes-1", flow: "address-review" }),
+        ended(RUN_D, { hoursAgo: 5, persona: Option.none(), summary: Option.none() }),
+      ];
 
-        const work = yield* itemFor(github, runs, { [RUN_C]: "line one\nline two" });
-        const data = yield* Schema.decodeUnknownEffect(ItemRuns)(work.data);
+      const work = yield* itemFor(github, runs, { [RUN_C]: "line one\nline two" });
+      const data = yield* Schema.decodeUnknownEffect(ItemRuns)(work.data);
 
-        expect(work.title).toBe("Triage 3 run(s) that ended badly");
-        expect(data.runs).toEqual([
-          {
-            runId: RUN_C,
-            log: Option.some("line one\nline two"),
-            fromTriage: true,
-            persona: Option.some("chernabog-bot"),
-          },
-          {
-            runId: RUN_B,
-            log: Option.none(),
-            fromTriage: true,
-            persona: Option.some("chernabog-bot"),
-          },
-          { runId: RUN_D, log: Option.none(), fromTriage: false, persona: Option.none() },
-        ]);
-      }),
+      expect(work.title).toBe("Triage 3 run(s) that ended badly");
+      expect(data.runs).toEqual([
+        {
+          runId: RUN_C,
+          log: Option.some("line one\nline two"),
+          persona: Option.some("chernabog-bot"),
+        },
+        { runId: RUN_B, log: Option.none(), persona: Option.some("chernabog-bot") },
+        { runId: RUN_D, log: Option.none(), persona: Option.none() },
+      ]);
+    }),
   );
 
   effect("takes at most the ten newest runs", () =>
@@ -582,8 +622,45 @@ describe("triage's workflow", () => {
         ["triage", "auto:needs-human"],
       ]);
       expect(written.map((issue) => issue.body).join("")).toContain(
-        "3 fixes triage wrote are still open",
+        "as many fixes as triage queues at once are still open",
       );
+    }),
+  );
+
+  effect("holds fixes back at the openFixes setting, over the document's three", () =>
+    Effect.gen(function* () {
+      const fixBody = "<!-- chernabog-triage-verdict fix -->";
+
+      const github = makeGitHub([
+        seeded(60, ["triage", "auto:ship"], `${marked(["x"])}\n${fixBody}`),
+      ]);
+
+      const work = yield* itemFor(github, [ended(RUN_A)]);
+
+      yield* workflowRun(github, work, () => ({ issues: [finding([RUN_A], "fix")] }), {
+        openFixes: 1,
+      });
+
+      expect(newIssues(github).map((issue) => issue.labels)).toEqual([
+        ["triage", "auto:needs-human"],
+      ]);
+    }),
+  );
+
+  effect("writes a known cause with no issue named for a person", () =>
+    Effect.gen(function* () {
+      const github = makeGitHub();
+      const work = yield* itemFor(github, [ended(RUN_A)]);
+
+      yield* workflowRun(github, work, () => ({ issues: [finding([RUN_A], "known")] }));
+
+      const written = newIssues(github);
+
+      expect(written.map((issue) => [issue.labels, issue.state])).toEqual([
+        [["triage", "auto:needs-human"], "open"],
+      ]);
+      expect(written.map((issue) => issue.body).join("")).toContain("named no open issue");
+      expect(github.comments).toEqual([]);
     }),
   );
 
@@ -640,7 +717,8 @@ describe("triage's workflow", () => {
       });
 
       expect(newIssues(github).map((issue) => runsIn(issue.body))).toEqual([`["${RUN_B}"]`]);
-      expect(first.summary).toBe("wrote #101 person (1 run(s))");
+      // The earlier attempt's issue is taken as written, and said.
+      expect(first.summary).toBe("wrote #90 fix (1 run(s)); #101 person (1 run(s))");
 
       const again = yield* workflowRun(github, work, () => ({ issues: [] }));
 

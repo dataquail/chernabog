@@ -72,7 +72,7 @@ import {
   epicBlocks,
   epicSources,
   epicSubject,
-  laneScopes,
+  laneScopes as epicLaneScopes,
   loopStates as epicLoopStates,
 } from "./epic-blocks.ts";
 import * as Events from "./events.ts";
@@ -104,6 +104,13 @@ import * as Routing from "./routing.ts";
 import * as Settings from "./settings.ts";
 import * as StatusLabels from "./status-labels.ts";
 import { suited } from "./suits.ts";
+import {
+  endedRunsSubject,
+  triageBlocks,
+  triageLaneScopes,
+  triageSourceDescriptions,
+  triageSources,
+} from "./triage-blocks.ts";
 
 const summaryOf = (pullRequest: PullRequestNumber, round: number) =>
   `#${pullRequest}: review ${round} requested changes`;
@@ -259,7 +266,8 @@ const elsewhere = gather("block", "epic-blocks.ts", epicBlocks)
   .and("human-initiated-blocks.ts", humanInitiatedBlocks)
   .and("plan-blocks.ts", planBlocks)
   .and("ci-atom-blocks.ts", ciAtomBlocks)
-  .and("rounds.ts", roundsBlocks);
+  .and("rounds.ts", roundsBlocks)
+  .and("triage-blocks.ts", triageBlocks);
 
 // Everything a document can use, by the name it uses it by.
 export const catalogue = elsewhere.and("blocks.ts", {
@@ -1167,7 +1175,8 @@ const sourcesElsewhere = gather("source", "epic-blocks.ts", epicSources)
   .and("address-review-blocks.ts", addressReviewSources)
   .and("resolve-conflicts-blocks.ts", resolveConflictsSources)
   .and("post-merge-blocks.ts", postMergeSources)
-  .and("plan-blocks.ts", planSources);
+  .and("plan-blocks.ts", planSources)
+  .and("triage-blocks.ts", triageSources);
 
 // The labels issues.queued queues by, by what each means.
 const QUEUE_LABELS = ["eligible", "ship"] as const;
@@ -1300,6 +1309,9 @@ export const sources = sourcesElsewhere.and("blocks.ts", {
 // What a loop's state can start from, by the name a document uses it by.
 export const loopStates = { ...epicLoopStates, ...planLoopStates };
 
+// How a forEach's lanes run, by the name a document uses it by.
+const laneScopes = { ...epicLaneScopes, ...triageLaneScopes };
+
 export {
   Approved,
   Committed,
@@ -1377,6 +1389,7 @@ export const sourceDescriptions = {
     about: "Pull requests waiting on a reviewer no persona on this machine acts as, for status.",
     with: {},
   },
+  ...triageSourceDescriptions,
 } satisfies {
   readonly [Name in SourceName]: {
     readonly about: string;
@@ -1396,6 +1409,8 @@ export const subjects = {
   "changes-asked": changesAskedSubject,
 
   conflict: conflictSubject,
+
+  "ended-runs": endedRunsSubject,
 
   epic: epicSubject,
 
@@ -1717,6 +1732,8 @@ export const assemble = (flow: {
   readonly subject: SubjectName;
   readonly gate?: "usage";
   readonly concurrency?: number;
+  // When the daemon asks its trigger for work, as cron; none for the repo's default.
+  readonly schedule?: string;
   readonly start?: boolean;
   readonly sources?: ReadonlyArray<Source>;
   readonly blocks: ReadonlyArray<BlockName>;
@@ -1829,6 +1846,11 @@ export const assemble = (flow: {
     onNone: () =>
       defineFlow({
         ...common,
+        // None, as a recipe without one declares it, when the document gives none.
+        ...Option.match(Option.fromUndefinedOr(flow.schedule), {
+          onNone: () => ({}),
+          onSome: (schedule) => ({ schedule }),
+        }),
         trigger: Effect.map(Effect.all(triggers), (found) => found.flat()).pipe(
           handingBack,
           Ledger.checking(transitions, reads),

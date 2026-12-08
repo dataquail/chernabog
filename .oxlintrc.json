@@ -49,7 +49,8 @@
     ".chernabog/flows/plan.ts",
     ".chernabog/flows/re-review.ts",
     ".chernabog/flows/resolve-conflicts.ts",
-    ".chernabog/flows/review.ts"
+    ".chernabog/flows/review.ts",
+    ".chernabog/flows/triage.ts"
   ],
   "rules": {
     "oxc/no-accumulating-spread": "error",

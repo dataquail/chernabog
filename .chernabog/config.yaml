@@ -38,9 +38,10 @@ humanOnly:
 # Paths a change must not touch; one that does goes to a person instead of a pull request.
 #
 # Under .chernabog/, only what decides who and what runs stays a person's: this
-# file, the dependencies and their lockfile, the sandbox and stages, the flows
-# written here by hand (security, triage) and their prompts. Agents may change
-# the flow documents, molecules, the recipes' prompts and the compiled flows,
+# file, the dependencies and their lockfile, the sandbox and stages, the flow
+# written here by hand (security) and its prompt, and triage's document, flow
+# and prompt, which decide what is fixed unattended. Agents may change the
+# other flow documents, molecules, the recipes' prompts and the compiled flows,
 # as the fixes triage files ask: since #896, nothing under .chernabog/ runs
 # until a person reviews its diff and trusts it on the dashboard.
 humanOnlyPaths:
@@ -54,6 +55,7 @@ humanOnlyPaths:
   - .chernabog/stages/**
   - .chernabog/flows/security.ts
   - .chernabog/flows/triage.ts
+  - .chernabog/documents/triage.yaml
   - .chernabog/prompts/security.md
   - .chernabog/prompts/triage.md
   - release-please-config.json

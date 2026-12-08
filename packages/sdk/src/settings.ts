@@ -127,6 +127,8 @@ export const Labels = Schema.Struct({
       readyForPerson: name,
       // Only the reviewer App's review flows': asks it for a review (#477).
       review: name,
+      // Only the triage flows': marks the issues they write.
+      triage: name,
     }).annotate({ description: "The label names the SDK's blocks use, by what each means." }),
   ),
 });
@@ -134,7 +136,7 @@ export const Labels = Schema.Struct({
 // The label names, each one the flow's settings give over the repo's.
 export const labels = Effect.gen(function* () {
   const repo = yield* Repo;
-  const { readyForPerson: _, review: __, ...own } = (yield* read(Labels)).labels ?? {};
+  const { readyForPerson: _, review: __, triage: ___, ...own } = (yield* read(Labels)).labels ?? {};
 
   return { ...DEFAULT_LABEL_NAMES, ...repo.labels, ...own } satisfies LabelNames;
 });
@@ -170,6 +172,24 @@ export const reviewFlowLabel = Effect.map(reviewLabel, (label): FlowLabel => ({
   name: label,
   color: "1d76db",
   description: "Asks the reviewer App to review this pull request",
+}));
+
+// The label the triage flows put on every issue they write, and read back to
+// find the runs those issues name: triage, unless the flow's settings name
+// another (labels.triage).
+export const TRIAGE_LABEL = "triage";
+
+export const triageLabel = Effect.map(read(Labels), (own) => own.labels?.triage ?? TRIAGE_LABEL);
+
+// For a triage flow's labels, so `chernabog labels` creates it.
+export const TRIAGE_LOOK = {
+  color: "d93f0b",
+  description: "Written by chernabog's triage of runs that ended badly",
+};
+
+export const triageFlowLabel = Effect.map(triageLabel, (label): FlowLabel => ({
+  name: label,
+  ...TRIAGE_LOOK,
 }));
 
 const LOOK = {

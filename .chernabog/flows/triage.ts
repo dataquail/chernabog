@@ -1,627 +1,126 @@
-// Diagnoses this machine's runs of the repo that ended badly (failed,
-// needs-human or interrupted) in the last two days, and routes each root
-// cause so it gets fixed. One agent session reads every such run at once, so
-// a cause several runs share is one finding, in a read-only checkout of the
-// base branch, where it can read the flow documents, the compiled flows, the
-// SDK, the recipes, chernabog's own code and their history. Every finding
-// becomes an issue labelled `triage` that names its runs in a hidden marker,
-// so no run is triaged twice:
-//
-// - fix: a flaw in a recipe, a prompt, a molecule, the SDK or chernabog's own
-//   code, queued with auto:ship for the implement loop, whose fix must start
-//   from a test that reproduces the failure;
-// - person: the environment or the setup (Docker, a token scope, an
-//   account), or anything an agent shouldn't fix, labelled auto:needs-human;
-// - intended: the run ended as designed, opened and closed as not planned;
-// - known: an open issue already has the cause; the runs' evidence goes on
-//   it as a comment, and the triage issue is opened and closed as a duplicate.
-//
-// Two valves keep a bad diagnosis from feeding itself: with three fixes it
-// wrote still open, another fix is written for a person instead; and a run
-// on an issue or pull request of triage's own is always a person's.
-//
-// Only the hub's triggers read this machine's runs (core's RunHistory); the
-// workflow runs in a spoke that can't, so the trigger hands it each run, with
-// the end of its log, in the work item.
-
-import {
-  activity,
-  Agent,
-  defineFlow,
-  type EndedRun,
-  GitHub,
-  Implement,
-  type Json,
-  renderPrompt,
-  Repo,
-  reportAs,
-  Run,
-  RunHistory,
-  RunLog,
-  StepFailed,
-  type WorkItem,
-  Worktree,
-} from "@chernabog/sdk";
-import * as DateTime from "effect/DateTime";
+// Generated from the flow document triage; change the document, not this file.
+import { Blocks, type Compose, NeedsHuman, PlanNodes } from "@chernabog/sdk";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 
-const TRIAGE_LABEL = "triage";
+const { assemble, catalogue, laneScopes: lanes, loopStates, settle, sources, subjects } = Blocks;
 
-// The flow's own name, whose runs it never triages.
-const FLOW = "triage";
+export const plan = documentPlan();
 
-// How far back it looks, how many runs one session takes, and how much of each log.
-const WINDOW_HOURS = 48;
-const MAX_RUNS = 10;
-const LOG_LINES = 120;
-
-// The endings worth a look; the rest ended as their flows meant.
-const BAD_ENDINGS: ReadonlySet<string> = new Set(["failed", "needs-human", "interrupted"]);
-
-// Open fixes it wrote that stop it writing more.
-const OPEN_FIXES_LIMIT = 3;
-
-const RunIds = Schema.fromJsonString(Schema.Array(Schema.String));
-
-const runsMarker = (runIds: ReadonlyArray<string>) =>
-  `<!-- chernabog-triage-runs ${Schema.encodeSync(RunIds)(runIds)} -->`;
-
-const markedRuns = (body: string): ReadonlyArray<string> =>
-  Option.fromNullishOr(body.match(/<!-- chernabog-triage-runs (\[.*?\]) -->/)).pipe(
-    Option.flatMap((match) => Schema.decodeOption(RunIds)(match[1])),
-    Option.getOrElse((): ReadonlyArray<string> => []),
-  );
-
-// The verdict an issue was written with, so the valve can count open fixes
-// after the implement run took auto:ship off them.
-const verdictMarker = (verdict: Verdict) => `<!-- chernabog-triage-verdict ${verdict} -->`;
-
-const isFix = (body: string) => body.includes(verdictMarker("fix"));
-
-const IssueFields = Schema.Struct({
-  number: Schema.Finite,
-  state: Schema.String,
-  body: Schema.OptionFromNullOr(Schema.String),
-  labels: Schema.Array(Schema.Struct({ name: Schema.String })),
-});
-
-type IssueFields = typeof IssueFields.Type;
-
-const decode =
-  <A>(schema: Schema.Codec<A, Json>, what: string) =>
-  (json: Json) =>
-    Schema.decodeEffect(schema)(json).pipe(
-      Effect.mapError(
-        (issue) => new StepFailed({ step: "triage", message: `${what}: ${issue.message}` }),
-      ),
-    );
-
-const bodyOf = (issue: IssueFields) => Option.getOrElse(issue.body, () => "");
-
-// Every issue labelled triage, open or closed.
-const triageIssues = Effect.gen(function* () {
-  const github = yield* GitHub;
-  const repo = yield* Repo;
-  const issues: Array<IssueFields> = [];
-
-  for (let page = 1; ; page++) {
-    const listed = yield* github
-      .request(
-        "GET",
-        `/repos/${repo.slug}/issues?labels=${TRIAGE_LABEL}&state=all&per_page=100&page=${page}`,
-        Option.none(),
-      )
-      .pipe(Effect.flatMap(decode(Schema.Array(IssueFields), "issues")));
-
-    for (const issue of listed) {
-      issues.push(issue);
-    }
-
-    if (listed.length < 100) {
-      return issues;
-    }
-  }
-});
-
-// The runs an issue it wrote already names.
-const triagedIn = (issues: ReadonlyArray<IssueFields>): ReadonlySet<string> =>
-  new Set(issues.flatMap((issue) => markedRuns(bodyOf(issue))));
-
-// A run as the workflow gets it: what RunHistory said of it, the end of its
-// log, and whether its item is an issue or pull request of triage's own.
-const TriagedRun = Schema.Struct({
-  runId: Schema.String,
-  flow: Schema.String,
-  persona: Schema.OptionFromNullOr(Schema.String),
-  itemKey: Schema.String,
-  itemTitle: Schema.OptionFromNullOr(Schema.String),
-  itemUrl: Schema.OptionFromNullOr(Schema.String),
-  status: Schema.String,
-  summary: Schema.OptionFromNullOr(Schema.String),
-  startedAt: Schema.String,
-  finishedAt: Schema.String,
-  coreVersion: Schema.OptionFromNullOr(Schema.String),
-  configTree: Schema.OptionFromNullOr(Schema.String),
-  log: Schema.OptionFromNullOr(Schema.String),
-  fromTriage: Schema.Boolean,
-});
-
-type TriagedRun = typeof TriagedRun.Type;
-
-const TriageItem = Schema.Struct({ runs: Schema.Array(TriagedRun) });
-
-// The issue or pull request a run's item names, as the SDK keys them:
-// `issue-12`, `pr-7`, `pr-7-changes-2`.
-const itemNumber = (itemKey: string) =>
-  Option.map(Option.fromNullishOr(/^(?:issue|pr)-(\d+)/.exec(itemKey)), (match) =>
-    Number(match[1]),
-  );
-
-const CLOSING = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/gi;
-
-// Whether a run worked on triage's own: an issue labelled triage, or a pull
-// request that is, or that closes one. Unreadable is taken as not, and logged.
-const fromTriage = (run: EndedRun, triage: ReadonlySet<number>) =>
-  Option.match(itemNumber(run.itemKey), {
-    onNone: () => Effect.succeed(false),
-    onSome: (number) => {
-      if (triage.has(number)) {
-        return Effect.succeed(true);
-      }
-
-      if (!run.itemKey.startsWith("pr-")) {
-        return Effect.succeed(false);
-      }
-
-      return Effect.gen(function* () {
-        const github = yield* GitHub;
-        const repo = yield* Repo;
-
-        const pull = yield* github
-          .request("GET", `/repos/${repo.slug}/issues/${number}`, Option.none())
-          .pipe(Effect.flatMap(decode(IssueFields, `#${number}`)));
-
-        const closes = [...bodyOf(pull).matchAll(CLOSING)].map((match) => Number(match[1]));
-
-        return (
-          pull.labels.some((label) => label.name === TRIAGE_LABEL) ||
-          closes.some((closed) => triage.has(closed))
-        );
-      }).pipe(
-        Effect.catch((error) =>
-          RunLog.use((log) =>
-            log.log(`triage: couldn't read #${number} (${error.message}); taken as not triage's`),
-          ).pipe(Effect.as(false)),
-        ),
-      );
-    },
-  });
-
-// The runs that ended badly since the window opened, but triage's own and
-// those an issue already names, newest first.
-const untriaged = (history: RunHistory["Service"], triaged: ReadonlySet<string>) =>
-  Effect.gen(function* () {
-    const since = DateTime.subtract(yield* DateTime.now, { hours: WINDOW_HOURS });
-    const ended = yield* history.ended(DateTime.formatIso(since));
-
-    return ended.filter(
-      (run) => BAD_ENDINGS.has(run.status) && run.flow !== FLOW && !triaged.has(run.runId),
-    );
-  });
-
-// One item while any run is left to triage, carrying the newest few of them,
-// each with the end of its log. Nothing without RunHistory, as off the hub.
-// A binary whose core predates RunHistory can't run this flow at all: the
-// name it imports isn't there.
-const trigger = Effect.gen(function* () {
-  const history = yield* Effect.serviceOption(RunHistory);
-
-  if (Option.isNone(history)) {
-    return [];
-  }
-
-  // Asked first, since it costs no GitHub call: most ticks find nothing.
-  if ((yield* untriaged(history.value, new Set())).length === 0) {
-    return [];
-  }
-
-  const issues = yield* triageIssues;
-  const left = (yield* untriaged(history.value, triagedIn(issues))).slice(0, MAX_RUNS);
-
-  if (left.length === 0) {
-    return [];
-  }
-
-  const triage = new Set(issues.map((issue) => issue.number));
-
-  const runs = yield* Effect.forEach(left, (run) =>
-    Effect.gen(function* () {
-      const found: TriagedRun = {
-        ...run,
-        log: yield* history.value.logTail(run.runId, LOG_LINES),
-        fromTriage: yield* fromTriage(run, triage),
-      };
-
-      return found;
-    }),
-  );
-
-  const item: WorkItem = {
-    key: "triage-runs",
-    title: `Triage ${runs.length} run(s) that ended badly`,
-    data: yield* Schema.encodeEffect(TriageItem)({ runs }).pipe(
-      Effect.mapError(
-        (issue) => new StepFailed({ step: "trigger", message: `work item: ${issue.message}` }),
-      ),
-    ),
-  };
-
-  return [item];
-}).pipe(reportAs("trigger"));
-
-const Verdict = Schema.Literals(["fix", "person", "intended", "known"]);
-
-type Verdict = typeof Verdict.Type;
-
-const Finding = Schema.Struct({
-  runs: Schema.Array(Schema.String),
-  verdict: Verdict,
-  title: Schema.String,
-  body: Schema.String,
-  existing: Schema.optionalKey(Schema.Finite),
-});
-
-type Finding = typeof Finding.Type;
-
-const Diagnosis = Schema.Struct({ issues: Schema.Array(Finding) });
-
-type Diagnosis = typeof Diagnosis.Type;
-
-const diagnosisJsonSchema = {
-  type: "object",
-  properties: {
-    issues: {
-      type: "array",
-      description:
-        "One entry per issue to write, one per root cause; together they name every run you were given exactly once",
-      items: {
-        type: "object",
-        properties: {
-          runs: {
-            type: "array",
-            items: { type: "string" },
-            description: "The ids of the runs this root cause explains",
-          },
-          verdict: { type: "string", enum: ["fix", "person", "intended", "known"] },
-          title: { type: "string", description: "The issue title" },
-          body: { type: "string", description: "The issue body in Markdown" },
-          existing: {
-            type: "integer",
-            description: "For known: the number of the open issue that already has this cause",
-          },
-        },
-        required: ["runs", "verdict", "title", "body"],
-        additionalProperties: false,
-      },
-    },
-  },
-  required: ["issues"],
-  additionalProperties: false,
-} satisfies Json;
-
-// A fence no line of `text` closes early.
-const fenceFor = (text: string) => {
-  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((match) => match[0].length));
-
-  return "`".repeat(Math.max(3, longest + 1));
-};
-
-const orNone = (value: Option.Option<string>) => Option.getOrElse(value, () => "none");
-
-const describeRun = (run: TriagedRun) => {
-  const log = Option.getOrElse(run.log, () => "(no log: it was pruned, or never written)");
-  const fence = fenceFor(log);
-
-  return [
-    `### ${run.runId}`,
-    "",
-    `- flow: ${run.flow}, as ${Option.getOrElse(run.persona, () => "the implicit persona")}`,
-    `- item: ${run.itemKey}${Option.match(run.itemTitle, { onNone: () => "", onSome: (title) => ` (${title})` })} ${orNone(run.itemUrl)}`,
-    `- ended: ${run.status} at ${run.finishedAt}, started ${run.startedAt}`,
-    `- summary: ${orNone(run.summary)}`,
-    `- core ${orNone(run.coreVersion)}, .chernabog/ tree ${orNone(run.configTree)}`,
-    ...Option.toArray(
-      Option.liftPredicate(
-        "- its item is triage's own: whatever you find, it is written for a person",
-        () => run.fromTriage,
-      ),
-    ),
-    "",
-    `The last ${LOG_LINES} lines of its log:`,
-    "",
-    fence,
-    log,
-    fence,
-  ].join("\n");
-};
-
-// The agent reads the runs against the base branch, in a read-only checkout,
-// and finds their root causes. Runs an issue has named since the trigger
-// looked are left out.
-const diagnose = (given: ReadonlyArray<TriagedRun>) =>
-  activity(
-    "diagnose",
-    Effect.gen(function* () {
-      const repo = yield* Repo;
-      const run = yield* Run;
-      const triaged = triagedIn(yield* triageIssues);
-      const runs = given.filter((each) => !triaged.has(each.runId));
-
-      if (runs.length === 0) {
-        return { issues: [] };
-      }
-
-      const worktree = yield* (yield* Worktree).checkout("triage", `origin/${repo.baseBranch}`);
-
-      const prompt = yield* renderPrompt("triage", {
-        repo: repo.slug,
-        base: repo.baseBranch,
-        runs: runs.map(describeRun).join("\n\n"),
-        humanOnly: repo.humanOnly,
-        humanOnlyPaths: repo.humanOnlyPaths,
-        notes: repo.notes,
-      });
-
-      const result = yield* (yield* Agent).run({
-        cwd: worktree,
-        prompt,
-        sessionId: Implement.sessionIdFor(run.runId, "triage"),
-        resumePrompt: Option.none(),
-        outputSchema: Option.some(diagnosisJsonSchema),
-        adapter: Option.none(),
-      });
-
-      const answer = yield* Schema.decodeUnknownEffect(Diagnosis)(result.output).pipe(
-        Effect.mapError(
-          (issue) =>
-            new StepFailed({ step: "diagnose", message: `agent answer: ${issue.message}` }),
-        ),
-      );
-
-      // Only runs it was given, each once; any it left out wait for the next run.
-      const ids = new Set(runs.map((each) => each.runId));
-      const seen = new Set<string>();
-
-      const issues = answer.issues.flatMap((issue) => {
-        const kept = issue.runs.filter((id) => ids.has(id) && !seen.has(id));
-
-        for (const id of kept) {
-          seen.add(id);
-        }
-
-        if (kept.length === 0) {
-          return [];
-        }
-
-        return [{ ...issue, runs: kept }];
-      });
-
-      return { issues };
-    }),
-    Diagnosis,
-  );
-
-// Secrets the agent might have copied in, redacted once more before anything
-// is written: the repo is public.
-const SECRETS = [
-  /\bgithub_pat_[A-Za-z0-9_]+/g,
-  /\bgh[opusr]_[A-Za-z0-9]{16,}/g,
-  /\bsk-ant-[A-Za-z0-9_-]+/g,
-];
-
-const scrub = (text: string) =>
-  SECRETS.reduce((scrubbed, pattern) => scrubbed.replace(pattern, "[redacted]"), text);
-
-// What it writes for a finding, once the valves have had their say.
-type Written = {
-  readonly verdict: Verdict;
-  readonly existing: Option.Option<number>;
-  readonly note: Option.Option<string>;
-};
-
-// The verdict a finding is written with: a person's for a run on triage's own
-// work, a known cause without the issue that has it, or a fix past the
-// limit of open fixes.
-const settle = (
-  finding: Finding,
-  onTriage: (runId: string) => boolean,
-  openFixes: number,
-): Written => {
-  const existing = Option.fromUndefinedOr(finding.existing);
-
-  if (finding.runs.some(onTriage)) {
-    return {
-      verdict: "person",
-      existing: Option.none(),
-      note: Option.some(
-        `Written for a person: a run here worked on triage's own issue or pull request, so a fix triage asked for failed. The diagnosis said \`${finding.verdict}\`.`,
-      ),
-    };
-  }
-
-  if (finding.verdict === "known" && Option.isNone(existing)) {
-    return {
-      verdict: "person",
-      existing,
-      note: Option.some("Written for a person: the diagnosis said `known` but named no issue."),
-    };
-  }
-
-  if (finding.verdict === "fix" && openFixes >= OPEN_FIXES_LIMIT) {
-    return {
-      verdict: "person",
-      existing: Option.none(),
-      note: Option.some(
-        `Written for a person instead of queued for an agent: ${openFixes} fixes triage wrote are still open, and it queues no more than ${OPEN_FIXES_LIMIT} at once, so a bad diagnosis can't snowball. Add \`auto:ship\` and take \`auto:needs-human\` off to queue it.`,
-      ),
-    };
-  }
-
-  return { verdict: finding.verdict, existing, note: Option.none() };
-};
-
-const LABELS: Record<
-  Verdict,
-  (labels: { readonly ship: string; readonly needsHuman: string }) => ReadonlyArray<string>
-> = {
-  fix: (labels) => [TRIAGE_LABEL, labels.ship],
-  person: (labels) => [TRIAGE_LABEL, labels.needsHuman],
-  intended: () => [TRIAGE_LABEL],
-  known: () => [TRIAGE_LABEL],
-};
-
-const describeRuns = (runs: ReadonlyArray<TriagedRun>) =>
-  runs.map((run) => `- \`${run.runId}\`: ${run.flow} on ${run.itemKey}, ${run.status}`).join("\n");
-
-// Writes each finding as an issue. Safe to repeat: a finding naming a run an
-// issue already names, from an earlier attempt of this step, is not written
-// again.
-const writeIssues = (diagnosis: Diagnosis, given: ReadonlyArray<TriagedRun>) =>
-  activity(
-    "write-issues",
-    Effect.gen(function* () {
-      const github = yield* GitHub;
-      const repo = yield* Repo;
-      const issues = yield* triageIssues;
-      const triaged = triagedIn(issues);
-      const byId = new Map(given.map((run) => [run.runId, run]));
-      const written: Array<string> = [];
-
-      let openFixes = issues.filter(
-        (issue) => issue.state === "open" && isFix(bodyOf(issue)),
-      ).length;
-
-      // Creates the label the first time; GitHub answers 422 once it exists.
-      yield* github
-        .request(
-          "POST",
-          `/repos/${repo.slug}/labels`,
-          Option.some({
-            name: TRIAGE_LABEL,
-            color: "d93f0b",
-            description: "Written by the chernabog triage flow",
-          }),
-        )
-        .pipe(Effect.ignore);
-
-      for (const finding of diagnosis.issues) {
-        if (finding.runs.some((id) => triaged.has(id))) {
-          continue;
-        }
-
-        const runs = finding.runs.flatMap((id) =>
-          Option.toArray(Option.fromUndefinedOr(byId.get(id))),
-        );
-
-        const settled = settle(
-          finding,
-          (id) => runs.some((run) => run.runId === id && run.fromTriage),
-          openFixes,
-        );
-
-        const body = [
-          scrub(finding.body),
-          ...Option.toArray(Option.map(settled.note, (note) => `> ${note}`)),
-          `Runs:\n\n${describeRuns(runs)}`,
-          `${runsMarker(finding.runs)}\n${verdictMarker(settled.verdict)}`,
-        ].join("\n\n");
-
-        // The evidence goes on the issue that has the cause first: a repeat
-        // after a crash comments twice rather than not at all.
-        if (settled.verdict === "known" && Option.isSome(settled.existing)) {
-          yield* github.request(
-            "POST",
-            `/repos/${repo.slug}/issues/${settled.existing.value}/comments`,
-            Option.some({
-              body: `Triage found more runs that ended this way:\n\n${scrub(finding.body)}\n\n${describeRuns(runs)}`,
-            }),
-          );
-        }
-
-        const created = yield* github
-          .request(
-            "POST",
-            `/repos/${repo.slug}/issues`,
-            Option.some({
-              title: scrub(finding.title),
-              body,
-              labels: [...LABELS[settled.verdict](repo.labels)],
-            }),
-          )
-          .pipe(Effect.flatMap(decode(IssueFields, "new issue")));
-
-        if (settled.verdict === "intended") {
-          yield* github.request(
-            "PATCH",
-            `/repos/${repo.slug}/issues/${created.number}`,
-            Option.some({ state: "closed", state_reason: "not_planned" }),
-          );
-        }
-
-        if (settled.verdict === "known") {
-          // GitHub's duplicate reason, or not planned where it has none.
-          yield* github
-            .request(
-              "PATCH",
-              `/repos/${repo.slug}/issues/${created.number}`,
-              Option.some({ state: "closed", state_reason: "duplicate" }),
-            )
-            .pipe(
-              Effect.catch(() =>
-                github.request(
-                  "PATCH",
-                  `/repos/${repo.slug}/issues/${created.number}`,
-                  Option.some({ state: "closed", state_reason: "not_planned" }),
-                ),
-              ),
-            );
-        }
-
-        if (settled.verdict === "fix") {
-          openFixes += 1;
-        }
-
-        written.push(`#${created.number} ${settled.verdict} (${finding.runs.length} run(s))`);
-      }
-
-      return written;
-    }),
-    Schema.Array(Schema.String),
-  );
-
-export default defineFlow({
-  trigger,
-  gate: Implement.gate,
+export default assemble({
+  subject: "ended-runs",
+  gate: "usage",
   concurrency: 1,
   schedule: "7,37 * * * *",
-  labels: [
-    {
-      name: TRIAGE_LABEL,
-      color: "d93f0b",
-      description: "Written by the chernabog triage flow",
-    },
+  sources: [
+    // trigger[0]
+    sources["runs.endedBadly"].find({"endings":["failed","needs-human","interrupted"],"within":"2 days","most":10,"logLines":120,"except":["triage"]}),
   ],
+  // steps
+  blocks: ["triage.diagnose","triage.ownWork","triage.file","triage.verdict","triage.openFixes","issue.close","triage.addEvidence","triage.written"],
+  plan,
   workflow: (item) =>
     Effect.gen(function* () {
-      const { runs } = yield* decode(TriageItem, "work item")(item.data);
-      const written = yield* writeIssues(yield* diagnose(runs), runs);
+      const trigger = yield* subjects["ended-runs"].read(item);
 
-      if (written.length === 0) {
-        return "no new runs to triage";
-      }
-
-      return `wrote ${written.join("; ")}`;
+      return yield* subjects["ended-runs"].scope(trigger, { claims: false }, (failureContext) =>
+        Effect.gen(function* () {
+          // steps[0]
+          const diagnosis = yield* settle("triage.diagnose", catalogue["triage.diagnose"].run({ "runs": trigger.runs }), {"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}).pipe(PlanNodes.at("diagnosis", Option.none()));
+          // steps[1]
+          const written = yield* Effect.forEach(diagnosis.findings, (finding) =>
+            lanes["triage.finding"](finding, (failureContext) =>
+              Effect.gen(function* () {
+                // steps[1].steps[0]
+                const own = yield* settle("triage.ownWork", catalogue["triage.ownWork"].run({ "finding": finding, "lane": finding.lane }), {"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}).pipe(PlanNodes.at("own", Option.none()));
+                const own_own = catalogue["triage.ownWork"].outcomes["own"](own);
+                if (Option.isSome(own_own)) {
+                  yield* PlanNodes.branched("own", Option.none(), "own");
+                  // steps[1].steps[0].on.own.steps[0]
+                  const ownFiled = yield* settle("triage.file", catalogue["triage.file"].run({ "finding": finding, "lane": finding.lane, "verdict": "person", "labels": ["needsHuman"], "note": "Written for a person: a run here worked on triage's own issue or pull request, so a fix triage asked for failed." }), {"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}).pipe(PlanNodes.at("ownFiled", Option.none()));
+                  // steps[1].steps[0].on.own.steps[1]
+                  yield* PlanNodes.ended("steps[1].steps[0].on.own.steps[1]", Option.none());
+                  return ownFiled.summary;
+                }
+                // steps[1].steps[1]
+                const verdict = yield* settle("triage.verdict", catalogue["triage.verdict"].run({ "finding": finding }), {}).pipe(PlanNodes.at("verdict", Option.none()));
+                const verdict_fix = catalogue["triage.verdict"].outcomes["fix"](verdict);
+                if (Option.isSome(verdict_fix)) {
+                  yield* PlanNodes.branched("verdict", Option.none(), "fix");
+                  // steps[1].steps[1].on.fix.steps[0]
+                  const fixes = yield* settle("triage.openFixes", catalogue["triage.openFixes"].run({ "lane": finding.lane, "most": 3 }), {"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}).pipe(PlanNodes.at("fixes", Option.none()));
+                  const fixes_full = catalogue["triage.openFixes"].outcomes["full"](fixes);
+                  if (Option.isSome(fixes_full)) {
+                    yield* PlanNodes.branched("fixes", Option.none(), "full");
+                    // steps[1].steps[1].on.fix.steps[0].on.full.steps[0]
+                    const heldBack = yield* settle("triage.file", catalogue["triage.file"].run({ "finding": finding, "lane": finding.lane, "verdict": "person", "labels": ["needsHuman"], "note": "Written for a person instead of queued for an agent: as many fixes as triage queues at once are still open, so a bad diagnosis can't snowball. Add auto:ship and take auto:needs-human off to queue it." }), {"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}).pipe(PlanNodes.at("heldBack", Option.none()));
+                    // steps[1].steps[1].on.fix.steps[0].on.full.steps[1]
+                    yield* PlanNodes.ended("steps[1].steps[1].on.fix.steps[0].on.full.steps[1]", Option.none());
+                    return heldBack.summary;
+                  }
+                  // steps[1].steps[1].on.fix.steps[1]
+                  const queued = yield* settle("triage.file", catalogue["triage.file"].run({ "finding": finding, "lane": finding.lane, "verdict": "fix", "labels": ["ship"] }), {"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}).pipe(PlanNodes.at("queued", Option.none()));
+                  // steps[1].steps[1].on.fix.steps[2]
+                  yield* PlanNodes.ended("steps[1].steps[1].on.fix.steps[2]", Option.none());
+                  return queued.summary;
+                }
+                const verdict_person = catalogue["triage.verdict"].outcomes["person"](verdict);
+                if (Option.isSome(verdict_person)) {
+                  yield* PlanNodes.branched("verdict", Option.none(), "person");
+                  // steps[1].steps[1].on.person.steps[0]
+                  const forPerson = yield* settle("triage.file", catalogue["triage.file"].run({ "finding": finding, "lane": finding.lane, "verdict": "person", "labels": ["needsHuman"] }), {"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}).pipe(PlanNodes.at("forPerson", Option.none()));
+                  // steps[1].steps[1].on.person.steps[1]
+                  yield* PlanNodes.ended("steps[1].steps[1].on.person.steps[1]", Option.none());
+                  return forPerson.summary;
+                }
+                const verdict_intended = catalogue["triage.verdict"].outcomes["intended"](verdict);
+                if (Option.isSome(verdict_intended)) {
+                  yield* PlanNodes.branched("verdict", Option.none(), "intended");
+                  // steps[1].steps[1].on.intended.steps[0]
+                  const explained = yield* settle("triage.file", catalogue["triage.file"].run({ "finding": finding, "lane": finding.lane, "verdict": "intended", "labels": [] }), {"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}).pipe(PlanNodes.at("explained", Option.none()));
+                  // steps[1].steps[1].on.intended.steps[1]
+                  const notPlanned = yield* settle("issue.close", catalogue["issue.close"].run({ "issue": explained.number, "lane": finding.lane, "reason": "not_planned" }), {"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}).pipe(PlanNodes.at("notPlanned", Option.none()));
+                  // steps[1].steps[1].on.intended.steps[2]
+                  yield* PlanNodes.ended("steps[1].steps[1].on.intended.steps[2]", Option.none());
+                  return explained.summary;
+                }
+                const verdict_known = catalogue["triage.verdict"].outcomes["known"](verdict);
+                if (Option.isSome(verdict_known)) {
+                  yield* PlanNodes.branched("verdict", Option.none(), "known");
+                  const known = verdict_known.value;
+                  // steps[1].steps[1].on.known.steps[0]
+                  const evidence = yield* settle("triage.addEvidence", catalogue["triage.addEvidence"].run({ "finding": finding, "issue": known.existing, "lane": finding.lane }), {"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}).pipe(PlanNodes.at("evidence", Option.none()));
+                  // steps[1].steps[1].on.known.steps[1]
+                  const duplicate = yield* settle("triage.file", catalogue["triage.file"].run({ "finding": finding, "lane": finding.lane, "verdict": "known", "labels": [] }), {"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}).pipe(PlanNodes.at("duplicate", Option.none()));
+                  // steps[1].steps[1].on.known.steps[2]
+                  const closed = yield* settle("issue.close", catalogue["issue.close"].run({ "issue": duplicate.number, "lane": finding.lane, "reason": "duplicate" }), {"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}).pipe(PlanNodes.at("closed", Option.none()));
+                  // steps[1].steps[1].on.known.steps[3]
+                  yield* PlanNodes.ended("steps[1].steps[1].on.known.steps[3]", Option.none());
+                  return duplicate.summary;
+                }
+                const verdict_known_unnamed = catalogue["triage.verdict"].outcomes["known-unnamed"](verdict);
+                if (Option.isSome(verdict_known_unnamed)) {
+                  yield* PlanNodes.branched("verdict", Option.none(), "known-unnamed");
+                  // steps[1].steps[1].on.known-unnamed.steps[0]
+                  const unnamed = yield* settle("triage.file", catalogue["triage.file"].run({ "finding": finding, "lane": finding.lane, "verdict": "person", "labels": ["needsHuman"], "note": "Written for a person: the diagnosis said known but named no open issue that has the cause." }), {"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}).pipe(PlanNodes.at("unnamed", Option.none()));
+                  // steps[1].steps[1].on.known-unnamed.steps[1]
+                  yield* PlanNodes.ended("steps[1].steps[1].on.known-unnamed.steps[1]", Option.none());
+                  return unnamed.summary;
+                }
+              }),
+            ),
+          { concurrency: 1 }).pipe(PlanNodes.at("written", Option.none()));
+          // steps[2]
+          const report = yield* settle("triage.written", catalogue["triage.written"].run({ "lanes": written, "diagnosis": diagnosis.summary }), {}).pipe(PlanNodes.at("report", Option.none()));
+          // steps[3]
+          yield* PlanNodes.ended("steps[3]", Option.none());
+          return report;
+        }),
+      );
     }),
 });
+
+// The document's tree as data, which a run is drawn on.
+function documentPlan(): Compose.FlowPlan {
+  return {"flow":"triage","subject":"ended-runs","hash":"dc767ad910c1a9814612d8e14b0d667501f1d1b0b1fd5e032416bc53cd951f75","steps":[{"id":"diagnosis","path":"steps[0]","kind":"use","block":"triage.diagnose","about":"Has the agent find the root cause of each run, in one session over all of them, in a read-only checkout of the flow's base branch, with the triage prompt (diagnose). Each cause comes with a verdict: fix (a flaw an agent can fix), person (the setup, or a decision a person makes), intended (the run ended as its flow means) or known (an open issue has it, as existing). Runs an issue labelled triage names since the trigger looked are left out, with no session when none is left; so is a run the agent names that it wasn't given, or names twice. Each finding is a lane of its own, for a forEach.","in":{"runs":"trigger.runs"},"with":{},"branches":[],"failure":{"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}},{"id":"written","path":"steps[1]","kind":"forEach","forEach":"diagnosis.findings","as":"finding","scope":"triage.finding","atOnce":"1","steps":[{"id":"own","path":"steps[1].steps[0]","kind":"use","block":"triage.ownWork","about":"Reads whether any of the finding's runs worked on triage's own work: an issue labelled triage, or a pull request that is or that closes one (own-work). Comes to own when one did, so a fix triage asked for failed: a valve against a diagnosis that feeds itself. A pull request it can't read is taken as not triage's, and the run log says so.","in":{"finding":"finding","lane":"finding.lane"},"with":{},"branches":[{"outcome":"own","steps":[{"id":"ownFiled","path":"steps[1].steps[0].on.own.steps[0]","kind":"use","block":"triage.file","about":"Writes the finding as an issue labelled triage, and the labels the document names by what they mean (ship, needsHuman), with the finding's title and body, then its note quoted, then the runs it names (file-issue). Its body carries the runs and the verdict it was written with in hidden markers (chernabog-triage-runs, chernabog-triage-verdict); written with another verdict than the diagnosis gave, it says which. Tokens are redacted from the title and body once more. An issue labelled triage that already names one of its runs is taken as written, so a repeat writes nothing twice. Its output is the issue and a summary.","in":{"finding":"finding","lane":"finding.lane"},"with":{"verdict":"person","labels":["needsHuman"],"note":"Written for a person: a run here worked on triage's own issue or pull request, so a fix triage asked for failed."},"branches":[],"failure":{"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}},{"id":"steps[1].steps[0].on.own.steps[1]","path":"steps[1].steps[0].on.own.steps[1]","kind":"end","end":"done","summary":"ownFiled.summary"}]}],"failure":{"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}},{"id":"verdict","path":"steps[1].steps[1]","kind":"use","block":"triage.verdict","about":"Says the verdict the diagnosis gave the finding, as an outcome to route: fix, person, intended, known with the open issue that has the cause, or known-unnamed when the diagnosis said known but named no issue. It reads only the finding, and runs no step.","in":{"finding":"finding"},"with":{},"branches":[{"outcome":"fix","steps":[{"id":"fixes","path":"steps[1].steps[1].on.fix.steps[0]","kind":"use","block":"triage.openFixes","about":"Counts the open issues labelled triage that were written as fixes, by their hidden verdict marker, so one the implement flow took auto:ship off still counts (open-fixes). Comes to full once as many are open as most allows: the flow's openFixes setting, or else the document's most. A valve, so a bad diagnosis can't queue fix after fix.","in":{"lane":"finding.lane"},"with":{"most":3},"branches":[{"outcome":"full","steps":[{"id":"heldBack","path":"steps[1].steps[1].on.fix.steps[0].on.full.steps[0]","kind":"use","block":"triage.file","about":"Writes the finding as an issue labelled triage, and the labels the document names by what they mean (ship, needsHuman), with the finding's title and body, then its note quoted, then the runs it names (file-issue). Its body carries the runs and the verdict it was written with in hidden markers (chernabog-triage-runs, chernabog-triage-verdict); written with another verdict than the diagnosis gave, it says which. Tokens are redacted from the title and body once more. An issue labelled triage that already names one of its runs is taken as written, so a repeat writes nothing twice. Its output is the issue and a summary.","in":{"finding":"finding","lane":"finding.lane"},"with":{"verdict":"person","labels":["needsHuman"],"note":"Written for a person instead of queued for an agent: as many fixes as triage queues at once are still open, so a bad diagnosis can't snowball. Add auto:ship and take auto:needs-human off to queue it."},"branches":[],"failure":{"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}},{"id":"steps[1].steps[1].on.fix.steps[0].on.full.steps[1]","path":"steps[1].steps[1].on.fix.steps[0].on.full.steps[1]","kind":"end","end":"done","summary":"heldBack.summary"}]}],"failure":{"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}},{"id":"queued","path":"steps[1].steps[1].on.fix.steps[1]","kind":"use","block":"triage.file","about":"Writes the finding as an issue labelled triage, and the labels the document names by what they mean (ship, needsHuman), with the finding's title and body, then its note quoted, then the runs it names (file-issue). Its body carries the runs and the verdict it was written with in hidden markers (chernabog-triage-runs, chernabog-triage-verdict); written with another verdict than the diagnosis gave, it says which. Tokens are redacted from the title and body once more. An issue labelled triage that already names one of its runs is taken as written, so a repeat writes nothing twice. Its output is the issue and a summary.","in":{"finding":"finding","lane":"finding.lane"},"with":{"verdict":"fix","labels":["ship"]},"branches":[],"failure":{"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}},{"id":"steps[1].steps[1].on.fix.steps[2]","path":"steps[1].steps[1].on.fix.steps[2]","kind":"end","end":"done","summary":"queued.summary"}]},{"outcome":"person","steps":[{"id":"forPerson","path":"steps[1].steps[1].on.person.steps[0]","kind":"use","block":"triage.file","about":"Writes the finding as an issue labelled triage, and the labels the document names by what they mean (ship, needsHuman), with the finding's title and body, then its note quoted, then the runs it names (file-issue). Its body carries the runs and the verdict it was written with in hidden markers (chernabog-triage-runs, chernabog-triage-verdict); written with another verdict than the diagnosis gave, it says which. Tokens are redacted from the title and body once more. An issue labelled triage that already names one of its runs is taken as written, so a repeat writes nothing twice. Its output is the issue and a summary.","in":{"finding":"finding","lane":"finding.lane"},"with":{"verdict":"person","labels":["needsHuman"]},"branches":[],"failure":{"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}},{"id":"steps[1].steps[1].on.person.steps[1]","path":"steps[1].steps[1].on.person.steps[1]","kind":"end","end":"done","summary":"forPerson.summary"}]},{"outcome":"intended","steps":[{"id":"explained","path":"steps[1].steps[1].on.intended.steps[0]","kind":"use","block":"triage.file","about":"Writes the finding as an issue labelled triage, and the labels the document names by what they mean (ship, needsHuman), with the finding's title and body, then its note quoted, then the runs it names (file-issue). Its body carries the runs and the verdict it was written with in hidden markers (chernabog-triage-runs, chernabog-triage-verdict); written with another verdict than the diagnosis gave, it says which. Tokens are redacted from the title and body once more. An issue labelled triage that already names one of its runs is taken as written, so a repeat writes nothing twice. Its output is the issue and a summary.","in":{"finding":"finding","lane":"finding.lane"},"with":{"verdict":"intended","labels":[]},"branches":[],"failure":{"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}},{"id":"notPlanned","path":"steps[1].steps[1].on.intended.steps[1]","kind":"use","block":"issue.close","about":"Closes the issue for the reason the document gives: completed, not_planned or duplicate, which falls back to not_planned where GitHub has no such reason (close-issue-<n>). Closing a closed issue changes nothing.","in":{"issue":"explained.number","lane":"finding.lane"},"with":{"reason":"not_planned"},"branches":[],"failure":{"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}},{"id":"steps[1].steps[1].on.intended.steps[2]","path":"steps[1].steps[1].on.intended.steps[2]","kind":"end","end":"done","summary":"explained.summary"}]},{"outcome":"known","as":"known","steps":[{"id":"evidence","path":"steps[1].steps[1].on.known.steps[0]","kind":"use","block":"triage.addEvidence","about":"Comments the finding's evidence, its body and the runs it names, on the open issue that already has its cause (evidence). Tokens are redacted once more.","in":{"finding":"finding","issue":"known.existing","lane":"finding.lane"},"with":{},"branches":[],"failure":{"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}},{"id":"duplicate","path":"steps[1].steps[1].on.known.steps[1]","kind":"use","block":"triage.file","about":"Writes the finding as an issue labelled triage, and the labels the document names by what they mean (ship, needsHuman), with the finding's title and body, then its note quoted, then the runs it names (file-issue). Its body carries the runs and the verdict it was written with in hidden markers (chernabog-triage-runs, chernabog-triage-verdict); written with another verdict than the diagnosis gave, it says which. Tokens are redacted from the title and body once more. An issue labelled triage that already names one of its runs is taken as written, so a repeat writes nothing twice. Its output is the issue and a summary.","in":{"finding":"finding","lane":"finding.lane"},"with":{"verdict":"known","labels":[]},"branches":[],"failure":{"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}},{"id":"closed","path":"steps[1].steps[1].on.known.steps[2]","kind":"use","block":"issue.close","about":"Closes the issue for the reason the document gives: completed, not_planned or duplicate, which falls back to not_planned where GitHub has no such reason (close-issue-<n>). Closing a closed issue changes nothing.","in":{"issue":"duplicate.number","lane":"finding.lane"},"with":{"reason":"duplicate"},"branches":[],"failure":{"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}},{"id":"steps[1].steps[1].on.known.steps[3]","path":"steps[1].steps[1].on.known.steps[3]","kind":"end","end":"done","summary":"duplicate.summary"}]},{"outcome":"known-unnamed","steps":[{"id":"unnamed","path":"steps[1].steps[1].on.known-unnamed.steps[0]","kind":"use","block":"triage.file","about":"Writes the finding as an issue labelled triage, and the labels the document names by what they mean (ship, needsHuman), with the finding's title and body, then its note quoted, then the runs it names (file-issue). Its body carries the runs and the verdict it was written with in hidden markers (chernabog-triage-runs, chernabog-triage-verdict); written with another verdict than the diagnosis gave, it says which. Tokens are redacted from the title and body once more. An issue labelled triage that already names one of its runs is taken as written, so a repeat writes nothing twice. Its output is the issue and a summary.","in":{"finding":"finding","lane":"finding.lane"},"with":{"verdict":"person","labels":["needsHuman"],"note":"Written for a person: the diagnosis said known but named no open issue that has the cause."},"branches":[],"failure":{"NeedsHuman":"told","Skip":"skip","StepFailed":"fail"}},{"id":"steps[1].steps[1].on.known-unnamed.steps[1]","path":"steps[1].steps[1].on.known-unnamed.steps[1]","kind":"end","end":"done","summary":"unnamed.summary"}]}],"failure":{}}]},{"id":"report","path":"steps[2]","kind":"use","block":"triage.written","about":"Says what a triage run wrote, from what each finding's lane ended saying, for end's summary. It runs no step.","in":{"lanes":"written","diagnosis":"diagnosis.summary"},"with":{},"branches":[],"failure":{}},{"id":"steps[3]","path":"steps[3]","kind":"end","end":"done","summary":"report"}]};
+}

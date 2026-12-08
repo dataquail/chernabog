@@ -88,6 +88,14 @@
         "description": "Watches CI on the merge commit of the persona's merged pull request, and files an auto:eligible follow-up issue when it goes red",
         "document": "documents/post-merge.yaml",
         "docs": "https://dataquail.github.io/chernabog/recipes/post-merge/"
+      },
+      "triage": {
+        "description": "Diagnoses the repo's runs that ended badly on this machine, and writes an issue per root cause: queued for implement, for a person, or closed as intended or known",
+        "document": "documents/triage.yaml",
+        "prompts": [
+          "prompts/triage.md"
+        ],
+        "docs": "https://dataquail.github.io/chernabog/recipes/triage/"
       }
     },
     "molecules": {

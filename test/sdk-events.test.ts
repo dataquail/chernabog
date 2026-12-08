@@ -108,6 +108,7 @@ describe("the catalogue's events", () => {
       ],
       "review.requestedAgain": ["pull_request: review_requested"],
       "review.waitingElsewhere": [],
+      "runs.endedBadly": [],
     });
   });
 

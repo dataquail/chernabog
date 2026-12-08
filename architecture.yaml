@@ -1776,7 +1776,8 @@ tree:
         # feature file with (docs/adr/0022-behavior-specs-in-gherkin.md).
         - "@cucumber/gherkin"
         - "@cucumber/messages"
-      allow: [
+      allow:
+        [
           "node:**",
           "@/**",
           "~/core/**",
@@ -1784,9 +1785,6 @@ tree:
           "~/recipes/package.json",
           "test/**",
           "scripts/**",
-          # This repo's own hand-written flows, such as triage, which their
-          # tests run over the SDK fakes.
-          ".chernabog/flows/*.ts",
         ]
     children:
       # The acceptance tier: its tests, and the harnesses they share — the sandbox they drive the
