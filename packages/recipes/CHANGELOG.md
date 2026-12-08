@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/dataquail/chernabog/compare/recipes-v0.9.0...recipes-v0.10.0) (2026-12-08)
+
+
+### Features
+
+* a triage organism that diagnoses failed runs and routes each root cause ([#897](https://github.com/dataquail/chernabog/issues/897)) ([de4cbac](https://github.com/dataquail/chernabog/commit/de4cbac9a2d1e42565f560771305cf8eaa37bc8d))
+
 ## [0.9.0](https://github.com/dataquail/chernabog/compare/recipes-v0.8.0...recipes-v0.9.0) (2026-12-07)
 
 
