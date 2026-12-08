@@ -46,6 +46,10 @@
         "from": "@chernabog/recipes/review",
         "version": "0.9.0"
       },
+      "documents/triage.yaml": {
+        "from": "@chernabog/recipes/triage",
+        "version": "0.10.0"
+      },
       "prompts/implement.md": {
         "from": "@chernabog/recipes/implement",
         "version": "0.9.0"
@@ -61,6 +65,10 @@
       "prompts/review.md": {
         "from": "@chernabog/recipes/review",
         "version": "0.9.0"
+      },
+      "prompts/triage.md": {
+        "from": "@chernabog/recipes/triage",
+        "version": "0.10.0"
       }
     }
   }

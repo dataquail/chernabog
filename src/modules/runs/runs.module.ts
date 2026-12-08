@@ -120,7 +120,7 @@ export const RunsModule = {
         Layer.provide(Exec.layer),
       ),
       RunSpokesClientLive(Option.fromUndefinedOr(registry.spokes)),
-    ).pipe(Layer.provide(RunsRepositoryLive)),
+    ).pipe(Layer.provide(Layer.mergeAll(RunsRepositoryLive, RunLogsClientLive))),
 
   // The unit of work the runs' commands declare, for a test that drives their
   // handlers itself beside the module (test/sdk-fakes.ts's StateAt): the same

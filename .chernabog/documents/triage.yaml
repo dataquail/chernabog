@@ -1,0 +1,150 @@
+# The triage organism (ADR 25): what a team tunes. It diagnoses this
+# machine's runs of the repo that ended badly (failed, needs-human or
+# interrupted) in the last two days, and routes each root cause so it gets
+# fixed. One agent session reads every such run at once, in a read-only
+# checkout of the base branch, so a cause several runs share is one finding.
+# Each finding becomes an issue labelled triage that names its runs in a
+# hidden marker, so no run is triaged twice:
+#
+# - fix: a flaw an agent can fix, queued with auto:ship for implement,
+#   whose fix starts from a test that reproduces the failure (the prompt
+#   asks the agent to say so in the issue);
+# - person: the environment or the setup, or a decision a person makes,
+#   labelled auto:needs-human;
+# - intended: the run ended as its flow means, written and closed as not
+#   planned, so a person can check the reasoning;
+# - known: an open issue already has the cause; the runs' evidence goes on
+#   it as a comment, and the triage issue is written and closed as a
+#   duplicate.
+#
+# Three valves keep a bad diagnosis from feeding itself: a run that worked
+# on triage's own issue or pull request, a known cause with no issue named,
+# and a fix past the most fixes open at once are each written for a person.
+#
+# Only the daemon's triggers can read how the repo's runs ended, so a run
+# gets the runs, with the end of each log, in its work item. It is a recipe:
+# a repo copies it into .chernabog/documents/ and compiles it.
+flow: triage
+subject: ended-runs
+gate: usage
+concurrency: 1
+schedule: "7,37 * * * *"
+trigger:
+  - use: runs.endedBadly
+    with:
+      endings: [failed, needs-human, interrupted]
+      within: 2 days
+      most: 10
+      logLines: 120
+      # Its own runs, so it never triages itself.
+      except: [triage]
+# What each error the steps raise means for this flow (ADR 25, decision 2):
+# a failed write fails the run, whose runs the next one triages again.
+failure: { NeedsHuman: told, Skip: skip, StepFailed: fail }
+steps:
+  - id: diagnosis
+    use: triage.diagnose
+    in: { runs: trigger.runs }
+  # Each root cause in turn, one at a time, so a fix one writes counts
+  # toward the open fixes of the next.
+  - id: written
+    forEach: diagnosis.findings
+    as: finding
+    scope: triage.finding
+    atOnce: 1
+    steps:
+      - id: own
+        use: triage.ownWork
+        in: { finding: finding, lane: finding.lane }
+        on:
+          own:
+            steps:
+              - id: ownFiled
+                use: triage.file
+                in: { finding: finding, lane: finding.lane }
+                with:
+                  verdict: person
+                  labels: [needsHuman]
+                  note: "Written for a person: a run here worked on triage's own issue or pull request, so a fix triage asked for failed."
+              - end: done
+                summary: ownFiled.summary
+      - id: verdict
+        use: triage.verdict
+        in: { finding: finding }
+        on:
+          fix:
+            steps:
+              - id: fixes
+                use: triage.openFixes
+                in: { lane: finding.lane }
+                with: { most: 3 }
+                on:
+                  full:
+                    steps:
+                      - id: heldBack
+                        use: triage.file
+                        in: { finding: finding, lane: finding.lane }
+                        with:
+                          verdict: person
+                          labels: [needsHuman]
+                          note: "Written for a person instead of queued for an agent: as many fixes as triage queues at once are still open, so a bad diagnosis can't snowball. Add auto:ship and take auto:needs-human off to queue it."
+                      - end: done
+                        summary: heldBack.summary
+              - id: queued
+                use: triage.file
+                in: { finding: finding, lane: finding.lane }
+                with: { verdict: fix, labels: [ship] }
+              - end: done
+                summary: queued.summary
+          person:
+            steps:
+              - id: forPerson
+                use: triage.file
+                in: { finding: finding, lane: finding.lane }
+                with: { verdict: person, labels: [needsHuman] }
+              - end: done
+                summary: forPerson.summary
+          intended:
+            steps:
+              - id: explained
+                use: triage.file
+                in: { finding: finding, lane: finding.lane }
+                with: { verdict: intended, labels: [] }
+              - id: notPlanned
+                use: issue.close
+                in: { issue: explained.number, lane: finding.lane }
+                with: { reason: not_planned }
+              - end: done
+                summary: explained.summary
+          known:
+            as: known
+            steps:
+              - id: evidence
+                use: triage.addEvidence
+                in: { finding: finding, issue: known.existing, lane: finding.lane }
+              - id: duplicate
+                use: triage.file
+                in: { finding: finding, lane: finding.lane }
+                with: { verdict: known, labels: [] }
+              - id: closed
+                use: issue.close
+                in: { issue: duplicate.number, lane: finding.lane }
+                with: { reason: duplicate }
+              - end: done
+                summary: duplicate.summary
+          known-unnamed:
+            steps:
+              - id: unnamed
+                use: triage.file
+                in: { finding: finding, lane: finding.lane }
+                with:
+                  verdict: person
+                  labels: [needsHuman]
+                  note: "Written for a person: the diagnosis said known but named no open issue that has the cause."
+              - end: done
+                summary: unnamed.summary
+  - id: report
+    use: triage.written
+    in: { lanes: written, diagnosis: diagnosis.summary }
+  - end: done
+    summary: report

@@ -706,7 +706,7 @@ describe("Compose.check", () => {
     ]);
 
     expect(messages({ ...implement, subject: "release" })).toEqual([
-      "must be one of changes-asked, conflict, epic, issue, merged, spec, pull-request",
+      "must be one of changes-asked, conflict, ended-runs, epic, issue, merged, spec, pull-request",
     ]);
   });
 
@@ -1852,7 +1852,44 @@ describe("a document with a loop and lanes", () => {
       }),
     };
 
-    expect(messages(unknownScope)).toEqual(["must be one of epic.task"]);
+    expect(messages(unknownScope)).toEqual(["must be one of epic.task, triage.finding"]);
+  });
+
+  test("runs lanes as many at once as a whole number says, one or more", () => {
+    const atOnce = (value: number) => ({
+      ...epic,
+      steps: everywhere(epic.steps, (step) => {
+        if (Compose.isForEach(step)) {
+          return { ...step, atOnce: value };
+        }
+
+        return step;
+      }),
+    });
+
+    expect(messages(atOnce(1))).toEqual([]);
+    expect(Result.getOrElse(Compose.generate(atOnce(1)), () => "")).toContain("{ concurrency: 1 }");
+    expect(messages(atOnce(0))).toEqual(["must be 1 or more, or name a number output"]);
+  });
+
+  test("schedules a flow by cron, but not one a person starts", () => {
+    expect(messages({ ...implement, schedule: "7,37 * * * *" })).toEqual([]);
+    expect(
+      Result.getOrElse(Compose.generate({ ...implement, schedule: "7,37 * * * *" }), () => ""),
+    ).toContain('  schedule: "7,37 * * * *",');
+    expect(messages({ ...implement, schedule: "every half hour" })).toEqual([
+      'every half hour isn\'t a cron expression, such as "7,37 * * * *"',
+    ]);
+    expect(
+      messages({
+        flow: "x",
+        subject: "issue",
+        start: true,
+        schedule: "7 * * * *",
+        trigger: [],
+        steps: [{ end: "done" }],
+      }),
+    ).toContain("a flow a person starts runs when they start it, on no schedule");
   });
 
   const rejected = (name: string, doc: Doc, says: string) => {

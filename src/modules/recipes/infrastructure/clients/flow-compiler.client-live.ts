@@ -18,11 +18,13 @@ import YAML from "yaml";
 import { RecipePackageManifest } from "../../../../kernel/recipe-package.value-object.ts";
 import { HostEnvironment } from "../../../../platform/environment.ts";
 import { Exec } from "../../../../platform/exec.ts";
+import { useCheckoutPackages } from "../../../../platform/flow-deps.ts";
 import {
   type CompiledOrganism,
   type DocumentCompiler,
   type FlowIssue,
   flowNames,
+  LoadError,
   loadRepoSdk,
   loadStage,
   type MoleculeScope,
@@ -42,6 +44,18 @@ import { RecipeFilesFailed } from "../../domain/recipe/recipe.errors.ts";
 import { aliasesIn, decodeRepoManifest } from "../../domain/recipe/repo-manifest.value-object.ts";
 
 const DOCUMENT = /^(.+)\.ya?ml$/;
+
+// The SDK the checkout at `root` runs its flows with: the one it pins, or its
+// own tree's where .chernabog/package.json takes it from there
+// (chernabog.fromRepo), put in place of the pinned one as a snapshot puts it,
+// so the type check reads the same SDK too.
+const repoSdk = (root: string) =>
+  useCheckoutPackages(root).pipe(
+    Effect.mapError(
+      (error) => new LoadError({ path: `${root}/.chernabog`, message: error.message }),
+    ),
+    Effect.andThen(loadRepoSdk(`${root}/.chernabog`)),
+  );
 
 const documentsOf = (root: string) => `${root}/.chernabog/documents`;
 
@@ -584,7 +598,10 @@ export const FlowCompilerClientLive = Layer.effect(
           return Option.none<ReadonlyArray<PhaseGap>>();
         }
 
-        const loaded = yield* loadRepoSdk(`${root}/.chernabog`).pipe(Effect.option);
+        const loaded = yield* repoSdk(root).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.option,
+        );
 
         const across = Option.flatMap(loaded, (compose) =>
           Option.fromUndefinedOr(compose.phaseGaps),
@@ -689,7 +706,7 @@ export const FlowCompilerClientLive = Layer.effect(
           return onlyProblems([problemAt("", "holds something that isn't plain data")]);
         }
 
-        const compose = yield* loadRepoSdk(`${root}/.chernabog`);
+        const compose = yield* repoSdk(root).pipe(Effect.provideService(FileSystem.FileSystem, fs));
         const read = compose.read(contents.value);
 
         if (Result.isFailure(read)) {
@@ -877,7 +894,7 @@ export const FlowCompilerClientLive = Layer.effect(
     const aliasesReached = (root: string) =>
       Effect.gen(function* () {
         const flows = yield* documents(root);
-        const compose = yield* loadRepoSdk(`${root}/.chernabog`);
+        const compose = yield* repoSdk(root).pipe(Effect.provideService(FileSystem.FileSystem, fs));
 
         const reach = Option.flatMap(compose.molecules, (compiler) =>
           Option.fromUndefinedOr(compiler.aliasesReached),
@@ -962,7 +979,9 @@ export const FlowCompilerClientLive = Layer.effect(
     return FlowCompilerClient.of({
       catalogue: (root) =>
         Effect.gen(function* () {
-          const compose = yield* loadRepoSdk(`${root}/.chernabog`);
+          const compose = yield* repoSdk(root).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+          );
 
           return compose.describe(yield* effectStages(root));
         }).pipe(Effect.mapError(failed)),

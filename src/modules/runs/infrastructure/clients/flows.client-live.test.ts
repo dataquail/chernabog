@@ -1,9 +1,11 @@
 import {
   Claims,
   defineFlow,
+  type EndedRun,
   gone,
   Markers,
   Run,
+  RunHistory,
   RunLog,
   Settings,
   Skip,
@@ -21,9 +23,12 @@ import { effect } from "../../../../../test/effect-test.ts";
 import { item, makeFake, repo, repoAs, settings } from "../../../../../test/sdk-fakes.ts";
 import { RunId } from "../../../../kernel/run-id.id.ts";
 import { FlowsClient } from "../../domain/ports/clients/flows.client.ts";
+import { RunRoot } from "../../domain/run/run.root.ts";
+import { type RunStatus } from "../../domain/run/run-status.value-object.ts";
 import { RunsRepositoryFake } from "../repositories/runs.repository-fake.ts";
 import { flowHandle } from "../runtime/engine.ts";
 import { FlowsClientLive } from "./flows.client-live.ts";
+import { RunLogsClientFake } from "./run-logs.client-fake.ts";
 
 const finding = defineFlow({
   trigger: Effect.succeed([item("pr-1")]),
@@ -122,6 +127,104 @@ const leasing = defineFlow({
   workflow: () => Effect.void,
 });
 
+const quietLog = Layer.succeed(
+  RunLog,
+  RunLog.of({
+    log: () => Effect.void,
+    step: () => Effect.void,
+    stepDone: () => Effect.void,
+    stepFinished: () => Effect.void,
+  }),
+);
+
+// What a trigger read of RunHistory: none without it; else the ended runs
+// since noon and three log tails, of its own repo's run, another repo's and
+// one with no log.
+type Read = Option.Option<{
+  readonly ended: ReadonlyArray<EndedRun>;
+  readonly tails: ReadonlyArray<Option.Option<string>>;
+}>;
+
+let read: Read = Option.none();
+
+const reading = defineFlow({
+  trigger: Effect.gen(function* () {
+    const history = yield* Effect.serviceOption(RunHistory);
+
+    read = yield* Option.match(history, {
+      onNone: () => Effect.succeedNone,
+      onSome: (found) =>
+        Effect.asSome(
+          Effect.all({
+            ended: found.ended("2026-12-08T12:00:00.000Z"),
+            tails: Effect.forEach(["failed-late", "elsewhere", "no-log"], (runId) =>
+              found.logTail(runId, 2),
+            ),
+          }),
+        ),
+    });
+
+    return [];
+  }),
+  workflow: () => Effect.void,
+});
+
+const ran = (id: string, status: RunStatus, finishedAt: Option.Option<string>, repoName = "demo") =>
+  RunRoot.make({
+    id: RunId.make(id),
+    coreVersion: "1.2.0",
+    repo: repoName,
+    persona: Option.some("bob"),
+    flow: "implement",
+    itemKey: `issue-${id}`,
+    itemTitle: Option.some(`Issue ${id}`),
+    itemUrl: Option.none(),
+    item: Option.none(),
+    executionId: Option.none(),
+    status,
+    currentStep: Option.none(),
+    summary: Option.some(`${status} at the gate`),
+    startedAt: "2026-12-08T09:00:00.000Z",
+    finishedAt,
+  });
+
+const history = [
+  ran("failed-early", "failed", Option.some("2026-12-08T11:59:59.000Z")),
+  ran("failed-late", "failed", Option.some("2026-12-08T14:00:00.000Z")),
+  ran("done-noon", "done", Option.some("2026-12-08T12:00:00.000Z")),
+  ran("running", "running", Option.none()),
+  ran("elsewhere", "failed", Option.some("2026-12-08T13:00:00.000Z"), "other"),
+];
+
+// Built at runtime, so no scanner takes this file for a leak.
+const token = `ghp_${"a1".repeat(18)}`;
+
+const logs = RunLogsClientFake({
+  "failed-late": [
+    "2026-12-08T13:59:00.000Z\tlocal-gate\tstep: local-gate",
+    `2026-12-08T13:59:01.000Z\tlocal-gate\t@{"id":"gate"}\tGH_TOKEN=${token} bun run test`,
+    "2026-12-08T13:59:02.000Z\tlocal-gate\tgate failed: 3 tests failed",
+    "",
+  ].join("\n"),
+  elsewhere: "2026-12-08T13:00:00.000Z\t\tanother repo's secret work\n",
+});
+
+// The registry a hub builds, which gives triggers RunHistory, or any other root's.
+const historyFlows = (hub: boolean) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const services = yield* Layer.build(
+        Layer.mergeAll(makeFake("approve").services, quietLog, BunServices.layer),
+      );
+
+      return FlowsClientLive({
+        handles: [flowHandle(repo, "reading", reading)],
+        services: () => Option.some(Effect.succeed(services)),
+        runHistory: hub,
+      });
+    }),
+  ).pipe(Layer.provide(Layer.mergeAll(RunsRepositoryFake(history), logs)));
+
 // The team shares a queue; bob's machine config gives queueing his own.
 const [bob] = repoAs(settings, [Option.some("bob")]).personas;
 
@@ -135,16 +238,6 @@ const queues = {
     },
   ],
 } as const;
-
-const quietLog = Layer.succeed(
-  RunLog,
-  RunLog.of({
-    log: () => Effect.void,
-    step: () => Effect.void,
-    stepDone: () => Effect.void,
-    stepFinished: () => Effect.void,
-  }),
-);
 
 // The registry a daemon builds: the flows it loaded, and bob's services.
 const flows = Layer.unwrap(
@@ -169,7 +262,7 @@ const flows = Layer.unwrap(
       { stillValidTimeout: "50 millis" },
     );
   }),
-).pipe(Layer.provide(RunsRepositoryFake([])));
+).pipe(Layer.provide(Layer.mergeAll(RunsRepositoryFake([]), RunLogsClientFake({}))));
 
 const as = (flow: string, persona = Option.some("bob")) => ({ repo: "demo", flow, persona });
 
@@ -347,5 +440,51 @@ describe("FlowsClientLive", () => {
         ),
       ).toEqual(Option.some({ on: "issue-7", state: { status: "released" } }));
     }).pipe(Effect.provide(flows)),
+  );
+
+  effect("gives a hub's trigger its repo's ended runs, newest first, and their logs redacted", () =>
+    Effect.gen(function* () {
+      read = Option.none();
+      yield* (yield* FlowsClient).trigger(as("reading"));
+
+      const found = Option.getOrThrow(read);
+
+      expect(found.ended.map((run) => run.runId)).toEqual(["failed-late", "done-noon"]);
+      expect(found.ended[0]).toEqual({
+        runId: "failed-late",
+        flow: "implement",
+        persona: Option.some("bob"),
+        itemKey: "issue-failed-late",
+        itemTitle: Option.some("Issue failed-late"),
+        itemUrl: Option.none(),
+        status: "failed",
+        summary: Option.some("failed at the gate"),
+        startedAt: "2026-12-08T09:00:00.000Z",
+        finishedAt: "2026-12-08T14:00:00.000Z",
+        coreVersion: Option.some("1.2.0"),
+        configTree: Option.none(),
+      });
+      // The last two lines, as `chernabog logs` prints them, with the token
+      // gone; nothing of another repo's run, nor of a run with no log.
+      expect(found.tails).toEqual([
+        Option.some(
+          [
+            "2026-12-08T13:59:01.000Z GH_TOKEN=[redacted] bun run test",
+            "2026-12-08T13:59:02.000Z gate failed: 3 tests failed",
+          ].join("\n"),
+        ),
+        Option.none(),
+        Option.none(),
+      ]);
+    }).pipe(Effect.provide(historyFlows(true))),
+  );
+
+  effect("gives no other root's trigger RunHistory", () =>
+    Effect.gen(function* () {
+      read = Option.some({ ended: [], tails: [] });
+      yield* (yield* FlowsClient).trigger(as("reading"));
+
+      expect(read).toEqual(Option.none());
+    }).pipe(Effect.provide(historyFlows(false))),
   );
 });

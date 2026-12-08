@@ -219,6 +219,48 @@ describe("FlowCompilerClientLive", () => {
   );
 
   atHome(
+    "compiles by the SDK the repo's own tree holds, when .chernabog/package.json takes it from there",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* checkout({ review: REVIEW_DOCUMENT }, { typescript: false });
+        const installed = `${root}/.chernabog/node_modules/@chernabog/sdk`;
+
+        // What bun installed from npm: an SDK that can't compile documents.
+        yield* fs.remove(installed);
+        yield* fs.makeDirectory(installed);
+        yield* fs.writeFileString(`${installed}/package.json`, '{ "name": "@chernabog/sdk" }');
+        yield* fs.writeFileString(`${installed}/index.ts`, "export const Compose = {};\n");
+
+        // The repo's own SDK, at packages/sdk, with its node_modules.
+        yield* fs.makeDirectory(`${root}/packages`);
+        yield* fs.symlink(
+          yield* path.fromFileUrl(new URL("../../../../../packages/sdk", import.meta.url)),
+          `${root}/packages/sdk`,
+        );
+
+        yield* fs.writeFileString(
+          `${root}/.chernabog/package.json`,
+          printJson({
+            dependencies: { "@chernabog/sdk": "0.16.0" },
+            chernabog: { fromRepo: { "@chernabog/sdk": "packages/sdk" } },
+          }),
+        );
+
+        const compiler = yield* FlowCompilerClient;
+        const compiled = yield* compiler.compile(root, "review", {});
+
+        expect(compiled.problems).toEqual([]);
+        expect(Option.getOrElse(compiled.source, () => "")).toContain("// steps[0]");
+        // The package, not what it installed for itself.
+        expect(yield* fs.exists(`${installed}/src/blocks.ts`)).toBe(true);
+        expect(yield* fs.exists(`${installed}/node_modules`)).toBe(false);
+      }).pipe(Effect.provide(Layer.fresh(FlowCompilerClientLive))),
+    TIMEOUT,
+  );
+
+  atHome(
     "says so when there is no TypeScript to check the wires with",
     () =>
       Effect.gen(function* () {

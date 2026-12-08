@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -1368,6 +1369,49 @@ describe("path rules and prompts", () => {
     expect(globToRegExp(".github/").test(".github/CODEOWNERS")).toBe(true);
     expect(globToRegExp("*.md").test("docs/a.md")).toBe(false);
   });
+
+  effect(
+    "this repo's humanOnlyPaths keep its .chernabog/ config a person's, and its recipes an agent's",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const file = yield* path.fromFileUrl(new URL("../.chernabog/config.yaml", import.meta.url));
+
+        const config = yield* Schema.decodeUnknownEffect(
+          Schema.Struct({ humanOnlyPaths: Schema.Array(Schema.String) }),
+        )(YAML.parse(yield* fs.readFileString(file)));
+
+        const personal = [
+          ".chernabog/config.yaml",
+          ".chernabog/package.json",
+          ".chernabog/bun.lock",
+          ".chernabog/tsconfig.json",
+          ".chernabog/config.schema.json",
+          ".chernabog/rehearsal.schema.json",
+          ".chernabog/sandbox/Dockerfile",
+          ".chernabog/stages/gate.ts",
+          ".chernabog/flows/security.ts",
+          ".chernabog/flows/triage.ts",
+          ".chernabog/prompts/security.md",
+          ".chernabog/prompts/triage.md",
+          ".github/workflows/ci.yml",
+          "release-please-config.json",
+        ];
+
+        const agents = [
+          ".chernabog/documents/implement.yaml",
+          ".chernabog/molecules/change.check.yaml",
+          ".chernabog/prompts/implement.md",
+          ".chernabog/flows/implement.ts",
+          ".chernabog/flows/molecules/@chernabog+recipes+change.check@0.ts",
+          "packages/recipes/documents/implement.yaml",
+          "packages/sdk/src/implement.ts",
+        ];
+
+        expect(pathsMatching([...personal, ...agents], config.humanOnlyPaths)).toEqual(personal);
+      }),
+  );
 
   test("prompt placeholders fill with values, and lists render as bullets", () => {
     expect(

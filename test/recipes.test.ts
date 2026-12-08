@@ -225,7 +225,7 @@ describe("installing recipes", () => {
     Effect.gen(function* () {
       const found = yield* Effect.flip(bake(yield* checkout, "implement", "ship"));
       expect(found.message).toBe(
-        "no recipe named ship (there are: implement, review, land, re-review, address-review, resolve-conflicts, plan, epic, human-initiated, post-merge)",
+        "no recipe named ship (there are: implement, review, land, re-review, address-review, resolve-conflicts, plan, epic, human-initiated, post-merge, triage)",
       );
     }),
   );
@@ -277,6 +277,7 @@ describe("choosing recipes", () => {
           "epic",
           "human-initiated",
           "post-merge",
+          "triage",
         ]);
         expect(offered.some((choice) => choice.selected === true)).toBe(false);
         expect(offered[7]?.description).toContain(

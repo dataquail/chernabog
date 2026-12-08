@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 
 import { printJson } from "@chernabog/core";
 import * as Arr from "effect/Array";
+import * as Cron from "effect/Cron";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
@@ -159,7 +160,8 @@ export type ForEachStep = {
   readonly forEach: string;
   readonly as: string;
   readonly scope: string;
-  readonly atOnce: string;
+  // How many lanes run at once: a number output, or a whole number.
+  readonly atOnce: string | number;
   readonly failureContext?: { readonly [field: string]: ReadonlyArray<string> };
   readonly failure?: FailureSaid;
   readonly steps: ReadonlyArray<Step>;
@@ -247,7 +249,7 @@ const Step: Schema.Codec<Step> = Schema.Union([
     forEach: Schema.String,
     as: Schema.String,
     scope: Schema.String,
-    atOnce: Schema.String,
+    atOnce: Schema.Union([Schema.String, Schema.Int]),
     failureContext: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
     failure: Schema.optionalKey(Failure),
     steps: Steps,
@@ -277,6 +279,9 @@ export const FlowDocument = Schema.Struct({
   subject: Schema.String,
   gate: Schema.optionalKey(Schema.Literal("usage")),
   concurrency: Schema.optionalKey(Schema.Int),
+  // When the daemon asks the trigger for work, as cron, over the repo's
+  // schedule; a persona's own in machine config is over it.
+  schedule: Schema.optionalKey(Schema.String),
   // A flow a person starts, with `chernabog start <issue>`, says so here and
   // has no trigger, which reads as none.
   start: Schema.optionalKey(Schema.Literal(true)),
@@ -1538,7 +1543,12 @@ const checkForEach = (
   at: string,
 ) => {
   checkReference(checking, names, step.forEach, `${at}.forEach`);
-  checkReference(checking, names, step.atOnce, `${at}.atOnce`);
+
+  if (Predicate.isString(step.atOnce)) {
+    checkReference(checking, names, step.atOnce, `${at}.atOnce`);
+  } else if (step.atOnce < 1) {
+    say(checking, `${at}.atOnce`, "must be 1 or more, or name a number output");
+  }
 
   if (!Object.keys(laneScopes).includes(step.scope)) {
     say(checking, `${at}.scope`, `must be one of ${Object.keys(laneScopes).join(", ")}`);
@@ -2680,7 +2690,22 @@ const checkSourceWith = (
   }
 };
 
+// A schedule is cron, and only for a flow whose trigger finds its work.
+const checkSchedule = (checking: Checking, document: FlowDocument) => {
+  for (const schedule of Option.toArray(Option.fromUndefinedOr(document.schedule))) {
+    if (document.start === true) {
+      say(checking, "schedule", "a flow a person starts runs when they start it, on no schedule");
+    }
+
+    if (Result.isFailure(Cron.parse(schedule))) {
+      say(checking, "schedule", `${schedule} isn't a cron expression, such as "7,37 * * * *"`);
+    }
+  }
+};
+
 const checkTrigger = (checking: Checking, document: FlowDocument) => {
+  checkSchedule(checking, document);
+
   if (document.start === true) {
     checkStart(checking, document);
 
@@ -2759,7 +2784,11 @@ const referencesIn = (steps: ReadonlyArray<Step>): ReadonlyArray<string> =>
     }
 
     if (isForEach(step)) {
-      return [step.forEach, step.atOnce, ...referencesIn(step.steps)];
+      return [
+        step.forEach,
+        ...[step.atOnce].filter(Predicate.isString),
+        ...referencesIn(step.steps),
+      ];
     }
 
     if (isRepeat(step)) {
@@ -3715,6 +3744,7 @@ flow: quick-fix                  # the file's name
 subject: issue                   # one of the subjects below: what a run works on
 gate: usage                      # optional: hold runs while the agent's usage is low
 concurrency: 1                   # optional
+schedule: "7,37 * * * *"         # optional: when the daemon looks for its work, as cron; unset, the repo's default
 trigger:                         # the sources below: where its work comes from
   - use: issues.queued
     with: { labels: [eligible] }
@@ -3764,7 +3794,7 @@ A park step (below) ends the run while it waits, and a later run takes the wait 
 
 { park: <phase>, until: { use: <an atom such as ci.settled>, in: { <input>: <carried reference> } }, within: 1 day, carry: [<reference>, ...], resume: <step id>, expired: [...] } ends the run, in an organism, recording <phase> on its item, with the flow and the park and what it carries (ids and scalars, never a worktree). The flow's trigger offers the item again once until says it settled, and a run takes the claim again and starts at resume, a step at or before the one leading to the park in its sequence, one around it, or its repeat's round (carry round then), with no forEach before it, and only what was carried of the steps before it: compile names any read from there on of something not carried. within is a duration, or { setting: <a duration setting of a block the flow uses>, default: <a duration> }, which waits as long as the team sets it, else the default. Past within from the first park on the phase, the run records <phase>-expired and runs expired instead, which must end. One park per phase, a phase of its own that no block parks on; never in a repeat within a repeat; only a flow on ${PARKING_SUBJECTS.join(", ")} parks.
 
-{ id: x, forEach: <list>, as: item, scope: <a lane scope>, atOnce: <number output>, steps: [...] } runs its steps once per item, beside each other; blocks there wire lane.
+{ id: x, forEach: <list>, as: item, scope: <a lane scope>, atOnce: <number output, or a whole number such as 1>, steps: [...] } runs its steps once per item, beside each other, at most atOnce at a time; blocks there wire lane.
 
 A step of the repo's own, for work no block covers, runs from .chernabog/stages/ with stage: in place of use:
   - id: found
@@ -5198,7 +5228,7 @@ const planStep = (
       forEach: step.forEach,
       as: step.as,
       scope: step.scope,
-      atOnce: step.atOnce,
+      atOnce: String(step.atOnce),
       steps: planSteps(step.steps, `${path}.steps`),
     };
   }
@@ -5430,6 +5460,9 @@ const emit = (
     ),
     ...Option.toArray(Option.fromUndefinedOr(document.concurrency)).map(
       (concurrency) => `  concurrency: ${concurrency},`,
+    ),
+    ...Option.toArray(Option.fromUndefinedOr(document.schedule)).map(
+      (schedule) => `  schedule: ${printJson(schedule)},`,
     ),
     ...emitTrigger(document),
     "  // steps",

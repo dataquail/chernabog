@@ -5,7 +5,7 @@ description: Write a flow as YAML from the SDK's blocks, and compile it to an or
 
 A flow document is a flow written as data. Each step names a block, every value it takes names the step that value came from, and it branches only on outcomes the block declares. There are no expressions. It compiles to an ordinary flow file, so the engine, `chernabog rehearse` and your editor treat the result like any other flow.
 
-Flow documents are **experimental**. The format and its blocks may change. Every recipe `@chernabog/recipes` ships is a flow document, an organism over the SDK's atoms and the package's molecules: `implement`, `review`, `re-review`, `address-review`, `resolve-conflicts`, `land`, `post-merge`, `human-initiated`, `plan` and `epic`. [Recipes](/chernabog/recipes/) says how a repo copies one in and compiles it.
+Flow documents are **experimental**. The format and its blocks may change. Every recipe `@chernabog/recipes` ships is a flow document, an organism over the SDK's atoms and the package's molecules: `implement`, `review`, `re-review`, `address-review`, `resolve-conflicts`, `land`, `post-merge`, `human-initiated`, `plan`, `epic` and `triage`. [Recipes](/chernabog/recipes/) says how a repo copies one in and compiles it.
 
 ## A document
 
@@ -111,6 +111,7 @@ steps:
     summary: done
   ```
 
+- `schedule` says, as cron, when the daemon asks the trigger for work, over the repo's `schedule` in `.chernabog/config.yaml`; a persona's own schedule in machine config is over it. Leave it out to use the default. A flow a person starts has none.
 - Using a block adds what it needs to the flow: its settings, labels, doctor checks, and the trigger entries that wake runs parked in it.
 - `failure` says what each error the steps can raise means for the flow. See [What a failure means](#what-a-failure-means).
 - `failureContext` says what a failure going to a person can point them at, when the subject keeps something for it: on `issue`, the pull request a run opened, as `pr: [opened.number]`, the outputs that set it. `chernabog recipes blocks` lists what each subject keeps, after `failureContext keeps`.
@@ -672,7 +673,7 @@ A document with problems gets a warning of its own instead. It's only a warning,
 
 `repeat` runs its steps round after round, with explicit `state`, until a step ends the run or [leaves the loop](#leaving-a-loop). `next` goes to the next round, with what changed of the state. Every way through a round must end the run, leave by an `exit` or go on with `next`, and every way to a `next` must wait or change something: a step that may not run, or lanes that may be none, doesn't count. Some round must end or leave the loop, and every way to a `next` must pass a round limit (below). A block that runs steps in a round must take `round` from the loop, and one in a lane must name its lane, since a run resumes by step names. Otherwise the document is refused.
 
-`forEach` runs its steps once per item, as lanes beside each other. Each lane ends for itself. Blocks that run in a lane must be wired to its `lane`, because a run resumes by its step names.
+`forEach` runs its steps once per item, as lanes beside each other. Each lane ends for itself. Blocks that run in a lane must be wired to its `lane`, because a run resumes by its step names. `atOnce` says how many lanes run at a time: a number an earlier step gives, such as `howMany.value`, or a whole number, such as `1` to run them one after another, as triage does so each root cause sees the fixes the one before it wrote.
 
 ### Waits
 
