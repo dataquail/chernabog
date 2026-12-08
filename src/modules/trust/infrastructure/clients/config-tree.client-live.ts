@@ -5,7 +5,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import { configTree } from "../../../../platform/config-snapshot.ts";
+import {
+  configTree,
+  holdsRepoPackages,
+  inRepoLayout,
+} from "../../../../platform/config-snapshot.ts";
 import { Exec, execOk } from "../../../../platform/exec.ts";
 import { ConfigTreeClient } from "../../domain/ports/clients/config-tree.client.ts";
 import { ConfigTreeUnavailable } from "../../domain/trust-record/trust-record.errors.ts";
@@ -47,6 +51,22 @@ const diffSince = (path: string, previous: string, tree: string) =>
     return diff.stdout;
   });
 
+// The two trees laid out alike: as they are when both hold only .chernabog/
+// or both hold the repo's packages too, else both with .chernabog/ inside, so
+// the first trust of a repo's packages shows them added and .chernabog/ as
+// it changed, not every file moved.
+const alike = (path: string, previous: string, tree: string) =>
+  Effect.gen(function* () {
+    const before = yield* holdsRepoPackages(path, previous);
+    const after = yield* holdsRepoPackages(path, tree);
+
+    if (before === after) {
+      return [previous, tree] as const;
+    }
+
+    return [yield* inRepoLayout(path, previous), yield* inRepoLayout(path, tree)] as const;
+  });
+
 export const ConfigTreeClientLive = Layer.effect(
   ConfigTreeClient,
   Effect.gen(function* () {
@@ -60,7 +80,10 @@ export const ConfigTreeClientLive = Layer.effect(
       changesSince: (path, previous, tree) =>
         Option.match(previous, {
           onNone: () => listFiles(path, tree),
-          onSome: (from) => diffSince(path, from, tree),
+          onSome: (from) =>
+            Effect.flatMap(alike(path, from, tree), ([before, after]) =>
+              diffSince(path, before, after),
+            ),
         }).pipe(Effect.mapError(unavailable), Effect.provideContext(services)),
     });
   }),

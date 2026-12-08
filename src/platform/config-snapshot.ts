@@ -17,7 +17,15 @@ import * as Option from "effect/Option";
 
 import { ConfigError } from "./config-error.ts";
 import { Exec, execOk } from "./exec.ts";
-import { checkCompatibility, checkInstalled, installFlowDependencies } from "./flow-deps.ts";
+import {
+  checkCompatibility,
+  checkInstalled,
+  decodeManifest,
+  installFlowDependencies,
+  type RepoPackage,
+  repoPackages,
+  useRepoPackages,
+} from "./flow-deps.ts";
 import { Home, homePaths } from "./home.ts";
 
 export type Snapshot = { readonly tree: string; readonly configDir: string };
@@ -79,8 +87,89 @@ export const configBranch = (path: string, fetch = true) =>
     return yield* knownDefaultBranch(path);
   });
 
-// The tree hash of .chernabog/ on the config branch: what `trust` approves.
-// `fetch: false` reads what the checkout already has, without asking the remote.
+// The packages .chernabog/package.json at `ref` reads from the repo's own
+// tree (`chernabog.fromRepo`); none without that file or that key.
+const repoPackagesAt = (path: string, ref: string) =>
+  Effect.gen(function* () {
+    const shown = yield* (yield* Exec).run("git", [
+      "-C",
+      path,
+      "show",
+      `${ref}:.chernabog/package.json`,
+    ]);
+
+    if (shown.exitCode !== 0) {
+      return [];
+    }
+
+    return yield* repoPackages(yield* decodeManifest(shown.stdout));
+  });
+
+// A tree holding `.chernabog/` and each of `packages` at their paths, as
+// `ref` has them, written to the checkout's objects. git names it by its
+// content, so the same content is always the same tree.
+const withRepoPackages = (
+  path: string,
+  ref: string,
+  tree: string,
+  packages: ReadonlyArray<RepoPackage>,
+) =>
+  execOk("sh", [
+    "-c",
+    [
+      "set -e",
+      "index=$(mktemp -d); trap 'rm -rf \"$index\"' EXIT",
+      'export GIT_INDEX_FILE="$index/index"',
+      'repo="$1"; shift',
+      'while [ $# -gt 0 ]; do git -C "$repo" read-tree --prefix="$1/" "$2"; shift 2; done',
+      'git -C "$repo" write-tree',
+    ].join("\n"),
+    "sh",
+    path,
+    ".chernabog",
+    tree,
+    ...packages.flatMap((each) => [each.path, `${ref}:${each.path}`]),
+  ]).pipe(Effect.map((output) => output.trim()));
+
+// Whether `tree` is one withRepoPackages made, with .chernabog/ inside it,
+// rather than the tree of .chernabog/ itself.
+export const holdsRepoPackages = (path: string, tree: string) =>
+  Effect.gen(function* () {
+    const result = yield* (yield* Exec).run("git", [
+      "-C",
+      path,
+      "cat-file",
+      "-e",
+      `${tree}:.chernabog`,
+    ]);
+
+    return result.exitCode === 0;
+  });
+
+// `tree` laid out as withRepoPackages lays one out: itself when it holds
+// .chernabog/, else a tree with it as .chernabog/. So a diff between a tree
+// trusted before a repo read packages from its own tree, and one after,
+// shows only what changed.
+export const inRepoLayout = (path: string, tree: string) =>
+  Effect.flatMap(holdsRepoPackages(path, tree), (holds) => {
+    if (holds) {
+      return Effect.succeed(tree);
+    }
+
+    return execOk("sh", [
+      "-c",
+      'printf \'040000 tree %s\\t.chernabog\\n\' "$2" | git -C "$1" mktree',
+      "sh",
+      path,
+      tree,
+    ]).pipe(Effect.map((output) => output.trim()));
+  });
+
+// What `trust` approves, from the config branch: the tree hash of .chernabog/,
+// or, when it reads packages from the repo's own tree (`chernabog.fromRepo`),
+// of a tree holding .chernabog/ and those packages, so a change to one of
+// them is a change to approve. `fetch: false` reads what the checkout already
+// has, without asking the remote.
 export const configTree = (path: string, fetch = true) =>
   Effect.gen(function* () {
     const branch = yield* configBranch(path, fetch);
@@ -102,7 +191,14 @@ export const configTree = (path: string, fetch = true) =>
       ]);
 
       if (result.exitCode === 0) {
-        return result.stdout.trim();
+        const tree = result.stdout.trim();
+        const packages = yield* repoPackagesAt(path, ref);
+
+        if (packages.length === 0) {
+          return tree;
+        }
+
+        return yield* withRepoPackages(path, ref, tree, packages);
       }
     }
 
@@ -110,6 +206,16 @@ export const configTree = (path: string, fetch = true) =>
       message: `${path}: no .chernabog/ on ${branch}, GitHub's default branch; run chernabog init and merge it first`,
     });
   });
+
+// Where a tree is extracted to: a tree with the repo's packages holds
+// .chernabog/ itself, and .chernabog/'s own tree goes inside it.
+const extractionDir = (staging: string, holdsPackages: boolean) => {
+  if (holdsPackages) {
+    return staging;
+  }
+
+  return `${staging}/.chernabog`;
+};
 
 // The snapshot of the .chernabog/ tree `tree` from the checkout at `path`,
 // extracted and installed the first time it's asked for. A run resumes against
@@ -131,6 +237,8 @@ export const snapshotTree = (path: string, tree: string) =>
       });
 
       yield* Effect.gen(function* () {
+        const holds = yield* holdsRepoPackages(path, tree);
+        const extractTo = extractionDir(staging, holds);
         yield* fs.makeDirectory(`${staging}/.chernabog`);
         yield* execOk("sh", [
           "-c",
@@ -138,13 +246,27 @@ export const snapshotTree = (path: string, tree: string) =>
           "sh",
           path,
           tree,
-          `${staging}/.chernabog`,
+          extractTo,
         ]);
+
+        const staged = `${staging}/.chernabog`;
         // Before installing, so a repo this binary can't run says so instead of failing the install.
-        yield* checkCompatibility(`${staging}/.chernabog`);
-        yield* installFlowDependencies(`${staging}/.chernabog`);
+        yield* checkCompatibility(staged);
+        yield* installFlowDependencies(staged);
+
+        const packages = yield* repoPackages(
+          yield* decodeManifest(yield* fs.readFileString(`${staged}/package.json`)),
+        );
+
+        if (packages.length > 0 && !holds) {
+          return yield* new ConfigError({
+            message: `${path}: .chernabog/ reads ${packages.map((each) => each.name).join(", ")} from the repo's own tree (chernabog.fromRepo), but tree ${tree} holds only .chernabog/; this chernabog can't run it`,
+          });
+        }
+
+        yield* useRepoPackages(staging, staged, packages);
         // Once installed: the SDK and the packages its flows import from, as the lockfile pins them.
-        yield* checkInstalled(`${staging}/.chernabog`);
+        yield* checkInstalled(staged);
       }).pipe(
         Effect.onError(() => Effect.ignore(fs.remove(staging, { recursive: true, force: true }))),
       );

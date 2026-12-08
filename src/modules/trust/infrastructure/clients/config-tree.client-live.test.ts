@@ -64,6 +64,22 @@ const cloned = Effect.gen(function* () {
   return { git, origin, path, treeOn, client: yield* ConfigTreeClient };
 }).pipe(Effect.provide(ConfigTreeClientLive));
 
+// A .chernabog/package.json that reads `lib` from packages/lib in the repo.
+const READS_LIB =
+  '{ "private": true, "dependencies": { "lib": "1.0.0" }, "chernabog": { "fromRepo": { "lib": "packages/lib" } } }';
+
+// The checkout, with .chernabog/ reading packages/lib from the repo's tree.
+const readingLib = Effect.gen(function* () {
+  const repo = yield* checkout;
+  yield* repo.fs.makeDirectory(`${repo.path}/packages/lib`, { recursive: true });
+  yield* repo.fs.writeFileString(`${repo.path}/packages/lib/index.ts`, "export const one = 1;\n");
+  yield* repo.fs.writeFileString(`${repo.path}/.chernabog/package.json`, READS_LIB);
+  yield* repo.git("add", ".");
+  yield* repo.git("commit", "--quiet", "-m", "read lib from the repo");
+
+  return repo;
+});
+
 // git runs for real.
 const effect = effectAtHomeWith(Exec.layer.pipe(Layer.provide(BunServices.layer)));
 
@@ -139,6 +155,71 @@ describe("ConfigTreeClientLive", () => {
       expect(refused.message).toBe(
         `${path}: no .chernabog/ on main, GitHub's default branch; run chernabog init and merge it first`,
       );
+    }),
+  );
+
+  effect("covers the packages .chernabog/ reads from the repo's own tree, and only those", () =>
+    Effect.gen(function* () {
+      const { client, fs, git, path } = yield* readingLib;
+      const before = yield* client.treeOf(path);
+
+      expect(before).not.toBe(
+        yield* git("rev-parse", "main:.chernabog").pipe(Effect.map((t) => t.trim())),
+      );
+
+      yield* fs.writeFileString(`${path}/README.md`, "unrelated\n");
+      yield* git("add", ".");
+      yield* git("commit", "--quiet", "-m", "unrelated");
+
+      expect(yield* client.treeOf(path)).toBe(before);
+
+      yield* fs.writeFileString(`${path}/packages/lib/index.ts`, "export const one = 2;\n");
+      yield* git("commit", "--quiet", "-am", "change lib");
+      const after = yield* client.treeOf(path);
+
+      expect(after).not.toBe(before);
+      expect(yield* client.changesSince(path, Option.some(before), after)).toContain(
+        "-export const one = 1;\n+export const one = 2;",
+      );
+    }),
+  );
+
+  effect(
+    "shows a repo's first move to its own packages as what changed, not every file moved",
+    () =>
+      Effect.gen(function* () {
+        const { client, fs, git, path } = yield* checkout;
+        const before = yield* client.treeOf(path);
+        yield* fs.makeDirectory(`${path}/packages/lib`, { recursive: true });
+        yield* fs.writeFileString(`${path}/packages/lib/index.ts`, "export const one = 1;\n");
+        yield* fs.writeFileString(`${path}/.chernabog/package.json`, READS_LIB);
+        yield* git("add", ".");
+        yield* git("commit", "--quiet", "-m", "read lib from the repo");
+
+        const changes = yield* client.changesSince(
+          path,
+          Option.some(before),
+          yield* client.treeOf(path),
+        );
+
+        expect(changes).toContain("packages/lib/index.ts");
+        expect(changes).toContain(".chernabog/package.json");
+        expect(changes).not.toContain("config.yaml");
+      }),
+  );
+
+  effect("refuses a package read from outside the repo", () =>
+    Effect.gen(function* () {
+      const { client, fs, git, path } = yield* checkout;
+      yield* fs.writeFileString(
+        `${path}/.chernabog/package.json`,
+        '{ "dependencies": { "lib": "1.0.0" }, "chernabog": { "fromRepo": { "lib": "../elsewhere" } } }',
+      );
+      yield* git("add", ".");
+      yield* git("commit", "--quiet", "-m", "outside");
+      const refused = yield* Effect.flip(client.treeOf(path));
+
+      expect(refused.message).toContain("../elsewhere isn't a path inside the repo");
     }),
   );
 });

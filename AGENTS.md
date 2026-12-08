@@ -1212,6 +1212,16 @@ docs/adr/0004-core-abi.md has the why.
   as a reviewer would. CI's `published` job loads the oldest and newest SDK
   on npm that claim this core, with their recipes
   (`test/published-compat.test.ts`, `CHERNABOG_PUBLISHED=true`).
+- **A repo can run the packages its own tree holds** (`chernabog.fromRepo` in
+  `.chernabog/package.json`, `{"@chernabog/sdk": "packages/sdk"}`): the
+  snapshot installs from the lockfile as ever, then puts the repo's copy at
+  the same commit in each one's place (`useRepoPackages`), and the tree a
+  person trusts holds `.chernabog/` and those paths (`configTree`, a tree
+  `git write-tree` makes), so a change to one is a change to trust. A
+  package listed there must be in `dependencies` too and have no
+  dependencies of its own. This repo reads its SDK so: a change to
+  `packages/sdk` runs here once it's merged and trusted, with no release.
+  The binary's core must still satisfy its range.
 - **Local state is stamped, backed up and refused.** Machine config's
   `chernabog:` key and `state.db`'s `om_meta` hold the version that last
   migrated them (`src/migrate.ts`, `state-stamp.ts` beside the engine). Any
