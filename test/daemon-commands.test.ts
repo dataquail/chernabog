@@ -212,6 +212,7 @@ describe("POST /commands/:tag", () => {
       const trusted = yield* DaemonTrustCommands.TrustRepoCommand({
         repo: RepoSlug.make("acme/demo"),
         path: "/work/demo",
+        expectedTree: Option.none(),
       });
 
       expect(trusted.trusted).toBe(true);

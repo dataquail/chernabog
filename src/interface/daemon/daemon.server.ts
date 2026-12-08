@@ -87,6 +87,7 @@ import {
   servicesFrom,
   validityDue,
 } from "../../modules/runs/runs.platform.ts";
+import { trustRoutes } from "../../modules/trust/interface/daemon/trust.endpoint-groups.ts";
 import { TrustCommands, TrustQueries } from "../../modules/trust/trust.platform.ts";
 import { IncompatibleConfig } from "../../platform/config-error.ts";
 import { configTree, snapshotConfig } from "../../platform/config-snapshot.ts";
@@ -153,6 +154,7 @@ import { endAsSaid, foldInStateDb, noteInRun } from "./report-fold.server.ts";
 import { subscribeRunEndings } from "./run-endings.event-adapter.ts";
 import { openSessionApi, type SessionApi } from "./session-api.server.ts";
 import { boundRetryAfter, hubSpokes, type Spokes } from "./spokes.server.ts";
+import { untrustedNotices } from "./untrusted-notices.server.ts";
 
 // Exits with this when the config changed, so launchd or systemd starts it again on the new config.
 export const RELOAD_EXIT_CODE = 75;
@@ -1929,6 +1931,10 @@ export const runDaemon = Effect.gen(function* () {
         yield* Effect.forkScoped(pollNotifications(persona));
       }
 
+      // A desktop notification for a repo whose new tree waits on a person's
+      // trust, once per repo and tree.
+      const notifyUntrusted = yield* untrustedNotices;
+
       // Restarts the daemon on a repo's trusted tree, only the first time it does.
       const reloadOn = (repo: RepoState, tree: string) =>
         Effect.gen(function* () {
@@ -1967,6 +1973,8 @@ export const runDaemon = Effect.gen(function* () {
 
           if (trusted) {
             yield* reloadOn(repo, tree.success);
+          } else {
+            yield* notifyUntrusted({ name: repo.name, slug: repo.enrolled.repo }, tree.success);
           }
         }
 
@@ -2493,6 +2501,17 @@ export const runDaemon = Effect.gen(function* () {
           answer(status.pipe(Effect.flatMap(HttpServerResponse.schemaJson(DaemonStatus)))),
         ),
         runsRoutes(answer),
+        // The dashboard's review of an untrusted repo and its Trust button. A
+        // newly trusted tree is logged, then checked at once, as a command
+        // dispatched here is, so the daemon restarts on it when idle.
+        trustRoutes(answer, (outcome) =>
+          log(`${outcome.repo}: trusted ${outcome.tree.slice(0, 8)} from the dashboard`).pipe(
+            Effect.andThen(recheck),
+            Effect.catch((error) =>
+              log(`could not check what trusting changed: ${describeError(error)}`),
+            ),
+          ),
+        ),
         eventsRoute(feed),
         HttpRouter.add(
           "POST",

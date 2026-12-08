@@ -270,6 +270,38 @@ export const RunUsage = Schema.Struct({
 
 export type RunUsage = typeof RunUsage.Type;
 
+// GET /trust/:name: what trusting an enrolled repo's .chernabog/ would
+// approve, as the trust module's ReadPendingTrustQuery answers it: its slug,
+// the tree on its default branch, the tree trusted before (null before a
+// first trust), and what changed between them, the text `chernabog trust`
+// prints (null when that tree is trusted already). The query owns its read
+// model; this is its shape on the wire.
+export const PendingTrust = Schema.Struct({
+  repo: Schema.String,
+  tree: Schema.String,
+  trusted: Maybe,
+  changes: Maybe,
+});
+
+export type PendingTrust = typeof PendingTrust.Type;
+
+// POST /trust/:name: a person trusts the tree they reviewed, which the
+// daemon trusts only while it's still the one on the default branch; a tree
+// since replaced is refused 409 with the tag ConfigTreeMoved, trusting nothing.
+export const TrustRequest = Schema.Struct({ tree: Schema.String });
+
+export type TrustRequest = typeof TrustRequest.Type;
+
+// What trusting did: the tree trusted, and whether it was newly trusted
+// (false when it was trusted already).
+export const TrustGranted = Schema.Struct({
+  repo: Schema.String,
+  tree: Schema.String,
+  trusted: Schema.Boolean,
+});
+
+export type TrustGranted = typeof TrustGranted.Type;
+
 // An agent call of a run recorded what it spent: the dashboard's page of the
 // run loads its usage again.
 export { TokenUsageRecorded };

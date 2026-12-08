@@ -42,8 +42,10 @@ export const daemonCommandTags = allowed.map((command) => command.tag);
 // only this machine's user reaches, dispatches every command above. The
 // dashboard's TCP listener (dashboard.server.ts) dispatches a repo's pause and
 // a persona's settings, and nothing else: enrolling and unenrolling name
-// paths on disk, and trusting grants a repo's code the right to run, so they
-// stay the CLI's and the TUI's.
+// paths on disk, so they stay the CLI's and the TUI's; and trusting grants a
+// repo's code the right to run, so a browser trusts only through the trust
+// module's POST /trust/:name, which trusts no tree but the one the page
+// showed the person (TrustRepoCommand's expectedTree).
 export const DAEMON_COMMAND_LISTENERS = {
   socket: daemonCommandTags,
   tcp: [

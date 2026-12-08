@@ -10,7 +10,10 @@
 // another name), a request that changes something must come from that origin
 // as JSON, and /api/ answers only a browser holding the cookie the token in
 // dashboard.token sets. Of the commands the socket dispatches, a browser may
-// send only the ones DAEMON_COMMAND_LISTENERS.tcp names.
+// send only the ones DAEMON_COMMAND_LISTENERS.tcp names. Trusting a repo's
+// .chernabog/ is not one of them: the page trusts through the trust module's
+// own route, POST /trust/:name, which names the tree the person reviewed and
+// passes the same checks as any change.
 
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";
 import * as Cause from "effect/Cause";
@@ -51,7 +54,9 @@ export const SOCKET_ONLY_ROUTES: ReadonlyArray<RegExp> = [
 
 // The commands a browser may send, each as the socket's router routes it,
 // spelled exactly so (DAEMON_COMMAND_LISTENERS.tcp): a repo's pause and a
-// persona's settings. Enrolling, unenrolling and trusting stay the CLI's.
+// persona's settings. Enrolling and unenrolling stay the CLI's; the page
+// trusts a repo through POST /trust/:name, never /commands/TrustRepoCommand,
+// so it can't trust a tree it didn't show.
 const BROWSER_COMMAND_ROUTES: ReadonlyArray<string> = DAEMON_COMMAND_LISTENERS.tcp.map(
   (tag) => `/commands/${tag}`,
 );

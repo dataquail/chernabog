@@ -1,0 +1,8 @@
+#!/bin/sh
+# Stands in for `notify-send`, which shows a desktop notification on Linux:
+# records its title and message (its last two arguments), a line each call.
+for arg in "$@"; do
+  title="$message"
+  message="$arg"
+done
+printf '%s\t%s\n' "$title" "$message" >> "${FAKE_NOTIFY_LOG:-/dev/null}"

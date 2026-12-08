@@ -42,6 +42,7 @@ import {
 } from "../../modules/runs/runs.platform.ts";
 import { trustEndpoints } from "../../modules/trust/interface/cli/trust.endpoint-groups.ts";
 import { dailyLogWriting } from "../../platform/daily-log.ts";
+import { DesktopNotifier } from "../../platform/desktop-notifier.ts";
 import { HostEnvironment } from "../../platform/environment.ts";
 import { Exec } from "../../platform/exec.ts";
 import { loadFlows } from "../../platform/flow-loader.ts";
@@ -501,11 +502,13 @@ const TelemetryLive = Layer.unwrap(
 );
 
 // The CLI's root, which the daemon runs under too: the shared runtime (every
-// module, the buses over them and the event bus) over the CLI's own services,
-// with one GitHubTokens for the process, so each persona's token is looked up
+// module, the buses over them and the event bus) over the CLI's own services
+// (the desktop notifier is the daemon's), with one GitHubTokens for the process, so each persona's token is looked up
 // once.
 const AppLive = ApplicationLive.pipe(
-  Layer.provideMerge(Layer.mergeAll(GitHubApi.layerFor(IMPLICIT), Asker.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(GitHubApi.layerFor(IMPLICIT), Asker.layer, DesktopNotifier.layer),
+  ),
   Layer.provideMerge(GitHubTokens.layer.pipe(Layer.provide(machineTokenSources))),
   Layer.provideMerge(Layer.mergeAll(Exec.layer, FetchHttpClient.layer)),
   Layer.provideMerge(TelemetryLive),

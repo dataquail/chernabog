@@ -487,6 +487,8 @@ export const openSandbox = (
     FAKE_ORCA_STATE: join(root, "orca"),
     FAKE_ORCA_LOG: join(root, "orca.log"),
     FAKE_OPEN_LOG: join(root, "open.log"),
+    // The desktop notifications the daemon shows, never on the person's own desktop.
+    FAKE_NOTIFY_LOG: join(root, "notify.log"),
     CHERNABOG_USAGE_URL: `${github.url}/api/oauth/usage`,
     ...registryEnv,
   };

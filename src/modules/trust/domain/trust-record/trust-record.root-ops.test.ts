@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 
 import { RepoSlug } from "../../../../kernel/repo-slug.id.ts";
 import { TrustRecordRoot } from "./trust-record.root.ts";
@@ -36,5 +37,31 @@ describe("TrustRecordRootOps.approve", () => {
 
   test("approving the tree already trusted changes nothing", () => {
     expect(TrustRecordRootOps.approve(trusted, repo, "aaaa", at)).toEqual(Option.none());
+  });
+});
+
+describe("TrustRecordRootOps.reviewed", () => {
+  test("passes the tree a person reviewed, or any tree when they named none", () => {
+    expect(TrustRecordRootOps.reviewed(repo, Option.some("bbbb"), "bbbb")).toEqual(
+      Result.succeed("bbbb"),
+    );
+    expect(TrustRecordRootOps.reviewed(repo, Option.none(), "bbbb")).toEqual(
+      Result.succeed("bbbb"),
+    );
+  });
+
+  test("refuses a tree other than the one reviewed, naming both", () => {
+    const refused = Result.flip(
+      TrustRecordRootOps.reviewed(repo, Option.some("aaaa1111aaaa"), "cccc2222cccc"),
+    );
+
+    expect(Result.map(refused, (error) => [error._tag, error.reviewed, error.found])).toEqual(
+      Result.succeed(["ConfigTreeMoved", "aaaa1111aaaa", "cccc2222cccc"]),
+    );
+    expect(Result.map(refused, (error) => error.message)).toEqual(
+      Result.succeed(
+        "dataquail/demo: .chernabog/ on the default branch is cccc2222 now, not the aaaa1111 reviewed; nothing was trusted, review it again",
+      ),
+    );
   });
 });
