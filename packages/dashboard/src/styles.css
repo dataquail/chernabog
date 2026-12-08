@@ -819,6 +819,34 @@ button.danger {
   color: var(--bad);
 }
 
+/* A repo whose .chernabog/ waits on trust: what changed, and the button. */
+.trust-review {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--warn-line);
+  border-radius: 6px;
+  background: var(--warn-bg);
+}
+
+.trust-review h4 {
+  margin: 0 0 6px;
+}
+
+.trust-changes {
+  max-height: 50vh;
+  overflow: auto;
+  margin: 6px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .log {
   max-height: 70vh;
   overflow: auto;

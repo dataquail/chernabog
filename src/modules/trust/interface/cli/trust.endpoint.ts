@@ -34,7 +34,8 @@ export const trustEndpoint = Command.make("trust", { repo: optionalRepo }, ({ re
     const trustedHere: Array<boolean> = [];
 
     for (const target of repos) {
-      const payload = { repo: target.repo, path: target.path };
+      // No tree named: `trust` prints what it trusts as it trusts it.
+      const payload = { repo: target.repo, path: target.path, expectedTree: Option.none<string>() };
 
       // Through the daemon, which reloads on a newly trusted tree; here, with
       // none running, a daemon that starts meanwhile reloads on it.

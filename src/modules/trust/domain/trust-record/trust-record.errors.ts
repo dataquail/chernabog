@@ -9,3 +9,16 @@ export class ConfigTreeUnavailable extends Schema.TaggedError<
 >()("ConfigTreeUnavailable", {
   message: Schema.String,
 }) {}
+
+// The tree a person reviewed is no longer the one on the repo's default
+// branch: something was merged after they read it. Nothing is trusted; they
+// review the tree there now, so no one trusts code they didn't see.
+export class ConfigTreeMoved extends Schema.TaggedError<
+  ConfigTreeMoved,
+  { readonly brand: "ConfigTreeMoved" }
+>()("ConfigTreeMoved", {
+  repo: Schema.String,
+  reviewed: Schema.String,
+  found: Schema.String,
+  message: Schema.String,
+}) {}

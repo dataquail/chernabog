@@ -431,10 +431,27 @@ transitive reach), the coverage floors and the baseline.
   `trust.json` by slug) behind `TrustRecordsRepository`, and git behind
   `ConfigTreeClient`. It is the CQRS worked example (ADR 6): adapters ask
   `TrustQueries` and `TrustCommands`. `TrustRepoCommand` is a security gate,
-  so only the CLI dispatches it; never expose it to an agent-facing adapter
-  such as MCP. It dispatches `RepoTrusted` (`trust-record.events.ts`) once
-  the record is saved. The daemon and `doctor` read trust through
-  `FindTrustedTreeQuery`, `status` through `CheckTrustQuery`.
+  so only a person's own adapters dispatch it: the CLI's `trust`, and the
+  dashboard's Trust button through the trust module's daemon routes
+  (`interface/daemon/`, `GET` and `POST /trust/:name`). Never expose it to an
+  agent-facing adapter such as MCP, the session API, or the TCP list of
+  `/commands/:tag` (`DAEMON_COMMAND_LISTENERS.tcp`). The dashboard is safe
+  because its listener passes `/api/trust/…` on only for a request with the
+  right `Host`, a same-origin JSON body and the cookie that
+  `dashboard.token` (0600, in the home) sets; a sandboxed session mounts
+  neither the home nor the socket, so though Docker Desktop forwards
+  `host.docker.internal` to the host's loopback, it holds no token. And the
+  button can only trust what the page showed: `GET` answers
+  `ReadPendingTrustQuery` (the tree on the default branch and the diff the
+  CLI prints), `POST` sends that tree back as `expectedTree`, and the command
+  refuses with `ConfigTreeMoved`, trusting nothing, if the branch moved since.
+  The CLI names no tree: it prints what it trusts as it trusts it. The command
+  dispatches `RepoTrusted` (`trust-record.events.ts`) once the record is
+  saved. The daemon and `doctor` read trust through `FindTrustedTreeQuery`,
+  `status` through `CheckTrustQuery`. When the daemon notices a new tree
+  that isn't trusted it shows a desktop notification, once per repo and tree
+  (`untrusted-notices.server.ts` over the platform's `DesktopNotifier`:
+  `osascript`, `notify-send`, or nothing), naming the repo, never the diff.
   `ReloadRoot` (`reloaded.json`, by slug, behind `ReloadsRepository`) is the
   tree each repo last restarted the daemon on: the daemon restarts on a
   trusted tree only when `ClaimReloadCommand` says it's the first time, so a

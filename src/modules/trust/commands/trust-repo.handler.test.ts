@@ -15,7 +15,7 @@ import { TrustRecordsRepositoryFake } from "../infrastructure/repositories/trust
 import { trustRepoHandler } from "./trust-repo.handler.ts";
 
 const repo = RepoSlug.make("dataquail/demo");
-const target = { repo, path: "/src/demo" };
+const target = { repo, path: "/src/demo", expectedTree: Option.none<string>() };
 
 const trusting = (tree: string, records: ReadonlyArray<TrustRecordRoot>) =>
   Layer.mergeAll(
@@ -88,6 +88,37 @@ describe("trustRepoHandler", () => {
       ).toEqual(Option.some(record("aaaa")));
       expect(yield* DispatchedEvents).toEqual([]);
     }).pipe(Effect.provide(trusting("aaaa", [record("aaaa")]))),
+  );
+
+  effect("trusts the tree a person reviewed while it's still the one on the default branch", () =>
+    Effect.gen(function* () {
+      const outcome = yield* trustRepoHandler({ ...target, expectedTree: Option.some("bbbb") });
+
+      expect([outcome.tree, outcome.changes, outcome.trusted]).toEqual([
+        "bbbb",
+        Option.some("aaaa..bbbb"),
+        true,
+      ]);
+    }).pipe(Effect.provide(trusting("bbbb", [record("aaaa")]))),
+  );
+
+  effect(
+    "refuses, trusting nothing, once the default branch holds another tree than the one reviewed",
+    () =>
+      Effect.gen(function* () {
+        const refused = yield* Effect.flip(
+          trustRepoHandler({ ...target, expectedTree: Option.some("bbbb") }),
+        );
+
+        expect(refused._tag).toBe("ConfigTreeMoved");
+        expect(refused.message).toBe(
+          "dataquail/demo: .chernabog/ on the default branch is cccc now, not the bbbb reviewed; nothing was trusted, review it again",
+        );
+        expect(
+          yield* (yield* TrustRecordsRepository).findOne(TrustRecordSpecifications.forRepo(repo)),
+        ).toEqual(Option.some(record("aaaa")));
+        expect(yield* DispatchedEvents).toEqual([]);
+      }).pipe(Effect.provide(trusting("cccc", [record("aaaa")]))),
   );
 
   effect("fails, trusting nothing, when the default branch has no .chernabog/", () =>

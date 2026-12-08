@@ -15,7 +15,11 @@ export const trustRepoHandler = Effect.fn("trustRepoHandler")(
   function* (cmd: TrustRepoPayload) {
     const records = yield* TrustRecordsRepository;
     const trees = yield* ConfigTreeClient;
-    const tree = yield* trees.treeOf(cmd.path);
+
+    const tree = yield* Effect.fromResult(
+      TrustRecordRootOps.reviewed(cmd.repo, cmd.expectedTree, yield* trees.treeOf(cmd.path)),
+    );
+
     const record = yield* records.findOne(TrustRecordSpecifications.forRepo(cmd.repo));
     const previous = Option.map(record, (found) => found.tree);
 

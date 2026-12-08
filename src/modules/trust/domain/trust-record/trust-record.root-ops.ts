@@ -1,6 +1,8 @@
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 
 import { type RepoSlug } from "../../../../kernel/repo-slug.id.ts";
+import { ConfigTreeMoved } from "./trust-record.errors.ts";
 import { TrustRecordRoot } from "./trust-record.root.ts";
 
 // Whether a repo's trust record approves this tree of its .chernabog/.
@@ -20,4 +22,24 @@ const approve = (
     (approved) => TrustRecordRoot.make({ repo, tree: approved, at }),
   );
 
-export const TrustRecordRootOps = { trusts, approve } as const;
+// The tree on the default branch, when it's the one a person reviewed. A
+// person who names none (the CLI's `trust`, which prints what it trusts as
+// it trusts it) approves whatever is there.
+const reviewed = (repo: RepoSlug, expected: Option.Option<string>, tree: string) =>
+  Option.match(
+    Option.filter(expected, (seen) => seen !== tree),
+    {
+      onNone: () => Result.succeed(tree),
+      onSome: (seen) =>
+        Result.fail(
+          new ConfigTreeMoved({
+            repo,
+            reviewed: seen,
+            found: tree,
+            message: `${repo}: .chernabog/ on the default branch is ${tree.slice(0, 8)} now, not the ${seen.slice(0, 8)} reviewed; nothing was trusted, review it again`,
+          }),
+        ),
+    },
+  );
+
+export const TrustRecordRootOps = { trusts, approve, reviewed } as const;
