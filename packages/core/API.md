@@ -1582,6 +1582,26 @@ declare const Machine_base: Context.ServiceClass<Machine, "@chernabog/sdk/Machin
 }>;
 export declare class Machine extends Machine_base {
 }
+export type EndedRun = {
+    readonly runId: string;
+    readonly flow: string;
+    readonly persona: Option.Option<string>;
+    readonly itemKey: string;
+    readonly itemTitle: Option.Option<string>;
+    readonly itemUrl: Option.Option<string>;
+    readonly status: string;
+    readonly summary: Option.Option<string>;
+    readonly startedAt: string;
+    readonly finishedAt: string;
+    readonly coreVersion: Option.Option<string>;
+    readonly configTree: Option.Option<string>;
+};
+declare const RunHistory_base: Context.ServiceClass<RunHistory, "@chernabog/sdk/RunHistory", {
+    ended(since: string): Effect.Effect<ReadonlyArray<EndedRun>>;
+    logTail(runId: string, lines: number): Effect.Effect<Option.Option<string>>;
+}>;
+export declare class RunHistory extends RunHistory_base {
+}
 export type StepOutcome = "ok" | "failed";
 declare const RunLog_base: Context.ServiceClass<RunLog, "@chernabog/sdk/RunLog", {
     log(line: string): Effect.Effect<void>;

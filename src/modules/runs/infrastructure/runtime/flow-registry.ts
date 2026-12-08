@@ -28,7 +28,8 @@ import { capturing, type FlowHandle, surfaceSetup } from "./engine.ts";
 // for a persona the repo no longer has. A hub adds the spokes its runs
 // execute in (ADR 23), and the sandboxes its repos' personas resolved (ADR
 // 24), whose runtimes its sweep removes ended runs' containers on; any other
-// process has neither.
+// process has neither. Only a hub's triggers read how this machine's runs
+// ended (core's RunHistory), as `runHistory` says.
 export type FlowRegistry = {
   readonly handles: ReadonlyArray<FlowHandle>;
   readonly services: (
@@ -37,6 +38,7 @@ export type FlowRegistry = {
   ) => Option.Option<Effect.Effect<Context.Context<TriggerServices>, SetupError>>;
   readonly spokes?: RunSpokesClientService;
   readonly sandboxes?: ReadonlyArray<SandboxName>;
+  readonly runHistory?: boolean;
 };
 
 // The registry's handle for a flow, if it loaded it.

@@ -613,6 +613,8 @@ export const runDaemon = Effect.gen(function* () {
 
   const registry: FlowRegistry = {
     handles,
+    // The hub's triggers read how this machine's runs ended (core's RunHistory).
+    runHistory: true,
     sandboxes: repos.flatMap((repo) =>
       Option.toArray(repo.repo).flatMap((loaded) =>
         loaded.personas.map((own) => own.settings.sandbox?.name ?? "none"),

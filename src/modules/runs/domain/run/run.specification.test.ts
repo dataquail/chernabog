@@ -7,7 +7,7 @@ import { RunRoot } from "./run.root.ts";
 import { RunSpecifications } from "./run.specification.ts";
 import { type RunStatus } from "./run-status.value-object.ts";
 
-const run = (id: string, repo: string, status: RunStatus) =>
+const run = (id: string, repo: string, status: RunStatus, finishedAt = Option.none<string>()) =>
   RunRoot.make({
     id: RunId.make(id),
     coreVersion: "0.6.0",
@@ -23,10 +23,14 @@ const run = (id: string, repo: string, status: RunStatus) =>
     currentStep: Option.none(),
     summary: Option.none(),
     startedAt: "2026-10-20T00:00:00Z",
-    finishedAt: Option.none(),
+    finishedAt,
   });
 
-const runs = [run("a", "demo", "running"), run("b", "demo", "done"), run("c", "other", "running")];
+const runs = [
+  run("a", "demo", "running"),
+  run("b", "demo", "done", Option.some("2026-10-20T01:00:00Z")),
+  run("c", "other", "running"),
+];
 
 const ids = (spec: (candidate: RunRoot) => boolean) =>
   runs.flatMap((each) => Option.toArray(Option.liftPredicate(String(each.id), () => spec(each))));
@@ -49,5 +53,10 @@ describe("RunSpecifications", () => {
     expect(RunSpecifications.running.criteria).toEqual(
       Criteria.Eq({ field: "status", value: "running" }),
     );
+  });
+
+  test("ended holds of a run once it has finished", () => {
+    expect(ids(RunSpecifications.ended)).toEqual(["b"]);
+    expect(RunSpecifications.ended.criteria).toEqual(Criteria.IsNotNull({ field: "finishedAt" }));
   });
 });

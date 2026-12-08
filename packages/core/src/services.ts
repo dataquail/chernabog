@@ -1086,6 +1086,39 @@ export class Machine extends Context.Service<
   }
 >()("@chernabog/sdk/Machine") {}
 
+// A run of the repo that ended on this machine, as RunHistory reports it.
+// `status` is how it ended (`failed`, `needs-human`, `interrupted`, …),
+// `summary` what it said of it; `persona` none for the implicit one. Times
+// are ISO.
+export type EndedRun = {
+  readonly runId: string;
+  readonly flow: string;
+  readonly persona: Option.Option<string>;
+  readonly itemKey: string;
+  readonly itemTitle: Option.Option<string>;
+  readonly itemUrl: Option.Option<string>;
+  readonly status: string;
+  readonly summary: Option.Option<string>;
+  readonly startedAt: string;
+  readonly finishedAt: string;
+  readonly coreVersion: Option.Option<string>;
+  readonly configTree: Option.Option<string>;
+};
+
+// What this machine's runs of the repo were, read-only: those that ended at
+// or after `since` (ISO), newest first, and the last `lines` lines of a run's
+// log as `chernabog logs` prints it, with secrets redacted, none for a run
+// with no log here (another repo's, or one pruned). Provided by Chernabog to
+// a hub's triggers only, which read it with Effect.serviceOption: a foreground
+// run, a CI job and a binary from before it provide none.
+export class RunHistory extends Context.Service<
+  RunHistory,
+  {
+    ended(since: string): Effect.Effect<ReadonlyArray<EndedRun>>;
+    logTail(runId: string, lines: number): Effect.Effect<Option.Option<string>>;
+  }
+>()("@chernabog/sdk/RunHistory") {}
+
 // How a step ended: it succeeded, or it failed (an error or a defect). A step
 // that was interrupted has no outcome: it runs again when its run resumes.
 export type StepOutcome = "ok" | "failed";

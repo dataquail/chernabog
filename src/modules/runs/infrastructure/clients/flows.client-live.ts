@@ -1,28 +1,38 @@
 // A repo's flows as the daemon (or `chernabog run`) loaded them from its
 // trusted .chernabog/: each run with its persona's services, and Runs, what
 // this machine's runs say of a run, for triggers that leave alone a pull
-// request a run owns.
+// request a run owns. On the hub, a trigger also reads RunHistory: how the
+// repo's runs here ended, and their logs.
 
 import {
   describeError,
+  type EndedRun,
   isSetupError,
   Markers,
   Run,
+  RunHistory,
   Settings,
   triggerOf,
   type TriggerServices,
 } from "@chernabog/core";
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 
 import { RunId } from "../../../../kernel/run-id.id.ts";
+import { RunLogLines } from "../../../../kernel/run-log-line.value-object.ts";
+import { Spec } from "../../../../kernel/specification.ts";
 import { FlowsClient, type MarkerLease } from "../../domain/ports/clients/flows.client.ts";
+import { RunLogsClient } from "../../domain/ports/clients/run-logs.client.ts";
+import { RedactedLog } from "../../domain/run/redacted-log.value-object.ts";
 import { FlowFailed, PersonaNotReady } from "../../domain/run/run.errors.ts";
+import { type RunRoot } from "../../domain/run/run.root.ts";
 import { RunSpecifications } from "../../domain/run/run.specification.ts";
 import { RunsRepository } from "../../domain/run/runs.repository.ts";
 import {
@@ -41,6 +51,66 @@ const withRepo = withRepoOver((runId: string) =>
     Effect.map(Option.map((run) => run.status === "running")),
   ),
 );
+
+// A run that ended, as core's RunHistory reports it; none for one still running.
+const endedRun = (run: RunRoot): Option.Option<EndedRun> =>
+  Option.map(run.finishedAt, (finishedAt) => ({
+    runId: run.id,
+    flow: run.flow,
+    persona: run.persona,
+    itemKey: run.itemKey,
+    itemTitle: run.itemTitle,
+    itemUrl: run.itemUrl,
+    status: run.status,
+    summary: run.summary,
+    startedAt: run.startedAt,
+    finishedAt,
+    coreVersion: Option.some(run.coreVersion),
+    configTree: run.configTree,
+  }));
+
+const newestFirst = Order.flip(
+  Order.mapInput(Order.Number, (run: EndedRun) => Date.parse(run.finishedAt)),
+);
+
+// RunHistory over this machine's runs of `repo`, read from the runs' store
+// and their logs: a trigger reads no other repo's runs, and a log leaves
+// without its step tags and with its secrets redacted. The store's specs
+// compare no times, so `since` filters the repo's ended runs in memory.
+export const runHistoryOf = (repo: string) =>
+  Effect.gen(function* () {
+    const runs = yield* RunsRepository;
+    const logs = yield* RunLogsClient;
+
+    const ended = (since: string) =>
+      runs.findMany(Spec.and(RunSpecifications.forRepo(repo), RunSpecifications.ended)).pipe(
+        Effect.map((found) =>
+          Arr.sort(
+            found.flatMap((run) => Option.toArray(endedRun(run))),
+            newestFirst,
+          ).filter((run) => Date.parse(run.finishedAt) >= Date.parse(since)),
+        ),
+      );
+
+    const logTail = (runId: string, lines: number) =>
+      Effect.gen(function* () {
+        const id = RunId.make(runId);
+
+        const own = yield* runs.findOne(
+          Spec.and(RunSpecifications.withId(id), RunSpecifications.forRepo(repo)),
+        );
+
+        if (Option.isNone(own)) {
+          return Option.none<string>();
+        }
+
+        return Option.map(yield* logs.readFrom(id, 0), (log) =>
+          RedactedLog.redact(RedactedLog.tail(RunLogLines.untagged(log), lines)),
+        );
+      });
+
+    return RunHistory.of({ ended, logTail });
+  });
 
 // A setup error says itself, fix included; anything else is the flow failing.
 const failed = <E>(error: E): FlowFailed | PersonaNotReady => {
@@ -168,7 +238,20 @@ export const FlowsClientLive = (registry: FlowRegistry, options: FlowsClientOpti
   Layer.effect(
     FlowsClient,
     Effect.gen(function* () {
-      const runs = yield* Effect.context<Effect.Services<ReturnType<typeof withRepo>>>();
+      const runs = yield* Effect.context<
+        Effect.Services<ReturnType<typeof withRepo>> | RunsRepository | RunLogsClient
+      >();
+
+      // A trigger's services, with RunHistory over its repo on the hub.
+      const forTrigger = (repo: string, services: Context.Context<TriggerServices>) =>
+        Effect.map(
+          Effect.when(runHistoryOf(repo), Effect.succeed(registry.runHistory === true)),
+          Option.match({
+            onNone: () => services,
+            onSome: (history) => Context.add(services, RunHistory, history),
+          }),
+        );
+
       const personaServices = (flow: FlowRef) => servicesOf(registry, flow);
 
       // The flow's handle and its persona's services, or why there are none.
@@ -207,8 +290,11 @@ export const FlowsClientLive = (registry: FlowRegistry, options: FlowsClientOpti
         trigger: (flow) =>
           Effect.gen(function* () {
             const { handle, services } = yield* loaded(flow);
+            const triggerServices = yield* forTrigger(flow.repo, services);
 
-            return yield* withRepo(services, triggerOf(handle.flow)).pipe(Effect.mapError(failed));
+            return yield* withRepo(triggerServices, triggerOf(handle.flow)).pipe(
+              Effect.mapError(failed),
+            );
           }).pipe(Effect.provideContext(runs)),
         find: (flow, key) =>
           Effect.gen(function* () {
