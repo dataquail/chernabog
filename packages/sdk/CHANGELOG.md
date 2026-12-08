@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.17.0](https://github.com/dataquail/chernabog/compare/sdk-v0.16.0...sdk-v0.17.0) (2026-12-08)
+
+
+### Features
+
+* a triage organism that diagnoses failed runs and routes each root cause ([#897](https://github.com/dataquail/chernabog/issues/897)) ([de4cbac](https://github.com/dataquail/chernabog/commit/de4cbac9a2d1e42565f560771305cf8eaa37bc8d))
+
+
+### Bug Fixes
+
+* **sdk:** Compose.check says a park must carry a field of the step its resume node is inside ([#892](https://github.com/dataquail/chernabog/issues/892)) ([3ac193a](https://github.com/dataquail/chernabog/commit/3ac193ab3bb0ed15e13f12ea3ff27f878f4ea682)), closes [#877](https://github.com/dataquail/chernabog/issues/877)
+
 ## [0.16.0](https://github.com/dataquail/chernabog/compare/sdk-v0.15.0...sdk-v0.16.0) (2026-12-07)
 
 

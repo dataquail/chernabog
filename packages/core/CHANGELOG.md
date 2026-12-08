@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.0](https://github.com/dataquail/chernabog/compare/core-v2.1.1...core-v2.2.0) (2026-12-08)
+
+
+### Features
+
+* a triage organism that diagnoses failed runs and routes each root cause ([#897](https://github.com/dataquail/chernabog/issues/897)) ([de4cbac](https://github.com/dataquail/chernabog/commit/de4cbac9a2d1e42565f560771305cf8eaa37bc8d))
+
 ## [2.1.1](https://github.com/dataquail/chernabog/compare/core-v2.1.0...core-v2.1.1) (2026-12-04)
 
 

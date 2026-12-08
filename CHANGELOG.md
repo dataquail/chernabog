@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.22.0](https://github.com/dataquail/chernabog/compare/v0.21.0...v0.22.0) (2026-12-08)
+
+
+### Features
+
+* a triage organism that diagnoses failed runs and routes each root cause ([#897](https://github.com/dataquail/chernabog/issues/897)) ([de4cbac](https://github.com/dataquail/chernabog/commit/de4cbac9a2d1e42565f560771305cf8eaa37bc8d))
+* **platform:** a repo's .chernabog/ can run packages its own tree holds ([#895](https://github.com/dataquail/chernabog/issues/895)) ([113ac85](https://github.com/dataquail/chernabog/commit/113ac8569f5daf7d419fd1d4b6181418d2428f14))
+* **trust:** review and trust a repo's .chernabog/ from the dashboard ([#896](https://github.com/dataquail/chernabog/issues/896)) ([ef0a64b](https://github.com/dataquail/chernabog/commit/ef0a64bcd53ad1a5be1da169c56096b8511cc77e))
+
+
+### Bug Fixes
+
+* **ci:** release check round-trips the PR body as release-please does ([#894](https://github.com/dataquail/chernabog/issues/894)) ([81ca5c2](https://github.com/dataquail/chernabog/commit/81ca5c2fb693beef9f7ebe8a5b608fa51a030dd3))
+* **runs:** an interrupted run lets go of its claim refs ([#889](https://github.com/dataquail/chernabog/issues/889)) ([495c7b5](https://github.com/dataquail/chernabog/commit/495c7b52f44091679f66440028739895c3f3c8e7))
+* **runs:** cancel releases the claim refs a run's markers name ([#890](https://github.com/dataquail/chernabog/issues/890)) ([16a45b4](https://github.com/dataquail/chernabog/commit/16a45b4879454a115100a0ee5bec46dfe94517f2)), closes [#833](https://github.com/dataquail/chernabog/issues/833)
+* **sdk:** Compose.check says a park must carry a field of the step its resume node is inside ([#892](https://github.com/dataquail/chernabog/issues/892)) ([3ac193a](https://github.com/dataquail/chernabog/commit/3ac193ab3bb0ed15e13f12ea3ff27f878f4ea682)), closes [#877](https://github.com/dataquail/chernabog/issues/877)
+* **test:** compile the organism snapshot with a placeholder version ([#891](https://github.com/dataquail/chernabog/issues/891)) ([75d91a3](https://github.com/dataquail/chernabog/commit/75d91a36a1de5dc27a4cb98fc483b68abee8e1b3)), closes [#882](https://github.com/dataquail/chernabog/issues/882)
+* **test:** published-compat copies and compiles a recipe package's flow documents ([#886](https://github.com/dataquail/chernabog/issues/886)) ([d3c55fe](https://github.com/dataquail/chernabog/commit/d3c55fee0cfc7829918122f80c132751dffa4c8e))
+
 ## [0.21.0](https://github.com/dataquail/chernabog/compare/v0.20.3...v0.21.0) (2026-12-07)
 
 
