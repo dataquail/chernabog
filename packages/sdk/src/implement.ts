@@ -1265,11 +1265,139 @@ const runLocalGate = (worktree: string, round: number, options: RepeatOptions) =
     LocalGateResult,
   );
 
+const sessionsNote = (fresh: number) => {
+  if (fresh === 0) {
+    return "";
+  }
+
+  return `, in ${1 + fresh} sessions`;
+};
+
+// What a fix loop that has spent its rounds tells a fresh session (#910): the
+// failure now, and what each earlier attempt left. `tried` is the attempts'
+// commit subjects, newest last.
+const FRESH_CLIP = 1200;
+
+const clip = (text: string) => {
+  if (text.length <= FRESH_CLIP) {
+    return text;
+  }
+
+  return `${text.slice(0, FRESH_CLIP)}\n… (cut)`;
+};
+
+type StartOver = {
+  readonly what: string;
+  readonly attempt: number;
+  readonly sessions: number;
+  readonly rounds: number;
+  readonly failure: string;
+  readonly history: ReadonlyArray<string>;
+};
+
+const startOverSummary = (over: StartOver, commits: string) =>
+  [
+    `The ${over.what} still failed after ${over.rounds} fix attempts in one session. Starting over in a fresh session (attempt ${over.attempt + 1} of ${over.sessions}), with this record of what failed and what was tried.`,
+    ...Option.match(
+      Option.liftPredicate(over.history, (found) => found.length > 0),
+      {
+        onNone: () => [],
+        onSome: (found) => [
+          "### What failed, attempt by attempt",
+          ...found.map((failure, index) => `${index + 1}. ${clip(failure)}`),
+        ],
+      },
+    ),
+    ...Option.match(
+      Option.liftPredicate(commits.trim(), (found) => found.length > 0),
+      {
+        onNone: () => [],
+        onSome: (found) => ["### What the attempts committed", found],
+      },
+    ),
+  ].join("\n\n");
+
+// The item a fresh attempt is told on: the pull request given, or the run's
+// own issue. None where the run's item is neither.
+const startOverItem = (pullRequest: Option.Option<number>) =>
+  Option.match(pullRequest, {
+    onSome: (number) => Effect.succeedSome(number),
+    onNone: () => Run.use((run) => issueOf(run.item)).pipe(Effect.option),
+  });
+
+// Comments on the item what failed and what each attempt tried, and returns
+// the same as the prompt the fresh session starts with. An activity, so a
+// replay comments once.
+const startOver = (
+  name: string,
+  worktree: string,
+  over: StartOver,
+  pullRequest: Option.Option<number>,
+  options: BaseOptions,
+) =>
+  activity(
+    name,
+    Effect.gen(function* () {
+      const git = yield* Git;
+      const github = yield* GitHub;
+      const base = yield* baseOf(options);
+
+      const commits = yield* git
+        .run(["log", "--format=- %s", `origin/${base}..HEAD`], worktree)
+        .pipe(Effect.orElseSucceed(() => ""));
+
+      const summary = startOverSummary(over, commits);
+      const item = yield* startOverItem(pullRequest);
+
+      for (const number of Option.toArray(item)) {
+        yield* github.comment(number, summary);
+      }
+
+      return [
+        summary,
+        `Current failure:\n\n${clip(over.failure)}`,
+        "You have none of the earlier sessions' context. The worktree holds their commits: read them with `git log` and `git diff`, and the task from the issue or pull request. Try a different approach to the cause rather than repeating what failed.",
+      ].join("\n\n");
+    }),
+    Schema.String,
+  );
+
+// A fresh session of a run's own for the attempt, never an earlier one's.
+const freshSession = (name: string, attempt: number) =>
+  Run.use((run) =>
+    Effect.succeed<AuthorSession>({
+      sessionId: Option.some(sessionIdFor(run.runId, `${name}-fresh-${attempt}`)),
+      adapter: Option.none(),
+    }),
+  );
+
+// How many times a fix loop starts over in a fresh session. None where a
+// person works in the session: it is theirs, and isn't swapped.
+const freshAttemptsFor = (session: Option.Option<AuthorSession>, setting: number) =>
+  Option.match(session, {
+    onNone: () => setting,
+    onSome: (given) => {
+      if (given.withPerson === true) {
+        return 0;
+      }
+
+      return setting;
+    },
+  });
+
 // Runs the repo's local gate, and sends the agent back to fix what fails, up to
-// localGateRounds times.
+// localGateRounds times. Once those are spent it starts over, up to
+// freshAttempts times, in a fresh session that is told what failed and what was
+// tried (#910), and only then fails for a person.
 export const localGate = (worktree: string, options: LocalGateOptions = {}) =>
   Effect.gen(function* () {
-    const { rounds } = yield* Settings.localGate;
+    const setting = yield* Settings.localGate;
+    const { rounds } = setting;
+    const fresh = freshAttemptsFor(Option.fromUndefinedOr(options.session), setting.freshAttempts);
+    const last = rounds * (1 + fresh);
+    const failures: Array<string> = [];
+    let session = options.session ?? thisRunsSession;
+    let opening = "";
 
     for (let round = 1; ; round++) {
       const result = yield* runLocalGate(worktree, round, options);
@@ -1278,19 +1406,45 @@ export const localGate = (worktree: string, options: LocalGateOptions = {}) =>
         return;
       }
 
-      if (round > rounds) {
+      failures.push(result.failure);
+
+      if (round > last) {
         return yield* new NeedsHuman({
-          reason: `the local gate still fails after ${rounds} fix attempts:\n\n${result.failure}`,
+          reason: `the local gate still fails after ${last} fix attempts${sessionsNote(fresh)}:\n\n${result.failure}`,
         });
+      }
+
+      if (round > 1 && (round - 1) % rounds === 0) {
+        const attempt = (round - 1) / rounds;
+
+        opening = yield* startOver(
+          named(options, `fresh-attempt-local-gate-${round}`),
+          worktree,
+          {
+            what: "local gate",
+            attempt,
+            sessions: 1 + fresh,
+            rounds,
+            failure: result.failure,
+            history: failures.slice(0, -1),
+          },
+          Option.fromUndefinedOr(options.pullRequest),
+          {},
+        );
+        session = yield* freshSession(named(options, "local-gate"), attempt);
       }
 
       yield* fixWithAgent(
         named(options, `fix-local-gate-${round}`),
         worktree,
-        `The local gate failed. Fix the cause, commit, and answer again once \`git log\` shows the commit.\n\n${result.failure}`,
-        options.session ?? thisRunsSession,
+        [
+          ...Option.toArray(Option.liftPredicate(opening, (text) => text.length > 0)),
+          `The local gate failed. Fix the cause, commit, and answer again once \`git log\` shows the commit.\n\n${result.failure}`,
+        ].join("\n\n"),
+        session,
         Option.fromUndefinedOr(options.pullRequest),
       );
+      opening = "";
     }
   });
 
@@ -1672,19 +1826,23 @@ export class CiRoundsSpent extends Schema.TaggedError<
 >()("CiRoundsSpent", {
   rounds: Schema.Finite,
   failedChecks: Schema.Array(Schema.String),
+  sessions: Schema.optionalKey(Schema.Finite),
 }) {
   override get message() {
-    return `CI is still red after ${this.rounds} fix attempts: ${this.failedChecks.join(", ")}`;
+    return `CI is still red after ${this.rounds} fix attempts${sessionsNote((this.sessions ?? 1) - 1)}: ${this.failedChecks.join(", ")}`;
   }
 }
 
-// Fails with CiRoundsSpent once `round` passes the settings' ciRounds.
+// Fails with CiRoundsSpent once `round` passes the settings' ciRounds in
+// every one of the fresh sessions freshAttempts allows (#910): the rounds
+// count on across them, so attempt n starts at round (n - 1) * ciRounds + 1.
 export const ciRoundsLeft = (round: number, failedChecks: ReadonlyArray<string>) =>
   Effect.gen(function* () {
-    const { rounds } = yield* Settings.ci;
+    const { freshAttempts, rounds } = yield* Settings.ci;
+    const sessions = 1 + freshAttempts;
 
-    if (round > rounds) {
-      return yield* new CiRoundsSpent({ rounds, failedChecks });
+    if (round > rounds * sessions) {
+      return yield* new CiRoundsSpent({ rounds: rounds * sessions, failedChecks, sessions });
     }
   });
 
@@ -1696,7 +1854,9 @@ export const withinCiRounds = (round: number, failedChecks: ReadonlyArray<string
     ),
   );
 
-// The agent fixes red CI in its session, and the fix is pushed.
+// The agent fixes red CI in its session, and the fix is pushed. Past the
+// first ciRounds rounds it is a fresh session, told what failed and what was
+// tried on the pull request and in its prompt (#910).
 export const fixCi = (
   pullRequest: number,
   round: number,
@@ -1707,17 +1867,45 @@ export const fixCi = (
 ) =>
   Effect.gen(function* () {
     const failed = failedChecks.join(", ");
+    const setting = yield* Settings.ci;
+    const rounds = Math.max(setting.rounds, 1);
+    const attempt = Math.floor((round - 1) / rounds);
+    const fresh = freshAttemptsFor(Option.some(target), setting.freshAttempts);
+    let session: AuthorSession = target;
+    let opening = "";
+
+    if (fresh > 0 && attempt > 0) {
+      session = yield* freshSession(named(options, "fix-ci"), attempt);
+
+      if ((round - 1) % rounds === 0) {
+        opening = yield* startOver(
+          named(options, `fresh-attempt-ci-${round}`),
+          worktree,
+          {
+            what: "CI",
+            attempt,
+            sessions: 1 + fresh,
+            rounds,
+            failure: `CI failed on pull request #${pullRequest}: ${failed}.`,
+            history: [],
+          },
+          Option.some(pullRequest),
+          target,
+        );
+      }
+    }
 
     yield* fixWithAgent(
       named(options, `fix-ci-${round}`),
       worktree,
       [
+        ...Option.toArray(Option.liftPredicate(opening, (text) => text.length > 0)),
         `CI failed on pull request #${pullRequest}: ${failed}.`,
         `Read why with \`gh run list --branch ${target.branch} --limit 5\` and \`gh run view <run id> --log-failed\`.`,
         "Fix the cause and commit. A failure unrelated to your change may be re-run once with `gh run rerun <run id> --failed`. Then answer again, once `git log` shows your commit.",
         `A check on the pull request's title is fixed on the pull request, not in a commit: \`gh pr edit ${pullRequest} --title "<title>"\`. Your answer's title is not applied again.`,
       ].join("\n"),
-      target,
+      session,
       Option.some(pullRequest),
     );
     yield* push(named(options, `push-ci-${round}`), worktree, target.branch, {

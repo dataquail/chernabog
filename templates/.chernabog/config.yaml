@@ -37,8 +37,8 @@ settings:
   # access to the repo. Unset: the pull request is labelled for a person to review.
   # reviewers: [alice, bob]
 
-  localGateRounds: 2
-  ciRounds: 3
+  localGateRounds: 5
+  ciRounds: 5
   # Re-reviews of one pull request before a person takes over.
   reviewRounds: 1
   ciTimeout: 2 hours

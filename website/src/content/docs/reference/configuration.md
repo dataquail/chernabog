@@ -79,8 +79,9 @@ The SDK's blocks read these shared settings, which the recipes declare:
 | ------------------ | -------------------------- | ------------------------------------------------------------------------ |
 | `install`          | none                       | command run in each fresh worktree; `null` for none                       |
 | `localGate`        | `[]`                       | commands a change must pass before its pull request opens                |
-| `localGateRounds`  | `2`                        | times the agent is sent back for a failing local gate                    |
-| `ciRounds`         | `3`                        | times it is sent back for red CI                                          |
+| `localGateRounds`  | `5`                        | times the agent is sent back for a failing local gate, in one session     |
+| `ciRounds`         | `5`                        | times it is sent back for red CI, in one session                          |
+| `freshAttempts`    | `1` (a flow setting)       | times the agent starts over in a fresh session, told what failed and what was tried, once those rounds are spent, before a person is asked |
 | `ciTimeout`        | `2 hours`                  | wait for CI to finish                                                     |
 | `ciGates`          | `required`                 | the checks that must pass: those the base branch requires (every check when it requires none, or GitHub won't say), or `every` check. Check runs and commit statuses alike |
 | `ciOptionalFailures` | `hold`                   | whether a failing check that doesn't gate still makes CI red, so a fix starts and nothing merges (`hold`), or is left alone (`ignore`) |

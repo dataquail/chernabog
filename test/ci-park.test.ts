@@ -165,9 +165,9 @@ describe("a wait for CI in a CI job", () => {
     Effect.gen(function* () {
       const fake = makeFake("approve", { ciJob: true });
       fake.merge.ci = { state: "red", failedChecks: ["test"] };
-      const finished = yield* runToEnd(waiting({ ...PARKING, firstRound: 4 }), fake, item("pr"));
+      const finished = yield* runToEnd(waiting({ ...PARKING, firstRound: 11 }), fake, item("pr"));
       expect(finished.status).toBe("needs-human");
-      expect(summaryOf(finished)).toContain("CI is still red after 3 fix attempts");
+      expect(summaryOf(finished)).toContain("CI is still red after 10 fix attempts, in 2 sessions");
       expect(fake.requests).toEqual([]);
     }),
   );
@@ -366,12 +366,12 @@ describe("implement in a CI job", () => {
 
   effect("resumed on red CI past ciRounds, goes to a person", () =>
     Effect.gen(function* () {
-      const fake = parkedInCi(4);
+      const fake = parkedInCi(11);
       fake.merge.ci = { state: "red", failedChecks: ["test"] };
       const finished = yield* runToEnd(implementing, fake, yield* onlyResume(fake));
 
       expect(finished.status).toBe("needs-human");
-      expect(summaryOf(finished)).toContain("CI is still red after 3 fix attempts");
+      expect(summaryOf(finished)).toContain("CI is still red after 10 fix attempts, in 2 sessions");
       expect(fake.requests).toEqual([]);
       expect(fake.labelsOf(ISSUE)).toContain(DEFAULT_LABELS.needsHuman);
     }),

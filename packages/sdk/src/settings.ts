@@ -252,8 +252,19 @@ export const base = Effect.gen(function* () {
   return own.base ?? repo.baseBranch;
 });
 
+// How many times a fix loop that has spent its rounds starts over in a fresh
+// agent session before a person is asked (#910).
+export const DEFAULT_FRESH_ATTEMPTS = 1;
+
+const FreshAttemptsField = Count(
+  "Times the agent starts over in a fresh session, told what failed and what was tried, once its fix rounds are spent, before a person takes over (1 by default; 0 goes straight to a person).",
+);
+
 export const Ci = Schema.Struct({
-  ciRounds: Count("Pushes to fix red CI before a person takes over."),
+  ciRounds: Count(
+    "Pushes to fix red CI in one attempt (5 by default), before the agent starts over in a fresh session (freshAttempts) or a person takes over.",
+  ),
+  freshAttempts: FreshAttemptsField,
   ciTimeout: DurationText('How long CI may stay pending before a person looks, such as "2 hours".'),
   ciGates: Schema.optionalKey(
     Schema.Literals(["required", "every"]).annotate({
@@ -282,6 +293,7 @@ export const ci = Effect.gen(function* () {
 
   return {
     rounds: own.ciRounds ?? repo.limits.ciRounds,
+    freshAttempts: own.freshAttempts ?? DEFAULT_FRESH_ATTEMPTS,
     timeout: Option.getOrElse(
       Option.flatMap(Option.fromUndefinedOr(own.ciTimeout), parseDuration),
       () => repo.limits.ciTimeout,
@@ -296,8 +308,9 @@ export const LocalGate = Schema.Struct({
     }),
   ),
   localGateRounds: Count(
-    "Agent attempts to get the local gate passing before a person takes over.",
+    "Agent attempts to get the local gate passing in one attempt (5 by default), before the agent starts over in a fresh session (freshAttempts) or a person takes over.",
   ),
+  freshAttempts: FreshAttemptsField,
   install: Nullable(
     Schema.String.annotate({
       description: "Run in a fresh worktree before the agent starts. null for none.",
@@ -319,6 +332,7 @@ export const localGate = Effect.gen(function* () {
   return {
     commands: own.localGate ?? repo.localGate,
     rounds: own.localGateRounds ?? repo.limits.localGateRounds,
+    freshAttempts: own.freshAttempts ?? DEFAULT_FRESH_ATTEMPTS,
     install: installOf(own, repo),
   };
 });

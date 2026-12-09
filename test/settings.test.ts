@@ -41,13 +41,17 @@ describe("the SDK's shared settings", () => {
 
       expect(yield* reading(Settings.ci, { ciTimeout: "30 minutes" }, old)).toEqual({
         rounds: 4,
+        freshAttempts: 1,
         timeout: Duration.minutes(30),
       });
       expect(yield* reading(Settings.localGate, { localGate: ["bun run check"] }, old)).toEqual({
         commands: ["bun run check"],
         rounds: 3,
+        freshAttempts: 1,
         install: Option.none(),
       });
+      expect((yield* reading(Settings.ci, { freshAttempts: 0 }, old)).freshAttempts).toBe(0);
+      expect((yield* reading(Settings.localGate, {}, old)).freshAttempts).toBe(1);
       expect(yield* reading(Settings.reviewers, { reviewers: ["alice"], reviewRounds: 2 })).toEqual(
         { pool: ["alice"], apps: [], rounds: 2 },
       );

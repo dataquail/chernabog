@@ -479,8 +479,8 @@ export const DEFAULT_GATE: GateConfig = {
 };
 
 export const DEFAULT_LIMITS: Limits = {
-  localGateRounds: 2,
-  ciRounds: 3,
+  localGateRounds: 5,
+  ciRounds: 5,
   reviewRounds: 1,
   staleAfter: Duration.hours(6),
   ciTimeout: Duration.hours(2),
