@@ -795,6 +795,33 @@ export const makeFake = (
     return {};
   };
 
+  // What the agent answers resolve-conflicts: a redone change or a resolved
+  // merge is a commit.
+  const conflictAnswer = (schema: string): Option.Option<Json> => {
+    if (schema.includes('"redone"')) {
+      if (author.redo === "redone") {
+        git.commits += 1;
+      }
+
+      return Option.some({ status: author.redo, summary: "Redid the change on the base." });
+    }
+
+    if (schema.includes('"resolved"')) {
+      if (author.resolve === "resolved") {
+        git.commits += 1;
+      }
+
+      return Option.some({
+        status: author.resolve,
+        summary: "Kept both sides of README.md.",
+        by: author.by,
+        resolvesIssue: author.resolvesIssue,
+      });
+    }
+
+    return Option.none();
+  };
+
   // What the agent answers, by the shape the step asked for.
   const answerFor = (request: AgentRequest): Json => {
     const schema = Option.match(request.outputSchema, { onNone: () => "", onSome: printJson });
@@ -814,27 +841,10 @@ export const makeFake = (
       };
     }
 
-    // resolve-conflicts' redo: the pull request's intent again, on the base.
-    if (schema.includes('"redone"')) {
-      if (author.redo === "redone") {
-        git.commits += 1;
-      }
+    const conflict = conflictAnswer(schema);
 
-      return { status: author.redo, summary: "Redid the change on the base." };
-    }
-
-    // resolve-conflicts: a resolved merge is a commit.
-    if (schema.includes('"resolved"')) {
-      if (author.resolve === "resolved") {
-        git.commits += 1;
-      }
-
-      return {
-        status: author.resolve,
-        summary: "Kept both sides of README.md.",
-        by: author.by,
-        resolvesIssue: author.resolvesIssue,
-      };
+    if (Option.isSome(conflict)) {
+      return conflict.value;
     }
 
     if (schema.includes("decline")) {

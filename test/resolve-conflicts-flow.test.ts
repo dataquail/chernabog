@@ -290,21 +290,23 @@ describe("resolve-conflicts", () => {
     }),
   );
 
-  effect("closes a pull request the base already does, naming where, and its issue if resolved", () =>
-    Effect.gen(function* () {
-      const fake = conflicting();
-      fake.author.resolve = "superseded";
-      fake.author.by = "#768";
-      fake.author.resolvesIssue = true;
-      const finished = yield* runToEnd(yield* resolving, fake, work);
-      expect(finished.status).toBe("done");
-      expect(fake.git.pushes).toBe(0);
-      expect(fake.comments.some((comment) => comment.body.includes("#768"))).toBe(true);
-      const closed = fake.patches.map((patch) => patch.path);
-      expect(closed).toContain(`/repos/dataquail/demo/pulls/${PULL}`);
-      expect(closed).toContain("/repos/dataquail/demo/issues/3");
-      expect(fake.labelsOf(PULL)).not.toContain(DEFAULT_LABELS.needsHuman);
-    }),
+  effect(
+    "closes a pull request the base already does, naming where, and its issue if resolved",
+    () =>
+      Effect.gen(function* () {
+        const fake = conflicting();
+        fake.author.resolve = "superseded";
+        fake.author.by = "#768";
+        fake.author.resolvesIssue = true;
+        const finished = yield* runToEnd(yield* resolving, fake, work);
+        expect(finished.status).toBe("done");
+        expect(fake.git.pushes).toBe(0);
+        expect(fake.comments.some((comment) => comment.body.includes("#768"))).toBe(true);
+        const closed = fake.patches.map((patch) => patch.path);
+        expect(closed).toContain(`/repos/dataquail/demo/pulls/${PULL}`);
+        expect(closed).toContain("/repos/dataquail/demo/issues/3");
+        expect(fake.labelsOf(PULL)).not.toContain(DEFAULT_LABELS.needsHuman);
+      }),
   );
 
   effect("leaves the issue open when the base didn't resolve it", () =>

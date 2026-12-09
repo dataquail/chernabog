@@ -4,7 +4,12 @@
 # never by a rebase, resolves the conflicts and commits the merge, in a
 # session of the run's own; on a layer of a stack whose layer below
 # squash-merged into the base, it first records that layer's commits as
-# already here. The local gate checks the merge and a plain push sends it,
+# already here. The agent's analysis decides what the conflict is: a textual
+# merge it resolves; a pull request main already does, which is closed with a
+# comment naming where, and its issue closed as completed if main resolved it;
+# a semantic conflict, redone on top of main in a fresh session given the
+# original diff and the issue, never on a branch a person works on; or, only
+# when the intent itself is in question, a person. The local gate checks the merge and a plain push sends it,
 # through change.check, the molecule implement and address-review check
 # theirs with, in the resolving session. While CI on the merge runs the run
 # parks, and ends; a new run takes the pull request up at the reading once
@@ -47,6 +52,18 @@ steps:
             in: { pr: trigger.pr, reason: stuck.reason }
           - end: needs-human
             reason: handed
+      superseded:
+        as: gone
+        steps:
+          - id: closed
+            use: conflict.supersede
+            in:
+              pr: trigger.pr
+              reason: gone.reason
+              by: gone.by
+              resolvesIssue: gone.resolvesIssue
+          - end: done
+            summary: closed
   # The steps that check, push and fix the merge carry #resolve.
   - id: scope
     use: conflict.scope
