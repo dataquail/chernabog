@@ -81,6 +81,7 @@ describe("StatusLabels.project: the mapping from phase and claim", () => {
     expect(INTENT).toEqual([
       "auto:eligible",
       "auto:ship",
+      "hold",
       "hybrid",
       "auto:plan",
       "auto:plan-approved",

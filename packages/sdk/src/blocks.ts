@@ -725,7 +725,7 @@ export const catalogue = elsewhere.and("blocks.ts", {
     raises: ["NeedsHuman", "Skip", "StepFailed"],
     outcomes: {},
     mustRoute: [],
-    contributes: {},
+    contributes: { settings: Settings.Ship.fields },
   }),
 
   "ci.waitAndFix": defineAtom({

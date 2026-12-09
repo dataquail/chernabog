@@ -45,6 +45,12 @@ const EPIC = 40;
 // The epic organism (ADR 25), which the recipe ships as.
 const epic = organismFlow("epic");
 
+// The repo with ship off: the epic's layers are left to a person to merge.
+const holdingRepo = {
+  ...repo,
+  personas: Arr.map(repo.personas, (persona) => ({ ...persona, shared: { ship: false } })),
+};
+
 // The repo with ship set, so the epic's layers are on the automated path.
 const shippingRepo = {
   ...repo,
@@ -124,7 +130,7 @@ const NOTHING: Snapshot = { bases: {}, status: "" };
 const workWith = (
   fake: Fake,
   changes: ReadonlyArray<(fake: Fake) => void>,
-  settings: typeof repo = repo,
+  settings: typeof repo = holdingRepo,
 ) =>
   Effect.gen(function* () {
     const flow = yield* epic;

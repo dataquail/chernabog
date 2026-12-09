@@ -1397,8 +1397,9 @@ const openDraft = (opening: {
   });
 
 // Opens the pull request for the branch, or finds the one already open. An
-// issue queued by ship (auto:ship) gives its pull request the label too, the
-// automated path, which merges once approved. It targets `base`, the repo's
+// pull request ships by default (the ship setting, true unless set off), and
+// one whose issue carries hold doesn't: the label it gets is auto:ship, the
+// automated path, which merges once approved. An issue queued by ship too. It targets `base`, the repo's
 // base branch unless given. A task of an epic says so under its Closes line.
 // The run names the pull request as a subject. With draft, it opens as a
 // draft; one already open is kept as it is.
@@ -1414,14 +1415,21 @@ export const openPullRequest = (
       const labels = yield* Settings.labels;
       const branch = branchFor(issue);
       const base = yield* baseOf(options);
-      const shipping = options.label === labels.ship;
+      const draft = options.draft === true;
+      const setting = yield* Settings.read(Settings.Ship);
+
+      // An issue that's gone has no hold on it.
+      const held = yield* github.issue(issue).pipe(
+        Effect.map((found) => found.labels.includes(labels.hold)),
+        Effect.catchTag("NotFound", () => Effect.succeed(false)),
+      );
+
+      const shipping = options.label === labels.ship || (setting.ship !== false && !held && !draft);
 
       const existing = Option.filter(
         yield* github.pullRequestForBranch(branch),
         (pull) => pull.state === "open",
       );
-
-      const draft = options.draft === true;
 
       const opening = {
         head: branch,

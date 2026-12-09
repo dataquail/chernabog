@@ -485,6 +485,8 @@ describe("an implement document that gives its pull request to a person", () => 
           "implement",
           () => queued(),
           IMPLEMENT_WORK_ITEM,
+          { signal: [], changes: [] },
+          { ship: false },
         );
 
         expect(fromDocument.status).toBe("done");

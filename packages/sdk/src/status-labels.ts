@@ -89,6 +89,7 @@ export const statusOf = (named: Names): ReadonlyArray<string> => [
 export const intentOf = (named: Names): ReadonlyArray<string> => [
   named.eligible,
   named.ship,
+  named.hold,
   named.hybrid,
   PLAN_LABELS.plan,
   PLAN_LABELS.approved,

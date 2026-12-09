@@ -65,7 +65,7 @@ const Own = Schema.Struct({
   ship: Schema.optionalKey(
     Schema.Boolean.annotate({
       description:
-        "Whether the epic's layers are on the automated path: each pull request the run opens is labelled auto:ship, and the run merges each approved layer once the layers below it have merged.",
+        "Whether the epic's layers are on the automated path: each pull request the run opens is labelled auto:ship, unless its task is labelled hold, and the run merges each approved layer once the layers below it have merged. Default: true.",
     }),
   ),
 });
@@ -79,17 +79,6 @@ const attemptId = (issue: number, attempt: number) => {
 
   return `task-${issue}-${attempt}`;
 };
-
-// How the run's pull requests are queued: by auto:ship when its layers ship,
-// which labels each pull request auto:ship too, the automated path.
-const queuedAs = (ships: boolean) =>
-  Effect.gen(function* () {
-    if (!ships) {
-      return {};
-    }
-
-    return { label: (yield* Settings.labels).ship };
-  });
 
 // Lets the task's claim go once its attempt ends with a person, as a step of
 // the attempt's own, so a later attempt lets it go again.
@@ -871,7 +860,6 @@ const publish = (input: {
 }) =>
   Effect.gen(function* () {
     const { branch, epic, issue, lane: id, outcome, worktree } = input;
-    const queued = yield* queuedAs(input.ship);
 
     const pushAndOpen = (step: string, onBase: string, openId: string) =>
       Effect.gen(function* () {
@@ -881,7 +869,6 @@ const publish = (input: {
           base: onBase,
           id: openId,
           partOf: epic,
-          ...queued,
         });
 
         return { pr: pullRequestRef(opened), base: Option.some(BaseBranch(onBase)) };
@@ -939,7 +926,7 @@ export const epicBlocks = {
     run: (_: Record<never, never>) =>
       activity(
         "ships",
-        Effect.map(Settings.read(Own), (own) => own.ship === true),
+        Effect.map(Settings.read(Own), (own) => own.ship !== false),
         Schema.Boolean,
       ).pipe(Effect.map((value) => ({ value }))),
     raises: ["NeedsHuman", "Skip", "StepFailed"],

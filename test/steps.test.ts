@@ -447,6 +447,25 @@ const claimedOn = (fake: Fake) =>
     Option.toArray(Option.map(claimMarker.read(comment.body), (claim) => claim.base)),
   );
 
+describe("a pull request that ships by default", () => {
+  effect("is labelled auto:ship when its issue is queued by auto:eligible alone", () =>
+    Effect.gen(function* () {
+      const fake = makeFake("approve");
+      expect((yield* runToEnd(fake, "on-repo-base")).status).toBe("done");
+      expect(fake.labelsOf(PULL)).toContain("auto:ship");
+    }),
+  );
+
+  effect("isn't when its issue is labelled hold", () =>
+    Effect.gen(function* () {
+      const fake = makeFake("approve");
+      fake.setLabels(ISSUE, ["hold"]);
+      expect((yield* runToEnd(fake, "on-repo-base")).status).toBe("done");
+      expect(fake.labelsOf(PULL)).not.toContain("auto:ship");
+    }),
+  );
+});
+
 describe("a base branch per item", () => {
   effect(
     "without one, the implement blocks build on the repo's base branch, as they always have",

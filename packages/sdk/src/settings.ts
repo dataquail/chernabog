@@ -89,6 +89,8 @@ export const LabelNames = Schema.Struct({
   stale: Schema.String,
   // The automated path: a pull request merges only when it carries this.
   ship: Schema.String,
+  // On an issue: its pull request doesn't ship by default; a person merges it.
+  hold: Schema.String,
   // The hybrid path, for people reading GitHub: a person started the work. No block decides anything from it.
   hybrid: Schema.String,
 });
@@ -105,6 +107,7 @@ export const DEFAULT_LABEL_NAMES: LabelNames = {
   needsClarification: "auto:needs-clarification",
   stale: "auto:stale",
   ship: "auto:ship",
+  hold: "hold",
   hybrid: "hybrid",
 };
 
@@ -122,6 +125,7 @@ export const Labels = Schema.Struct({
       needsClarification: name,
       stale: name,
       ship: name,
+      hold: name,
       hybrid: name,
       // Only pr.readyForPerson's: not one of the label set every flow declares.
       readyForPerson: name,
@@ -214,6 +218,10 @@ const LOOK = {
     color: "5319e7",
     description: "The automated path: chernabog implements, and merges once a review approves",
   },
+  hold: {
+    color: "fef2c0",
+    description: "On an issue: its pull request isn't shipped by default; a person merges it",
+  },
   hybrid: {
     color: "bfd4f2",
     description: "The hybrid path: a person worked on it with an agent; a person merges",
@@ -231,6 +239,15 @@ export const labelSet = (names: LabelNames): ReadonlyArray<FlowLabel> =>
 
 // For a flow's `labels`: the label set under the names its settings give.
 export const declaredLabels = Effect.map(labels, labelSet);
+
+export const Ship = Schema.Struct({
+  ship: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Whether the pull requests this flow opens are on the automated path: labelled auto:ship, and merged once a review approves them. Default: true. An issue labelled hold, or false here, leaves its pull request to a person.",
+    }),
+  ),
+});
 
 export const Base = Schema.Struct({
   base: Schema.optionalKey(

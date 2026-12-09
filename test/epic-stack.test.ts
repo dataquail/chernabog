@@ -277,7 +277,7 @@ const startEpic = (
           shared: Option.match(
             Option.liftPredicate(ship, (on) => on),
             {
-              onNone: () => ({}),
+              onNone: () => ({ ship: false }),
               onSome: () => ({ ship: true }),
             },
           ),
