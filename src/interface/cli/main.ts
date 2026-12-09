@@ -433,6 +433,7 @@ export const chernabog = Command.make("chernabog", {}, () => live).pipe(
     trigger,
     openPrCommand,
     runsEndpoints.logs,
+    runsEndpoints.gc,
     enrollmentEndpoints.pause,
     enrollmentEndpoints.resume,
     trustEndpoints.trust,

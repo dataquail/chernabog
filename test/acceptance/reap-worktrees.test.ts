@@ -1,6 +1,7 @@
 // The daemon removes the worktrees of finished work (#926): an implement
 // branch whose pull request merged goes, with its local branch, and a branch
 // whose pull request is still open stays, for the runs that go back to it.
+// `chernabog gc` asks the daemon to sweep now.
 
 import { type ChildProcess, execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -79,4 +80,27 @@ describe("the daemon's sweep of finished worktrees", () => {
     expect(existsSync(worktree("feature-open"))).toBe(true);
     expect(localBranches()).toContain("feature/open");
   }, 90_000);
+
+  test("`chernabog gc` sweeps now, and `--dry-run` only says what would go", async () => {
+    pushedWorktree("auto/issue-9", "auto-issue-9");
+    const merged = sandbox.github.addPull("Also done", "auto/issue-9", "bob", []);
+    sandbox.github.closePull(merged, true);
+
+    const dry = await sandbox.runCli(["gc", "--dry-run"]);
+
+    expect(dry.code).toBe(0);
+    expect(dry.output).toMatch(/would remove worktree \S*\/worktrees\/demo\/auto-issue-9 /);
+    expect(dry.output).toMatch(
+      /kept worktree \S*\/worktrees\/demo\/feature-open: pull request #\d+ is still open/,
+    );
+    expect(existsSync(worktree("auto-issue-9"))).toBe(true);
+
+    const swept = await sandbox.runCli(["gc"]);
+
+    expect(swept.code).toBe(0);
+    expect(swept.output).toMatch(/removed worktree \S*\/worktrees\/demo\/auto-issue-9 /);
+    expect(swept.output).toMatch(/^freed /m);
+    expect(existsSync(worktree("auto-issue-9"))).toBe(false);
+    expect(existsSync(worktree("feature-open"))).toBe(true);
+  }, 60_000);
 });

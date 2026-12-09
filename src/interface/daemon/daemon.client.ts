@@ -23,6 +23,8 @@ import {
   DaemonStatus,
   DashboardStart,
   DashboardState,
+  GcRequest,
+  GcResult,
   Refusal,
   Reloaded,
   RunReply,
@@ -159,6 +161,14 @@ export const daemonCancel = (request: CancelRequest) =>
     Effect.mapError((error) => new DaemonRefused({ message: error.message })),
     Effect.flatMap(send),
     Effect.flatMap(reply(CancelledRun)),
+  );
+
+// Sweeps what finished work left on disk, or says what it would (#926).
+export const daemonGc = (request: GcRequest) =>
+  HttpClientRequest.schemaBodyJson(GcRequest)(HttpClientRequest.post("/gc"), request).pipe(
+    Effect.mapError((error) => new DaemonRefused({ message: error.message })),
+    Effect.flatMap(send),
+    Effect.flatMap(reply(GcResult)),
   );
 
 // The dashboard's 127.0.0.1 listener: whether it's open, where, and its URL.

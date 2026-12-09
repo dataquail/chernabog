@@ -83,6 +83,20 @@ The daemon measures every spoke every 5 seconds. A spoke past a bound gets `SIGT
 
 A daemon that stops ends its spokes, and a spoke takes everything it started with it, even what ignores `SIGTERM`. When the daemon starts again, each run it finds in flight ends as **`interrupted`**: like `ended-at-park`, it keeps every marker on the item and its worktrees, and lets go of its claim ref. It also puts back the label that queued an issue, and closes the run's agent sessions, but never one a person works in. So the flow's trigger offers the item again, and a new run repeats the phase from where its record says it is. A restart the daemon chooses (an upgrade, newly trusted config) waits until no run is in flight.
 
+## Finished work on disk
+
+Each run works in a worktree under `~/.config/chernabog/worktrees/<repo>/`: an implement run's `auto/issue-<n>` branch, a pull request's branch, a review's or a merge's checkout. A worktree stays while its work is open, because the runs that come back to it (address-review, re-review, resolve-conflicts) work in it again. When the daemon starts, and every hour after, it removes the worktrees whose work is finished, with their local branches, and says so in `daemon.log` with the disk each one held. A worktree's work is the pull request last opened from its branch, in any state. For an `auto/issue-<n>` branch with no pull request it's the issue; for a checkout named for a pull request (`review-pr-7@bob`) it's that pull request.
+
+A worktree is removed only when all of these hold:
+
+- Its pull request is merged or closed, or its issue is closed with no pull request.
+- No run in flight has that work as its item or as a subject.
+- It has no uncommitted changes, and no commits that are on no remote and aren't its pull request's last head. GitHub keeps that head, even after a squash merge.
+
+A worktree whose work the daemon can't tell, such as a branch no pull request came from, stays. So does any worktree outside `~/.config/chernabog/worktrees/`, such as your own.
+
+`chernabog gc` asks the daemon to sweep now. It prints what it removed, what it kept and why, and the disk it freed. `chernabog gc --dry-run` only says what it would remove, and `--json` prints the result as JSON. `gc` needs the daemon; a stopped daemon sweeps when it starts.
+
 ## Logs
 
 | File                                 | Holds            |

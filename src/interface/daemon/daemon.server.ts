@@ -134,6 +134,8 @@ import {
   DaemonStatus,
   DashboardStart,
   DashboardState,
+  GcRequest,
+  GcResult,
   type PersonaStatus,
   Refusal,
   Reloaded,
@@ -1125,27 +1127,37 @@ export const runDaemon = Effect.gen(function* () {
         ),
       );
 
-      // The worktrees of finished work (#926), at start and every hour after,
-      // on a fiber of its own: each removal is logged with the disk it held,
-      // and each failure, for a person, hourly until it clears.
-      const reapWorktrees = Effect.gen(function* () {
-        const reaped = yield* (yield* RunFlowsCommands).ReapWorktreesCommand({ dryRun: false });
+      // The worktrees of finished work (#926), swept, or with `dryRun` only
+      // listed: each removal is logged with the disk it held, and each
+      // failure, for a person.
+      const reapWorktrees = (dryRun: boolean) =>
+        Effect.gen(function* () {
+          const reaped = yield* (yield* RunFlowsCommands).ReapWorktreesCommand({ dryRun });
 
-        for (const removed of reaped.removed) {
-          yield* log(
-            `removed worktree ${removed.path} (${formatBytes(removed.bytes)}): ${removed.describe} is done`,
-          );
-        }
+          for (const removed of reaped.removed.filter(() => !dryRun)) {
+            yield* log(
+              `removed worktree ${removed.path} (${formatBytes(removed.bytes)}): ${removed.describe} is done`,
+            );
+          }
 
-        for (const failed of reaped.failed) {
-          yield* log(`sweeping ${failed.repo}'s worktrees failed: ${failed.message}`);
-        }
-      }).pipe(Effect.catchCause((cause) => log(`sweeping worktrees failed: ${String(cause)}`)));
+          for (const failed of reaped.failed) {
+            yield* log(`sweeping ${failed.repo}'s worktrees failed: ${failed.message}`);
+          }
+
+          return reaped;
+        });
+
+      // At start and every hour after, on a fiber of its own; a failure is
+      // logged hourly until it clears.
+      const sweepWorktrees = reapWorktrees(false).pipe(
+        Effect.asVoid,
+        Effect.catchCause((cause) => log(`sweeping worktrees failed: ${String(cause)}`)),
+      );
 
       yield* Effect.forkScoped(
-        reapWorktrees.pipe(
+        sweepWorktrees.pipe(
           Effect.andThen(
-            Effect.forever(Effect.sleep("1 hour").pipe(Effect.andThen(reapWorktrees))),
+            Effect.forever(Effect.sleep("1 hour").pipe(Effect.andThen(sweepWorktrees))),
           ),
         ),
       );
@@ -2471,6 +2483,15 @@ export const runDaemon = Effect.gen(function* () {
         return yield* HttpServerResponse.schemaJson(CancelledRun)(cancelled.success);
       });
 
+      // POST /gc: `chernabog gc`, the sweep of finished work now, or a dry run
+      // of it (#926). Socket-only: it removes worktrees on this machine.
+      const gc = Effect.gen(function* () {
+        const body = yield* HttpServerRequest.schemaBodyJson(GcRequest);
+        const worktrees = yield* reapWorktrees(body.dryRun);
+
+        return yield* HttpServerResponse.schemaJson(GcResult)({ worktrees });
+      });
+
       // POST /runs/:id/attach: the dashboard's "Open in launcher". A browser
       // can't take over a terminal, so the daemon brings the run's latest
       // session up in its launcher (Orca's tab, a tmux client), on this machine.
@@ -2566,6 +2587,7 @@ export const runDaemon = Effect.gen(function* () {
         ),
         HttpRouter.add("POST", "/run", answer(runOrTick(false))),
         HttpRouter.add("POST", "/cancel", answer(cancel)),
+        HttpRouter.add("POST", "/gc", answer(gc)),
         HttpRouter.add("POST", "/tick", answer(runOrTick(true))),
         HttpRouter.add("POST", "/runs/:id/attach", answer(attachRun)),
       );

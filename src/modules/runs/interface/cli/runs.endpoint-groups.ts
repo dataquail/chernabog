@@ -1,9 +1,11 @@
 // The runs module's CLI endpoints, which the CLI's root registers as its
 // subcommands (docs/adr/0014-inbound-adapters-live-in-their-module.md).
 
+import { gcEndpoint } from "./gc.endpoint.ts";
 import { logsEndpoint } from "./logs.endpoint.ts";
 
 export const runsEndpoints = {
+  gc: gcEndpoint,
   logs: logsEndpoint,
 };
 
