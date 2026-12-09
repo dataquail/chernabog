@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { RepoSlug } from "../../../../kernel/repo-slug.id.ts";
@@ -18,4 +19,13 @@ export class TrustRecordRoot extends Schema.Class<
   tree: Schema.String,
   // When it was trusted, as an ISO timestamp.
   at: Schema.String,
+  // The default branch's commit the tree was read at, when it could be told:
+  // where an automatic trust (#924) starts looking at what changed since.
+  commit: Schema.OptionFromOptionalKey(Schema.String).pipe(
+    Schema.withConstructorDefault(Effect.succeedNone),
+  ),
+  // Why chernabog trusted the tree itself, when no person did.
+  automatic: Schema.OptionFromOptionalKey(Schema.String).pipe(
+    Schema.withConstructorDefault(Effect.succeedNone),
+  ),
 }) {}

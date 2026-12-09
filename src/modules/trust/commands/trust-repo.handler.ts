@@ -28,6 +28,8 @@ export const trustRepoHandler = Effect.fn("trustRepoHandler")(
       cmd.repo,
       tree,
       DateTime.formatIso(yield* DateTime.now),
+      // Where an automatic trust later starts from; a checkout that can't say records none.
+      { commit: yield* trees.commitOf(cmd.path, tree).pipe(Effect.orElseSucceed(Option.none)) },
     );
 
     if (Option.isNone(approved)) {

@@ -7,6 +7,7 @@ import { describeError } from "@chernabog/core";
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";
 import type { CommandBus } from "@effect-server-utils/cqrs";
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -411,6 +412,10 @@ const notifiedPersonas = (machine: MachineConfig): ReadonlyArray<Persona> =>
 const NOTIFICATIONS_RETRY = Duration.minutes(5);
 
 const formatOption = (at: Option.Option<DateTime.Utc>) => Option.map(at, DateTime.formatIso);
+
+// The label PullRequest.merge needs before it merges: what an automatic trust
+// asks of a pull request that brought a change.
+const SHIP_LABEL = "auto:ship";
 
 const sameTree = Option.makeEquivalence(Equivalence.String);
 
@@ -1950,6 +1955,48 @@ export const runDaemon = Effect.gen(function* () {
           }
         });
 
+      // A repo that opted in (autoTrust.fromRepo) has a new tree trusted with no
+      // person when AutoTrust's rule holds (#924); whether it did is answered, and
+      // what was found is logged either way. Whatever fails leaves the tree for a
+      // person, never trusts it.
+      const trustAutomatically = (repo: RepoState, tree: string) =>
+        Effect.gen(function* () {
+          if (repo.enrolled.autoTrust?.fromRepo !== true) {
+            return false;
+          }
+
+          const outcome = yield* (yield* TrustCommands).AutoTrustRepoCommand({
+            repo: RepoSlug.make(repo.enrolled.repo),
+            path: repo.enrolled.path,
+            enabled: true,
+            personas: machine.github,
+            shipLabel: SHIP_LABEL,
+          });
+
+          const why = Option.getOrElse(outcome.reason, () => "");
+
+          if (!outcome.trusted) {
+            yield* log(`${repo.name}: ${tree.slice(0, 8)} waits for a person's trust: ${why}`);
+
+            return false;
+          }
+
+          yield* log(`${repo.name}: trusted ${tree.slice(0, 8)} automatically: ${why}`);
+          yield* notifyUntrusted(
+            { name: repo.name, slug: repo.enrolled.repo },
+            tree,
+            Option.some(why),
+          );
+
+          return true;
+        }).pipe(
+          Effect.catchCause((cause) =>
+            log(
+              `${repo.name}: could not check ${tree.slice(0, 8)} for automatic trust: ${Cause.pretty(cause)}`,
+            ).pipe(Effect.as(false)),
+          ),
+        );
+
       // Notices a new .chernabog/ on a config branch, GitHub's default: trusted, it restarts the
       // daemon on it once nothing is executing; untrusted, the repo starts no new runs.
       const checkConfig = Effect.gen(function* () {
@@ -1975,7 +2022,7 @@ export const runDaemon = Effect.gen(function* () {
 
           if (trusted) {
             yield* reloadOn(repo, tree.success);
-          } else {
+          } else if (!(yield* trustAutomatically(repo, tree.success))) {
             yield* notifyUntrusted({ name: repo.name, slug: repo.enrolled.repo }, tree.success);
           }
         }

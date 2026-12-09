@@ -445,7 +445,19 @@ transitive reach), the coverage floors and the baseline.
   `ReadPendingTrustQuery` (the tree on the default branch and the diff the
   CLI prints), `POST` sends that tree back as `expectedTree`, and the command
   refuses with `ConfigTreeMoved`, trusting nothing, if the branch moved since.
-  The CLI names no tree: it prints what it trusts as it trusts it. The command
+  The CLI names no tree: it prints what it trusts as it trusts it. The one
+  other way past the gate is `AutoTrustRepoCommand` (#924): the daemon's own
+  tick dispatches it, never an adapter a person or an agent reaches, for a
+  repo whose entry sets `autoTrust: { fromRepo: true }` (off by default). The
+  `AutoTrust` domain service (`domain-services/auto-trust.domain-service.ts`)
+  decides: every changed path since the trusted record's `commit` is under a
+  package the trusted tree's `chernabog.fromRepo` names (so a change to
+  `.chernabog/` waits), and each first-parent commit was merged by a persona
+  through a pull request carrying `auto:ship` that a persona approved on its
+  head, as `MergeEvidenceClient` reads from GitHub. A check that can't finish
+  waits for a person, never trusts. The record keeps `commit` and `automatic`
+  (why); the daemon logs it and notifies. It accepts that agent-written,
+  agent-approved code runs unread. The command
   dispatches `RepoTrusted` (`trust-record.events.ts`) once the record is
   saved. The daemon and `doctor` read trust through `FindTrustedTreeQuery`,
   `status` through `CheckTrustQuery`. When the daemon notices a new tree

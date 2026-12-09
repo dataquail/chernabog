@@ -134,4 +134,25 @@ describe("trustRepoHandler", () => {
       expect(yield* DispatchedEvents).toEqual([]);
     }).pipe(Effect.provide(trusting("aaaa", []))),
   );
+
+  effect("records the commit the tree was read at, for an automatic trust to start from", () =>
+    Effect.gen(function* () {
+      yield* trustRepoHandler(target);
+
+      const saved = yield* (yield* TrustRecordsRepository).findOne(
+        TrustRecordSpecifications.forRepo(repo),
+      );
+
+      expect(Option.flatMap(saved, (found) => found.commit)).toEqual(Option.some("c9"));
+      expect(Option.flatMap(saved, (found) => found.automatic)).toEqual(Option.none());
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          RecordedEvents,
+          ConfigTreeClientFake({ "/src/demo": "aaaa" }, { commit: "c9" }),
+          TrustRecordsRepositoryFake([]),
+        ),
+      ),
+    ),
+  );
 });
