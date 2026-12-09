@@ -304,6 +304,9 @@ export const makeFake = (
   ]);
 
   const comments: Array<Comment> = [];
+
+  // Every PATCH sent, such as one that closes a pull request or an issue.
+  const patches: Array<{ readonly path: string; readonly body: Option.Option<Json> }> = [];
   // The last comment id given: ids only grow, as GitHub's do, so a comment a
   // test deletes leaves its id unused.
   let commentIds = 0;
@@ -547,6 +550,11 @@ export const makeFake = (
   const author = {
     consider: "address",
     resolve: "resolved",
+    // What a resolving agent that says "superseded" names on the base, and
+    // whether it says the base resolved the issue; how the redo session ends.
+    by: "#768",
+    resolvesIssue: false,
+    redo: "redone",
     closes: false,
     asks: new Array<string>(),
     leaves: new Array<string>(),
@@ -761,6 +769,7 @@ export const makeFake = (
   // An edit of a comment, by its id, of the pull request's body, or of
   // another branch's pull request's base.
   const edit = (path: string, body: Option.Option<Json>): Json => {
+    patches.push({ path, body });
     const editing = Option.flatMap(body, Schema.decodeUnknownOption(Editing));
     const commentId = path.match(/^\/repos\/[^/]+\/[^/]+\/issues\/comments\/(\d+)$/);
 
@@ -786,6 +795,33 @@ export const makeFake = (
     return {};
   };
 
+  // What the agent answers resolve-conflicts: a redone change or a resolved
+  // merge is a commit.
+  const conflictAnswer = (schema: string): Option.Option<Json> => {
+    if (schema.includes('"redone"')) {
+      if (author.redo === "redone") {
+        git.commits += 1;
+      }
+
+      return Option.some({ status: author.redo, summary: "Redid the change on the base." });
+    }
+
+    if (schema.includes('"resolved"')) {
+      if (author.resolve === "resolved") {
+        git.commits += 1;
+      }
+
+      return Option.some({
+        status: author.resolve,
+        summary: "Kept both sides of README.md.",
+        by: author.by,
+        resolvesIssue: author.resolvesIssue,
+      });
+    }
+
+    return Option.none();
+  };
+
   // What the agent answers, by the shape the step asked for.
   const answerFor = (request: AgentRequest): Json => {
     const schema = Option.match(request.outputSchema, { onNone: () => "", onSome: printJson });
@@ -805,13 +841,10 @@ export const makeFake = (
       };
     }
 
-    // resolve-conflicts: a resolved merge is a commit.
-    if (schema.includes('"resolved"')) {
-      if (author.resolve === "resolved") {
-        git.commits += 1;
-      }
+    const conflict = conflictAnswer(schema);
 
-      return { status: author.resolve, summary: "Kept both sides of README.md." };
+    if (Option.isSome(conflict)) {
+      return conflict.value;
     }
 
     if (schema.includes("decline")) {
@@ -1606,6 +1639,7 @@ export const makeFake = (
     labelsOf,
     setLabels,
     comments,
+    patches,
     reviews,
     adapters,
     comment,
