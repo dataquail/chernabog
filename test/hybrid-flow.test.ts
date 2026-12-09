@@ -182,8 +182,8 @@ describe("human-initiated", () => {
       fake.merge.ci = { state: "red", failedChecks: ["test"] };
       const finished = yield* runToEnd(yield* starting, fake, work);
       expect(finished.status).toBe("needs-human");
-      expect(summaryOf(finished)).toContain("CI is still red after 3 fix attempts");
-      expect(fake.git.pushes).toBe(4);
+      expect(summaryOf(finished)).toContain("CI is still red after 10 fix attempts");
+      expect(fake.git.pushes).toBe(11);
     }),
   );
 

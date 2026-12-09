@@ -93,7 +93,7 @@ describe("a repeat that parks on CI, then fixes red, then parks again", () => {
           // CI went red, and once the fix is pushed, pends again: each run
           // that takes the park up fixes red in its round, and parks in the
           // next, until red has had every round.
-          for (let take = 0; take < 6 && status === "ended-at-park"; take++) {
+          for (let take = 0; take < 12 && status === "ended-at-park"; take++) {
             fake.merge.ci = red();
 
             const taken = yield* Effect.fromOption(

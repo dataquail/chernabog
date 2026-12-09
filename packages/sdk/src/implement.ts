@@ -1836,10 +1836,15 @@ export class CiRoundsSpent extends Schema.TaggedError<
 // Fails with CiRoundsSpent once `round` passes the settings' ciRounds in
 // every one of the fresh sessions freshAttempts allows (#910): the rounds
 // count on across them, so attempt n starts at round (n - 1) * ciRounds + 1.
-export const ciRoundsLeft = (round: number, failedChecks: ReadonlyArray<string>) =>
+export const ciRoundsLeft = (
+  round: number,
+  failedChecks: ReadonlyArray<string>,
+  withPerson = false,
+) =>
   Effect.gen(function* () {
     const { freshAttempts, rounds } = yield* Settings.ci;
-    const sessions = 1 + freshAttempts;
+    const sessions =
+      1 + freshAttemptsFor(Option.some({ ...thisRunsSession, withPerson }), freshAttempts);
 
     if (round > rounds * sessions) {
       return yield* new CiRoundsSpent({ rounds: rounds * sessions, failedChecks, sessions });
@@ -1847,8 +1852,12 @@ export const ciRoundsLeft = (round: number, failedChecks: ReadonlyArray<string>)
   });
 
 // As ciRoundsLeft, for a recipe, which hands the run to a person.
-export const withinCiRounds = (round: number, failedChecks: ReadonlyArray<string>) =>
-  ciRoundsLeft(round, failedChecks).pipe(
+export const withinCiRounds = (
+  round: number,
+  failedChecks: ReadonlyArray<string>,
+  withPerson = false,
+) =>
+  ciRoundsLeft(round, failedChecks, withPerson).pipe(
     Effect.catchTag("CiRoundsSpent", (spent) =>
       Effect.fail(new NeedsHuman({ reason: spent.message })),
     ),
@@ -1934,7 +1943,7 @@ const waitForCiIn = <E, R>(
         return Option.none<number>();
       }
 
-      yield* withinCiRounds(round, reading.failedChecks);
+      yield* withinCiRounds(round, reading.failedChecks, target.withPerson === true);
       yield* fixCi(pullRequest, round, reading.failedChecks, yield* fixIn, target, options);
     }
   });

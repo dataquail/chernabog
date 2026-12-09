@@ -285,7 +285,9 @@ describe("a loop cap", () => {
   let sandbox: Sandbox;
 
   beforeAll(() => {
-    sandbox = openSandbox({ settings: { localGate: ["false"], localGateRounds: 1 } });
+    sandbox = openSandbox({
+      settings: { localGate: ["false"], localGateRounds: 1, freshAttempts: 0 },
+    });
   });
 
   afterAll(async () => {
