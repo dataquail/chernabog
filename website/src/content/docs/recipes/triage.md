@@ -21,13 +21,14 @@ A run that ends `failed`, `needs-human` or `interrupted` says so in `chernabog s
 
 1. `diagnose`: one agent session reads every run at once in a read-only checkout of the base branch, with the triage prompt, and answers one finding per root cause, each naming its runs and a verdict. Runs an issue named since the trigger looked are left out, with no session when none is left; so is a run the agent names that it wasn't given, or names twice. A run it leaves out waits for the next run.
 2. One finding at a time (`atOnce: 1`), so a fix one writes counts toward the next's open fixes:
+   - `requeue-stranded#<lane>`: when the diagnosis says its runs ended `needs-human` on a failure of this machine's setup (the sandbox, the container, the launcher, as their logs show), and a run of any flow has ended `done` since, so the machine is healthy now, each issue those runs left with a person that still carries `auto:needs-human` goes back in the queue: `auto:needs-human` comes off, `auto:eligible` goes on, and a comment says why. A person's own hand-off, and any other ending, is left alone.
    - `own-work#<lane>`: whether any of its runs worked on triage's own issue, or a pull request labelled `triage` or that closes one. One did: a fix triage asked for failed, so the finding is written for a person.
    - The verdict:
-     - **fix**: a flaw an agent can fix. `open-fixes#<lane>` counts the open issues triage wrote as fixes. With fewer than three open, it is written labelled `triage` and `auto:ship`, for [`implement`](/chernabog/recipes/implement/), and its body asks for a test that reproduces the failure before the fix. With three open, it is written for a person instead.
-     - **person**: the setup, or a decision a person makes. Written labelled `triage` and `auto:needs-human`.
+     - **fix**: a flaw an agent can fix. `open-fixes#<lane>` counts the open issues triage wrote as fixes. With fewer than eight open, it is written labelled `triage` and `auto:ship`, for [`implement`](/chernabog/recipes/implement/), and its body asks for a test that reproduces the failure before the fix. With eight open, it is written for a person instead.
+     - **person**: only what a person alone can do: credentials, billing or account limits, the physical machine, a decision about product intent. Written labelled `triage` and `auto:needs-human`. Where chernabog's own behaviour made it a person's problem (it handed work over, didn't wait, didn't retry), the diagnosis also writes a **fix** for that behaviour, in `src/` as readily as in a recipe, so one cause may be two issues: a run may be in one finding of each verdict, never two of the same.
      - **intended**: the run ended as its flow means it to. Written, then closed as not planned (`close-issue-<n>#<lane>`), so a person can check the reasoning.
-     - **known**: an open issue already has the cause. `evidence#<lane>` comments the runs on it, and the finding is written and closed as a duplicate (or not planned, where GitHub has no duplicate reason). A known cause with no issue named is written for a person.
-   - `file-issue#<lane>` writes the issue. Its body ends with two hidden markers: the runs it names (`chernabog-triage-runs`), which keep a run from being triaged twice, and the verdict it was written with (`chernabog-triage-verdict`), which counts a fix as open after `implement` took `auto:ship` off it. A valve's note is quoted at the top, and says what the diagnosis said when it was overridden. Tokens (`ghp_…`, `github_pat_…`, `sk-ant-…`) are redacted from the title and body once more, since issues may be public. An issue labelled `triage` that already names one of its runs is taken as written, so a run that repeats writes nothing twice.
+     - **known**: an open issue already has the cause. `evidence#<lane>` comments the runs on it, and, when the issue is open and carries none of `auto:eligible`, `auto:ship`, `auto:needs-human` or `auto:epic`, adds `auto:eligible` and `auto:ship` to it and says so in that comment, so an agent takes it. The finding is written and closed as a duplicate (or not planned, where GitHub has no duplicate reason). A known cause with no issue named is written for a person.
+   - `file-issue#<lane>` writes the issue. Its body ends with two hidden markers: the runs it names (`chernabog-triage-runs`), which keep a run from being triaged twice, and the verdict it was written with (`chernabog-triage-verdict`), which counts a fix as open after `implement` took `auto:ship` off it. A valve's note is quoted at the top, and says what the diagnosis said when it was overridden. Tokens (`ghp_…`, `github_pat_…`, `sk-ant-…`) are redacted from the title and body once more, since issues may be public. An issue labelled `triage` that already names one of its runs, and was written with the same verdict, is taken as written, so a run that repeats writes nothing twice.
 
 ## Settings
 
@@ -35,7 +36,7 @@ A run that ends `failed`, `needs-human` or `interrupted` says so in `chernabog s
 flows:
   triage:
     settings:
-      openFixes: 5   # how many fixes triage wrote may be open at once; default the document's 3
+      openFixes: 5   # how many fixes triage wrote may be open at once; default the document's 8
       base: main     # the branch the diagnosis reads
       labels: { triage: triage }   # the label its issues carry
 ```
@@ -47,7 +48,7 @@ flows:
 - **What counts as ending badly.** `runs.endedBadly`'s `endings`. `lost` is left out: a run that lost its claim ends that way by design.
 - **The window and the batch.** `within`, `most` and `logLines`. A longer log tail gives the agent more to read and costs more context.
 - **What each verdict writes.** A repo that wants every fix reviewed by a person first writes `fix` with `labels: [needsHuman]`.
-- **The valves.** Each is an `on:` branch in the document; `most: 3` on `triage.openFixes` is the default the `openFixes` setting overrides.
+- **The valves.** Each is an `on:` branch in the document; `most: 8` on `triage.openFixes` is the default the `openFixes` setting overrides.
 - **The prompt.** The package's prompt is general. A repo that knows where its flows' causes usually are says so in its copy, as chernabog's own does.
 
 ## Known limits

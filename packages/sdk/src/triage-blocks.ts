@@ -49,6 +49,7 @@ import {
   ToPerson,
 } from "./block.ts";
 import * as Implement from "./implement.ts";
+import { LABELS as PLAN_LABELS } from "./plan-labels.ts";
 import { renderPrompt } from "./prompt.ts";
 import * as Settings from "./settings.ts";
 
@@ -94,6 +95,7 @@ const NamedRun = Schema.Struct({
   flow: Schema.String,
   itemKey: Schema.String,
   status: Schema.String,
+  finishedAt: Schema.String,
 });
 
 type NamedRun = typeof NamedRun.Type;
@@ -106,6 +108,7 @@ const FindingRecord = Schema.Struct({
   title: Schema.String,
   body: Schema.String,
   existing: Schema.Option(Schema.Finite),
+  setupFailure: Schema.Boolean,
   runs: Schema.Array(NamedRun),
 });
 
@@ -118,6 +121,9 @@ export type Finding = {
   readonly title: string;
   readonly body: string;
   readonly existing: Option.Option<IssueNumber>;
+  // The runs ended on a failure of this machine's setup (its sandbox, its
+  // launcher), not on the work, as the diagnosis read their logs.
+  readonly setupFailure: boolean;
   readonly runs: ReadonlyArray<NamedRun>;
 };
 
@@ -136,6 +142,11 @@ const markedRuns = (body: string): ReadonlyArray<string> =>
 // The verdict an issue was written with, so open fixes are counted after the
 // implement flow took auto:ship off them.
 const verdictMarker = (verdict: Verdict) => `<!-- chernabog-triage-verdict ${verdict} -->`;
+
+// Whether an issue's body says it was written with `verdict`, or says no
+// verdict at all.
+const writtenAs = (body: string, verdict: Verdict) =>
+  body.includes(verdictMarker(verdict)) || !body.includes("<!-- chernabog-triage-verdict ");
 
 const IssueFields = Schema.Struct({
   number: Schema.Finite,
@@ -308,6 +319,11 @@ const diagnosisJsonSchema = {
             type: "integer",
             description: "For known: the number of the open issue that already has this cause",
           },
+          setupFailure: {
+            type: "boolean",
+            description:
+              "True when the runs ended needs-human on a failure of this machine's setup (sandbox, container, launcher), shown in their logs, and not on the work or a person's own hand-off",
+          },
         },
         required: ["runs", "verdict", "title", "body"],
         additionalProperties: false,
@@ -326,6 +342,7 @@ const Answer = Schema.Struct({
       title: Schema.String,
       body: Schema.String,
       existing: Schema.optionalKey(Schema.Finite),
+      setupFailure: Schema.optionalKey(Schema.Boolean),
     }),
   ),
 });
@@ -363,6 +380,15 @@ const describeRun = (run: TriagedRun) => {
 };
 
 const NO_RUNS = "no new runs to triage";
+
+// Whether a finding of `verdict` may explain a run that `earlier` verdicts
+// explain already: one each of person and fix, never the same twice.
+const mayExplain = (earlier: Option.Option<ReadonlySet<Verdict>>, verdict: Verdict) =>
+  Option.match(earlier, {
+    onNone: () => true,
+    onSome: (had) =>
+      had.size === 1 && (verdict === "fix" || verdict === "person") && !had.has(verdict),
+  });
 
 // The agent reads the runs against the base branch, in a read-only checkout,
 // and finds their root causes, each a lane of its own. Runs an issue has
@@ -409,17 +435,28 @@ const diagnose = (given: EndedRuns) =>
         ),
       );
 
-      // Only runs it was given, each once; any it left out wait for the next run.
+      // Only runs it was given, each once, but for a person's finding and a
+      // fix of chernabog's own behaviour about the same cause (a run may be
+      // in one of each); any it left out wait for the next run.
       const byId = new Map(runs.map((each) => [each.runId, each]));
-      const seen = new Set<string>();
+      const seen = new Map<string, ReadonlySet<Verdict>>();
 
       const kept = answer.issues.flatMap((issue) => {
         const explained = issue.runs.flatMap((id) =>
-          Option.toArray(Option.filter(Option.fromUndefinedOr(byId.get(id)), () => !seen.has(id))),
+          Option.toArray(
+            Option.filter(Option.fromUndefinedOr(byId.get(id)), () =>
+              mayExplain(Option.fromUndefinedOr(seen.get(id)), issue.verdict),
+            ),
+          ),
         );
 
         for (const each of explained) {
-          seen.add(each.runId);
+          const had = Option.getOrElse(
+            Option.fromUndefinedOr(seen.get(each.runId)),
+            (): ReadonlySet<Verdict> => new Set(),
+          );
+
+          seen.set(each.runId, new Set([issue.verdict, ...had]));
         }
 
         return Arr.match(explained, {
@@ -434,11 +471,13 @@ const diagnose = (given: EndedRuns) =>
         title: issue.title,
         body: issue.body,
         existing: Option.fromUndefinedOr(issue.existing),
+        setupFailure: issue.setupFailure ?? false,
         runs: issue.runs.map((each): NamedRun => ({
           runId: each.runId,
           flow: each.flow,
           itemKey: each.itemKey,
           status: each.status,
+          finishedAt: each.finishedAt,
         })),
       }));
 
@@ -558,6 +597,97 @@ const openFixes = (most: number, lane?: LaneId) =>
     Schema.Struct({ open: Schema.Finite, most: Schema.Finite }),
   );
 
+// An open issue no one has taken on: none of the labels that queue it, hand
+// it to a person or make it an epic. Queued with auto:eligible and auto:ship.
+// Whether it was.
+const queueKnown = (issue: number) =>
+  Effect.gen(function* () {
+    const github = yield* GitHub;
+    const repo = yield* Repo;
+    const names = yield* Settings.labels;
+
+    const found = yield* github
+      .request("GET", `/repos/${repo.slug}/issues/${issue}`, Option.none())
+      .pipe(Effect.flatMap(decodeIn(IssueFields, "evidence", `#${issue}`)));
+
+    const taken = [names.eligible, names.ship, names.needsHuman, PLAN_LABELS.epic];
+
+    if (found.state !== "open" || found.labels.some((each) => taken.includes(each.name))) {
+      return false;
+    }
+
+    yield* github.addLabel(issue, names.eligible);
+    yield* github.addLabel(issue, names.ship);
+
+    return true;
+  });
+
+// The issue a run's item names, when the run worked on an issue.
+const issueOf = (itemKey: string) =>
+  Option.filter(itemNumber(itemKey), () => itemKey.startsWith("issue-"));
+
+// Whether a run of any flow ended done on this machine after `since`.
+const healthySince = (since: string) =>
+  Effect.gen(function* () {
+    const history = yield* Effect.serviceOption(Core.RunHistory);
+
+    if (Option.isNone(history)) {
+      return false;
+    }
+
+    const ended = yield* history.value.ended(since);
+
+    return ended.some((run) => run.status === "done" && run.finishedAt > since);
+  });
+
+const requeueStranded = (finding: Finding, lane?: LaneId) =>
+  activity(
+    inLane("requeue-stranded", lane),
+    Effect.gen(function* () {
+      if (!finding.setupFailure) {
+        return { requeued: [] };
+      }
+
+      const github = yield* GitHub;
+      const repo = yield* Repo;
+      const names = yield* Settings.labels;
+      const requeued: Array<number> = [];
+
+      for (const run of finding.runs.filter((each) => each.status === "needs-human")) {
+        const number = issueOf(run.itemKey);
+
+        if (Option.isNone(number) || requeued.includes(number.value)) {
+          continue;
+        }
+
+        const found = yield* github
+          .request("GET", `/repos/${repo.slug}/issues/${number.value}`, Option.none())
+          .pipe(Effect.flatMap(decodeIn(IssueFields, "requeue-stranded", `#${number.value}`)));
+
+        const held =
+          found.state === "open" && found.labels.some((l) => l.name === names.needsHuman);
+
+        // Healthy now: something ran to its end after the failed run.
+        if (!held || !(yield* healthySince(run.finishedAt))) {
+          continue;
+        }
+
+        yield* github.removeLabel(number.value, names.needsHuman);
+        yield* github.addLabel(number.value, names.eligible);
+
+        yield* github.comment(
+          number.value,
+          `Triage put this back in the queue: run \`${run.runId}\` ended \`needs-human\` on a failure of this machine's setup, not on the work, and a later run has finished since, so the machine is healthy now.`,
+        );
+
+        requeued.push(number.value);
+      }
+
+      return { requeued };
+    }),
+    Schema.Struct({ requeued: Schema.Array(Schema.Finite) }),
+  );
+
 // Secrets the agent might have copied in, redacted once more before anything
 // is written: a repo's issues may be public.
 const SECRETS = [
@@ -619,8 +749,13 @@ const fileIssue = (filing: Filing) =>
       const names = yield* Settings.labels;
       const ids = new Set(filing.finding.runs.map((run) => run.runId));
 
-      const earlier = (yield* triageIssues("file-issue")).find((issue) =>
-        markedRuns(bodyOf(issue)).some((id) => ids.has(id)),
+      // A finding of the same verdict that names one of its runs; one with
+      // no verdict marker is from before they were written. A fix and a
+      // person's issue about one cause may share runs.
+      const earlier = (yield* triageIssues("file-issue")).find(
+        (issue) =>
+          markedRuns(bodyOf(issue)).some((id) => ids.has(id)) &&
+          writtenAs(bodyOf(issue), filing.verdict),
       );
 
       if (Predicate.isNotUndefined(earlier)) {
@@ -885,7 +1020,7 @@ export const triageBlocks = {
   "triage.addEvidence": defineAtom({
     name: "triage.addEvidence",
     about:
-      "Comments the finding's evidence, its body and the runs it names, on the open issue that already has its cause (evidence). Tokens are redacted once more.",
+      "Comments the finding's evidence, its body and the runs it names, on the open issue that already has its cause (evidence). Tokens are redacted once more. An issue that is still open and carries none of auto:eligible, auto:ship, auto:needs-human or auto:epic is queued for an agent in the same step: it gets auto:eligible and auto:ship, and the comment says so. One that carries any of them, or is closed, is only commented on.",
     inputKinds: {
       finding: FINDING,
       issue: "IssueNumber: the open issue that has the cause, from triage.verdict's known",
@@ -902,9 +1037,18 @@ export const triageBlocks = {
       activity(
         inLane("evidence", input.lane),
         Effect.gen(function* () {
-          yield* (yield* GitHub).comment(
+          const github = yield* GitHub;
+          const queued = yield* queueKnown(input.issue);
+
+          const said = Option.match(Option.liftPredicate(queued, Boolean), {
+            onNone: () => "",
+            onSome: () =>
+              "\n\nNo agent had this issue: triage added `auto:eligible` and `auto:ship` to it, so an agent takes it.",
+          });
+
+          yield* github.comment(
             input.issue,
-            `Triage found more runs that ended this way:\n\n${scrub(input.finding.body)}\n\n${describeRuns(input.finding.runs)}`,
+            `Triage found more runs that ended this way:\n\n${scrub(input.finding.body)}\n\n${describeRuns(input.finding.runs)}${said}`,
           );
         }),
       ),
@@ -912,6 +1056,23 @@ export const triageBlocks = {
     outcomes: {},
     mustRoute: [],
     stepNames: ["evidence"],
+    contributes: {},
+  }),
+
+  "triage.requeueStranded": defineAtom({
+    name: "triage.requeueStranded",
+    about:
+      "Puts back in the queue the issues that runs of the finding left with a person because of this machine's setup (requeue-stranded). It acts only when the diagnosis says the runs ended on a failure of the setup, such as the sandbox or the launcher, shown in their logs; only for a run that ended needs-human on an issue that still carries auto:needs-human; and only when the machine is healthy now: a run of any flow ended done after it. It takes auto:needs-human off, puts auto:eligible back, and comments why. A person's own hand-off, or any other ending, is left alone. Its output is the issues it requeued.",
+    inputKinds: { finding: FINDING, lane: "LaneId: the finding's lane, finding.lane" },
+    outputKinds: { requeued: "the numbers of the issues it put back in the queue" },
+    outcomeKinds: {},
+    stepNames: ["requeue-stranded"],
+    inputs: { finding: "required", lane: "optional" },
+    run: (input: { readonly finding: Finding; readonly lane?: LaneId }) =>
+      requeueStranded(input.finding, input.lane),
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    outcomes: {},
+    mustRoute: [],
     contributes: {},
   }),
 

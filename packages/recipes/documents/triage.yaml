@@ -9,13 +9,22 @@
 # - fix: a flaw an agent can fix, queued with auto:ship for implement,
 #   whose fix starts from a test that reproduces the failure (the prompt
 #   asks the agent to say so in the issue);
-# - person: the environment or the setup, or a decision a person makes,
-#   labelled auto:needs-human;
+# - person: only what a person alone can do (credentials, billing or account
+#   limits, the physical machine, a decision about product intent),
+#   labelled auto:needs-human. Where chernabog's own behaviour made it a
+#   person's problem (handing work over, not waiting, not retrying), the
+#   diagnosis also writes a fix for that behaviour, so one cause may be two
+#   issues;
 # - intended: the run ended as its flow means, written and closed as not
 #   planned, so a person can check the reasoning;
 # - known: an open issue already has the cause; the runs' evidence goes on
 #   it as a comment, and the triage issue is written and closed as a
-#   duplicate.
+#   duplicate. An open issue with none of auto:eligible, auto:ship,
+#   auto:needs-human or auto:epic is queued with auto:eligible and
+#   auto:ship, so an agent takes it.
+#
+# Issues a run left with a person on a failure of the machine's setup (a
+# sandbox or launcher) go back in the queue once the machine is healthy.
 #
 # Three valves keep a bad diagnosis from feeding itself: a run that worked
 # on triage's own issue or pull request, a known cause with no issue named,
@@ -68,6 +77,11 @@ steps:
                   note: "Written for a person: a run here worked on triage's own issue or pull request, so a fix triage asked for failed."
               - end: done
                 summary: ownFiled.summary
+      # Items a run left with a person on a failure of the machine's setup
+      # go back in the queue once the machine is healthy.
+      - id: requeued
+        use: triage.requeueStranded
+        in: { finding: finding, lane: finding.lane }
       - id: verdict
         use: triage.verdict
         in: { finding: finding }
@@ -77,7 +91,7 @@ steps:
               - id: fixes
                 use: triage.openFixes
                 in: { lane: finding.lane }
-                with: { most: 3 }
+                with: { most: 8 }
                 on:
                   full:
                     steps:

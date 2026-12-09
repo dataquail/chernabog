@@ -139,6 +139,24 @@ const makeGitHub = (seeded: ReadonlyArray<Issue> = []) => {
       };
     });
 
+  const addLabel = (number: number, label: string) =>
+    Effect.sync(() => {
+      requests.push(`POST /repos/${SLUG}/issues/${number}/labels`);
+
+      for (const found of Option.toArray(Option.fromUndefinedOr(issues.get(number)))) {
+        found.labels = [...found.labels, label];
+      }
+    });
+
+  const removeLabel = (number: number, label: string) =>
+    Effect.sync(() => {
+      requests.push(`DELETE /repos/${SLUG}/issues/${number}/labels/${label}`);
+
+      for (const found of Option.toArray(Option.fromUndefinedOr(issues.get(number)))) {
+        found.labels = found.labels.filter((each) => each !== label);
+      }
+    });
+
   const comment = (on: number, body: string) =>
     Effect.sync(() => {
       requests.push(`POST /repos/${SLUG}/issues/${on}/comments`);
@@ -185,7 +203,7 @@ const makeGitHub = (seeded: ReadonlyArray<Issue> = []) => {
       return {};
     });
 
-  return { issues, comments, requests, request, createIssue, comment };
+  return { issues, comments, requests, request, createIssue, comment, addLabel, removeLabel };
 };
 
 type FakeGitHub = ReturnType<typeof makeGitHub>;
@@ -248,6 +266,7 @@ const servicesFor = (
   github: FakeGitHub,
   answer: (request: AgentRequest) => Json,
   settings: Settings.FlowSettings["Service"]["input"] = {},
+  history: Option.Option<RunHistory["Service"]> = Option.none(),
 ) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
@@ -262,6 +281,8 @@ const servicesFor = (
         request: github.request,
         createIssue: github.createIssue,
         comment: github.comment,
+        addLabel: github.addLabel,
+        removeLabel: github.removeLabel,
       }),
       Context.add(Settings.FlowSettings, { input: settings }),
       Context.add(Worktree, {
@@ -292,7 +313,12 @@ const servicesFor = (
       Context.add(Signals, Signals.of({ register: () => Effect.void })),
     );
 
-    return { asked, checkedOut, context };
+    const withHistory = Option.match(history, {
+      onNone: () => context,
+      onSome: (found) => Context.add(context, RunHistory, found),
+    });
+
+    return { asked, checkedOut, context: withHistory };
   });
 
 const triggerRun = (github: FakeGitHub, history: Option.Option<RunHistory["Service"]>) =>
@@ -323,9 +349,10 @@ const workflowRun = (
   work: WorkItem,
   answer: (request: AgentRequest) => Json,
   settings: Settings.FlowSettings["Service"]["input"] = {},
+  history: Option.Option<RunHistory["Service"]> = Option.none(),
 ) =>
   Effect.gen(function* () {
-    const { asked, checkedOut, context } = yield* servicesFor(github, answer, settings);
+    const { asked, checkedOut, context } = yield* servicesFor(github, answer, settings, history);
 
     const run = Run.of({
       flow: "triage",
@@ -598,15 +625,25 @@ describe("triage's workflow", () => {
     }),
   );
 
-  effect("writes a fourth open fix for a person instead", () =>
+  effect("writes a ninth open fix for a person instead", () =>
     Effect.gen(function* () {
       const fixBody = "<!-- chernabog-triage-verdict fix -->";
 
+      const open = Arr.range(60, 66).map((number) =>
+        // The implement run took auto:ship off some, but they are still open fixes.
+        seeded(
+          number,
+          Arr.filter(["triage", "auto:ship"], (label) => label === "triage" || number % 2 === 0),
+          `${marked([`x${number}`])}\n${fixBody}`,
+        ),
+      );
+
       const github = makeGitHub([
-        seeded(60, ["triage", "auto:ship"], `${marked(["x"])}\n${fixBody}`),
-        // The implement run took auto:ship off it, but it is still an open fix.
-        seeded(61, ["triage"], `${marked(["y"])}\n${fixBody}`),
-        { ...seeded(62, ["triage", "auto:ship"], `${marked(["z"])}\n${fixBody}`), state: "closed" },
+        ...open,
+        {
+          ...seeded(70, ["triage", "auto:ship"], `${marked(["z"])}\n${fixBody}`),
+          state: "closed",
+        },
       ]);
 
       const work = yield* itemFor(github, [ended(RUN_A), ended(RUN_B, { hoursAgo: 2 })]);
@@ -690,7 +727,7 @@ describe("triage's workflow", () => {
       yield* workflowRun(github, work, () => ({
         issues: [
           finding([RUN_A, "not-given"], "person", { body: `token ${token} leaked` }),
-          finding([RUN_A], "fix"),
+          finding([RUN_A], "person"),
         ],
       }));
 
@@ -725,6 +762,132 @@ describe("triage's workflow", () => {
       expect(again.asked).toEqual([]);
       expect(again.summary).toBe("no new runs to triage");
       expect(newIssues(github)).toHaveLength(1);
+    }),
+  );
+
+  effect("queues the open issue a known cause is on for an agent, and says so", () =>
+    Effect.gen(function* () {
+      const github = makeGitHub([seeded(50, ["bug"])]);
+      const work = yield* itemFor(github, [ended(RUN_A)]);
+
+      yield* workflowRun(github, work, () => ({
+        issues: [finding([RUN_A], "known", { existing: 50 })],
+      }));
+
+      expect(github.issues.get(50)?.labels).toEqual(["bug", "auto:eligible", "auto:ship"]);
+      expect(github.comments).toHaveLength(1);
+      expect(github.comments[0].body).toContain("triage added `auto:eligible` and `auto:ship`");
+    }),
+  );
+
+  for (const [name, existing] of [
+    ["auto:eligible", seeded(50, ["auto:eligible"])],
+    ["auto:ship", seeded(50, ["auto:ship"])],
+    ["auto:needs-human", seeded(50, ["auto:needs-human"])],
+    ["auto:epic", seeded(50, ["auto:epic"])],
+    ["closed", { ...seeded(50, ["bug"]), state: "closed" as const }],
+  ] as const) {
+    effect(`only comments on a known issue that is ${name}`, () =>
+      Effect.gen(function* () {
+        const github = makeGitHub([existing]);
+        const work = yield* itemFor(github, [ended(RUN_A)]);
+
+        yield* workflowRun(github, work, () => ({
+          issues: [finding([RUN_A], "known", { existing: 50 })],
+        }));
+
+        expect(github.issues.get(50)?.labels).toEqual(existing.labels);
+        expect(github.comments).toHaveLength(1);
+        expect(github.comments[0].body).not.toContain("auto:eligible");
+      }),
+    );
+  }
+
+  effect("writes a person's issue and a fix for chernabog's behaviour from one cause", () =>
+    Effect.gen(function* () {
+      const github = makeGitHub();
+      const work = yield* itemFor(github, [ended(RUN_A)]);
+
+      yield* workflowRun(github, work, () => ({
+        issues: [
+          finding([RUN_A], "person", { title: "Start Docker" }),
+          finding([RUN_A], "fix", { title: "Wait for Docker, don't hand off" }),
+          finding([RUN_A], "fix", { title: "A third" }),
+        ],
+      }));
+
+      expect(newIssues(github).map((issue) => [issue.title, issue.labels])).toEqual([
+        ["Start Docker", ["triage", "auto:needs-human"]],
+        ["Wait for Docker, don't hand off", ["triage", "auto:ship"]],
+      ]);
+    }),
+  );
+
+  const stranded = (github: FakeGitHub, doneLater: boolean) =>
+    Effect.gen(function* () {
+      const runs = [
+        ended(RUN_A, { status: "needs-human", hoursAgo: 3 }),
+        ...Arr.filter(
+          [ended(RUN_B, { status: "done", itemKey: "issue-30", hoursAgo: 1 })],
+          () => doneLater,
+        ),
+      ];
+
+      const work = yield* itemFor(github, [runs[0]]);
+
+      return yield* workflowRun(
+        github,
+        work,
+        () => ({
+          issues: [finding([RUN_A], "person", { setupFailure: true })],
+        }),
+        {},
+        Option.some(historyOf(runs)),
+      );
+    });
+
+  effect("puts an issue a setup failure left with a person back in the queue", () =>
+    Effect.gen(function* () {
+      const github = makeGitHub([seeded(12, ["auto:needs-human"])]);
+
+      yield* stranded(github, true);
+
+      expect(github.issues.get(12)?.labels).toEqual(["auto:eligible"]);
+      expect(github.comments.find((comment) => comment.on === 12)?.body).toContain(RUN_A);
+    }),
+  );
+
+  effect("leaves a stranded issue while the machine hasn't run anything since", () =>
+    Effect.gen(function* () {
+      const github = makeGitHub([seeded(12, ["auto:needs-human"])]);
+
+      yield* stranded(github, false);
+
+      expect(github.issues.get(12)?.labels).toEqual(["auto:needs-human"]);
+      expect(github.comments).toEqual([]);
+    }),
+  );
+
+  effect("never requeues an issue when the diagnosis names no setup failure", () =>
+    Effect.gen(function* () {
+      const github = makeGitHub([seeded(12, ["auto:needs-human"])]);
+
+      const runs = [
+        ended(RUN_A, { status: "needs-human", hoursAgo: 3 }),
+        ended("done-1", { status: "done", hoursAgo: 1 }),
+      ];
+
+      const work = yield* itemFor(github, [runs[0]]);
+
+      yield* workflowRun(
+        github,
+        work,
+        () => ({ issues: [finding([RUN_A], "person")] }),
+        {},
+        Option.some(historyOf(runs)),
+      );
+
+      expect(github.issues.get(12)?.labels).toEqual(["auto:needs-human"]);
     }),
   );
 });
