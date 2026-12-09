@@ -626,8 +626,10 @@ const queueKnown = (issue: number) =>
 const issueOf = (itemKey: string) =>
   Option.filter(itemNumber(itemKey), () => itemKey.startsWith("issue-"));
 
-// Whether a run of any flow ended done on this machine after `since`.
-const healthySince = (since: string) =>
+// Whether `run`'s item may go back in the queue: a run of any flow ended
+// done on this machine after it, so the machine is healthy now, and no run
+// has taken its item up since, so no one else has it.
+const mayRequeue = (run: NamedRun) =>
   Effect.gen(function* () {
     const history = yield* Effect.serviceOption(Core.RunHistory);
 
@@ -635,9 +637,14 @@ const healthySince = (since: string) =>
       return false;
     }
 
-    const ended = yield* history.value.ended(since);
+    const later = (yield* history.value.ended(run.finishedAt)).filter(
+      (each) => each.runId !== run.runId && each.finishedAt > run.finishedAt,
+    );
 
-    return ended.some((run) => run.status === "done" && run.finishedAt > since);
+    return (
+      later.some((each) => each.status === "done") &&
+      !later.some((each) => each.itemKey === run.itemKey)
+    );
   });
 
 const requeueStranded = (finding: Finding, lane?: LaneId) =>
@@ -664,15 +671,11 @@ const requeueStranded = (finding: Finding, lane?: LaneId) =>
           .request("GET", `/repos/${repo.slug}/issues/${number.value}`, Option.none())
           .pipe(Effect.flatMap(decodeIn(IssueFields, "requeue-stranded", `#${number.value}`)));
 
-        const held =
-          found.state === "open" && found.labels.some((l) => l.name === names.needsHuman);
-
-        // Healthy now: something ran to its end after the failed run.
-        if (!held || !(yield* healthySince(run.finishedAt))) {
+        if (found.state !== "open" || !(yield* mayRequeue(run))) {
           continue;
         }
 
-        yield* github.removeLabel(number.value, names.needsHuman);
+        yield* github.removeLabel(number.value, names.needsHuman).pipe(Effect.ignore);
         yield* github.addLabel(number.value, names.eligible);
 
         yield* github.comment(
@@ -1062,7 +1065,7 @@ export const triageBlocks = {
   "triage.requeueStranded": defineAtom({
     name: "triage.requeueStranded",
     about:
-      "Puts back in the queue the issues that runs of the finding left with a person because of this machine's setup (requeue-stranded). It acts only when the diagnosis says the runs ended on a failure of the setup, such as the sandbox or the launcher, shown in their logs; only for a run that ended needs-human on an issue that still carries auto:needs-human; and only when the machine is healthy now: a run of any flow ended done after it. It takes auto:needs-human off, puts auto:eligible back, and comments why. A person's own hand-off, or any other ending, is left alone. Its output is the issues it requeued.",
+      "Puts back in the queue the issues that runs of the finding left with a person because of this machine's setup (requeue-stranded). It acts only when the diagnosis says the runs ended on a failure of the setup, such as the sandbox or the launcher, shown in their logs; only for a run that ended needs-human on an issue that is still open; and only when the machine is healthy now (a run of any flow ended done after it) and no run has taken the issue up since. It takes auto:needs-human off, puts auto:eligible back, and comments why. A person's own hand-off, or any other ending, is left alone. Its output is the issues it requeued.",
     inputKinds: { finding: FINDING, lane: "LaneId: the finding's lane, finding.lane" },
     outputKinds: { requeued: "the numbers of the issues it put back in the queue" },
     outcomeKinds: {},
