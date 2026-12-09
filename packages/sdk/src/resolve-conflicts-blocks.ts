@@ -427,6 +427,64 @@ export const resolveConflictsBlocks = {
   "conflict.resolve": defineAtom({
     name: "conflict.resolve",
     about:
+      "Merges the pull request's base into its branch, never by a rebase, and has an agent resolve the conflicts and commit the merge, in a session of the run's own. On a layer of a stack whose layer below squash- or rebase-merged into the base, it first records that layer's commits as already here (merged-below, update-from-base#resolve), so the merge doesn't bring back what the base has since moved or deleted; the agent resolves what that leaves, and with nothing left no agent runs. A conflict in the base before that layer's commits stops the record short, and once the agent commits it the flow merges again (resolve-2). Superseded by conflict.decide, which also routes a superseded pull request and redoes a semantic conflict; an answer of either here goes to a person. Its prompt is .chernabog/prompts/resolve-conflicts.md, which `chernabog recipes add resolve-conflicts` bakes.",
+    inputKinds: {
+      pr: "PullRequestNumber",
+      branch: "BranchName: the pull request's, trigger.branch",
+      base: "BaseBranch: the pull request's base, the layer below's branch on a layer of a stack, trigger.base",
+      worktree: "WorktreePath: from author.worktree",
+    },
+    outputKinds: {
+      resolution: "what the agent said: status and summary",
+      summary: "which files conflicted and how each was resolved, for conflict.report",
+      session: "the session that resolved the conflict, for change.check and ci.fix",
+      committed: "Committed: proof for branch.push",
+    },
+    outcomeKinds: {
+      "needs-human":
+        "an object: reason, why only a person can settle the conflict, for pr.handToPerson",
+    },
+    stepNames: ["merged-below", "update-from-base", "resolve"],
+    before: ["gate.local", "branch.push"],
+    inputs: { pr: "required", branch: "required", base: "required", worktree: "required" },
+    run: (input: {
+      readonly pr: PullRequestNumber;
+      readonly branch: BranchName;
+      readonly base: BaseBranch;
+      readonly worktree: WorktreePath;
+    }) =>
+      Effect.gen(function* () {
+        const run = yield* Run;
+        const sessionId = Implement.sessionIdFor(run.runId, "resolve-conflicts");
+
+        const resolution = yield* resolveWithBelow(
+          { pullRequest: input.pr, headRef: input.branch, baseRef: input.base },
+          input.worktree,
+          sessionId,
+        );
+
+        return {
+          resolution,
+          summary: resolution.summary,
+          session: { sessionId: Option.some(sessionId), adapter: Option.none<string>() },
+          committed: new Committed({}),
+        };
+      }),
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    outcomes: {
+      "needs-human": (done: { readonly resolution: Resolution }) =>
+        Option.liftPredicate(
+          { reason: `the merge conflict needs a person:\n\n${done.resolution.summary}` },
+          () => done.resolution.status !== "resolved",
+        ),
+    },
+    mustRoute: ["needs-human"],
+    contributes: { settings: { ...Settings.Rules.fields, ...Settings.LocalGate.fields } },
+  }),
+
+  "conflict.decide": defineAtom({
+    name: "conflict.decide",
+    about:
       "Merges the pull request's base into its branch, never by a rebase, and has an agent decide what the conflict is: a textual merge it resolves and commits, in a session of the run's own; a pull request the base already does (superseded, routed to conflict.supersede); a semantic conflict, which it redoes (redo: the base merged in keeping its tree, then the pull request's intent made again on top in a fresh session given the original diff and the issue, with a plain push, never a force-push, and never on a branch a person works on); or one whose intent is in question (needs-human, the only way to a person). On a layer of a stack whose layer below squash- or rebase-merged into the base, it first records that layer's commits as already here (merged-below, update-from-base#resolve), so the merge doesn't bring back what the base has since moved or deleted; the agent resolves what that leaves, and with nothing left no agent runs. A conflict in the base before that layer's commits stops the record short, and once the agent commits it the flow merges again (resolve-2). Its prompt is .chernabog/prompts/resolve-conflicts.md, which `chernabog recipes add resolve-conflicts` bakes.",
     inputKinds: {
       pr: "PullRequestNumber",

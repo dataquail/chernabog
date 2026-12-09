@@ -40,7 +40,7 @@ steps:
     use: author.worktree
     in: { branch: trigger.branch }
   - id: resolved
-    use: conflict.resolve
+    use: conflict.decide
     in: { pr: trigger.pr, branch: trigger.branch, base: trigger.base, worktree: worktree }
     on:
       needs-human:
