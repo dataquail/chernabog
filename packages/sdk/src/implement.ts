@@ -1843,6 +1843,7 @@ export const ciRoundsLeft = (
 ) =>
   Effect.gen(function* () {
     const { freshAttempts, rounds } = yield* Settings.ci;
+
     const sessions =
       1 + freshAttemptsFor(Option.some({ ...thisRunsSession, withPerson }), freshAttempts);
 
