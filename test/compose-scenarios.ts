@@ -2767,7 +2767,7 @@ export const EPIC_SCENARIOS = scenarios((define) => {
       setup,
       ends,
       { signal: [Epic.LAYER_CHANGED, "waiting"], changes },
-      oneAtATime(shared),
+      oneAtATime({ ship: false, ...shared }),
       did,
     );
   };
