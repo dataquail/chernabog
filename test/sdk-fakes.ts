@@ -123,6 +123,17 @@ export const ISSUE = 3;
 // The head the first push makes; each later push moves it.
 export const HEAD = "abc1234def";
 
+// What the arbiter rules and the prompts it was given, one per ruling: a
+// ruling's list of changes and its follow-ups are read only by the ruling
+// that uses them.
+export type ArbiterFake = {
+  ruling: "approve" | "revise" | "person";
+  summary: string;
+  changes: Array<string>;
+  followUps: Array<{ readonly title: string; readonly body: string }>;
+  prompts: Array<string>;
+};
+
 export const settings: RepoSettings = {
   name: "demo",
   slug: "dataquail/demo",
@@ -471,6 +482,8 @@ export const makeFake = (
       readonly reviewer?: string;
       readonly sessionId?: string;
       readonly adapter?: string;
+      readonly arbiter?: boolean;
+      readonly rulings?: number;
     },
     phase?: string,
   ) => {
@@ -652,6 +665,15 @@ export const makeFake = (
     findings: [{ finding: "Mention the change", remediated: true, blocking: true }],
   };
 
+  // What the arbiter rules, and the prompts it was given, one per ruling.
+  const arbiter: ArbiterFake = {
+    ruling: "approve",
+    summary: "What is left isn't worth another round.",
+    changes: ["Rename the helper"],
+    followUps: [],
+    prompts: [],
+  };
+
   const plans: Array<Json> = [];
   // The worktrees and checkouts a step removed, by name.
   const removed: Array<string> = [];
@@ -789,6 +811,17 @@ export const makeFake = (
   // What the agent answers, by the shape the step asked for.
   const answerFor = (request: AgentRequest): Json => {
     const schema = Option.match(request.outputSchema, { onNone: () => "", onSome: printJson });
+
+    if (schema.includes('"ruling"')) {
+      arbiter.prompts.push(request.prompt);
+
+      return {
+        ruling: arbiter.ruling,
+        summary: arbiter.summary,
+        changes: [...arbiter.changes],
+        followUps: [...arbiter.followUps],
+      };
+    }
 
     if (schema.includes("blockedBy")) {
       planned += 1;
@@ -1588,6 +1621,7 @@ export const makeFake = (
   return {
     services,
     git,
+    arbiter,
     author,
     agent,
     existing,

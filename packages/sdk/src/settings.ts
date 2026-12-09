@@ -357,6 +357,21 @@ export const reviewers = Effect.gen(function* () {
   };
 });
 
+// The arbiter settles a review loop's dead end before a person is asked.
+export const Arbiter = Schema.Struct({
+  arbiterRounds: Count(
+    "Times the arbiter rules on one pull request before its next dead end goes to a person (1 by default; 0 sends every dead end to a person).",
+  ),
+});
+
+export const DEFAULT_ARBITER_ROUNDS = 1;
+
+export const arbiter = Effect.gen(function* () {
+  const own = yield* read(Arbiter);
+
+  return { rounds: own.arbiterRounds ?? DEFAULT_ARBITER_ROUNDS };
+});
+
 export const Rules = Schema.Struct({
   humanOnly: Schema.optionalKey(
     Strings.annotate({

@@ -1,9 +1,11 @@
 # The re-review organism (ADR 25): what a team tunes. When the author asks
 # again, it resumes the session of its own earlier review and says which of
 # its findings are remediated; with no review of its own to resume it reviews
-# afresh, as review does. reviewRounds caps the re-reviews, past which a
-# person decides. An approval on either way lands it through pr.landing, as
-# review's does: a held merge parks on merge-held, and one whose checks are
+# afresh, as review does. reviewRounds caps the re-reviews, past which, as
+# for a review that still asks for changes after a round of fixes, and for
+# one the author disputed, the arbiter rules (arbiterRounds times), and a
+# person decides only when it can't. An approval, the arbiter's included,
+# lands it through pr.landing, as review's does: a held merge parks on merge-held, and one whose checks are
 # still running on merge-pending. A new run takes the pull request up at the
 # landing, under its own work item, once the base is green or the checks
 # settle. It is the re-review recipe: a repo copies it into
@@ -52,33 +54,100 @@ steps:
       found:
         as: own
         steps:
-          - id: rounds
-            use: review.roundsLeft
+          # A review the author disputed, and asked the arbiter to rule on,
+          # is ruled on, not checked again: the code hasn't changed.
+          - id: disputed
+            use: review.arbiterAsked
             in: { review: own }
             on:
-              exhausted:
-                as: why
+              asked:
                 steps:
-                  - id: capped
-                    use: pr.handToPerson
-                    in: { pr: trigger.pr, reason: why }
-                  - end: needs-human
-                    reason: capped
-          - id: recheck
-            use: review.recheck
-            in: { pr: trigger.pr, review: own }
-            on:
-              # An approval goes on to land.
-              approve:
-                steps: []
-              changes:
-                as: open
+                  - id: ruledOnDispute
+                    use: review.arbitrate
+                    in: { pr: trigger.pr, review: own }
+                    with:
+                      why: "the author disputed its review, and asked the arbiter to rule on the dispute."
+                    on:
+                      # An approval goes on to land.
+                      approve:
+                        steps: []
+                      # The arbiter's list goes to the author, who can't dispute it.
+                      revise:
+                        as: ruled
+                        steps:
+                          - end: done
+                            summary: ruled.summary
+                      person:
+                        as: undecided
+                        steps:
+                          - id: disputeHanded
+                            use: pr.handToPerson
+                            in: { pr: trigger.pr, reason: undecided.reason }
+                          - end: needs-human
+                            reason: disputeHanded
+              unasked:
                 steps:
-                  - id: handed
-                    use: pr.handToPerson
-                    in: { pr: trigger.pr, reason: open.reason }
-                  - end: needs-human
-                    reason: handed
+                  - id: rounds
+                    use: review.roundsRemain
+                    in: { review: own }
+                    on:
+                      # Past reviewRounds the arbiter rules, and a person only
+                      # when it can't, or has ruled as often as arbiterRounds allows.
+                      exhausted:
+                        as: why
+                        steps:
+                          - id: ruledAtCap
+                            use: review.arbitrate
+                            in: { pr: trigger.pr, review: own, why: why }
+                            on:
+                              approve:
+                                steps: []
+                              revise:
+                                as: ruled
+                                steps:
+                                  - end: done
+                                    summary: ruled.summary
+                              person:
+                                as: undecided
+                                steps:
+                                  - id: capped
+                                    use: pr.handToPerson
+                                    in: { pr: trigger.pr, reason: undecided.reason }
+                                  - end: needs-human
+                                    reason: capped
+                      left:
+                        steps:
+                          - id: recheck
+                            use: review.recheck
+                            in: { pr: trigger.pr, review: own }
+                            on:
+                              # An approval goes on to land.
+                              approve:
+                                steps: []
+                              # A review that still asks for changes after a
+                              # round of fixes is a dead end the arbiter settles.
+                              changes:
+                                as: open
+                                steps:
+                                  - id: ruledAfterFixes
+                                    use: review.arbitrate
+                                    in: { pr: trigger.pr, review: own, why: open.reason }
+                                    on:
+                                      approve:
+                                        steps: []
+                                      revise:
+                                        as: ruled
+                                        steps:
+                                          - end: done
+                                            summary: ruled.summary
+                                      person:
+                                        as: undecided
+                                        steps:
+                                          - id: handed
+                                            use: pr.handToPerson
+                                            in: { pr: trigger.pr, reason: undecided.reason }
+                                          - end: needs-human
+                                            reason: handed
   # Both ways to an approval land here, so one park takes a held merge up
   # (one phase, one continuation), and only what pr.landing says ships
   # merges, on every way here, a run that takes a held merge up included.
