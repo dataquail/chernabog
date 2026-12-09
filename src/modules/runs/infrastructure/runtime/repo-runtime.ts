@@ -32,6 +32,8 @@ import { snapshotConfig, snapshotTree } from "../../../../platform/config-snapsh
 import { HostEnvironment } from "../../../../platform/environment.ts";
 import { type Exec } from "../../../../platform/exec.ts";
 import { loadFlows, type PackageOverrides } from "../../../../platform/flow-loader.ts";
+import { GateSlotsLive } from "../../../../platform/gate-slots.ts";
+import { Home, homePaths } from "../../../../platform/home.ts";
 import {
   checkFlowSettings,
   checkManualSchedules,
@@ -222,6 +224,8 @@ const flowPlatform = (
 // doesn't have.
 export const buildRepoContext = (repo: PersonaRepo, machine: MachineConfig) =>
   Effect.gen(function* () {
+    const gatesDir = homePaths((yield* Home).root).gates;
+
     const platform = yield* Effect.context<
       | FileSystem.FileSystem
       | ChildProcessSpawner.ChildProcessSpawner
@@ -241,6 +245,7 @@ export const buildRepoContext = (repo: PersonaRepo, machine: MachineConfig) =>
         ),
         Layer.succeed(RunLog, consoleRunLog),
         Layer.succeed(Machine, Machine.of({ personas: machine.github })),
+        GateSlotsLive(gatesDir, machine.gates),
       ),
     );
 

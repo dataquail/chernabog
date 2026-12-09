@@ -15,6 +15,7 @@ import {
   claimMarker,
   Claims,
   type FlowLabel,
+  GateSlots,
   Git,
   GitHub,
   GitHubError,
@@ -1248,19 +1249,29 @@ const runLocalGate = (worktree: string, round: number, options: RepeatOptions) =
       const localGate = yield* Settings.localGate;
       const log = yield* RunLog;
 
-      for (const command of localGate.commands) {
-        yield* log.log(`local gate: ${command}`);
-        const result = yield* shell(command, worktree, repo.env);
+      const commands = Effect.gen(function* () {
+        for (const command of localGate.commands) {
+          yield* log.log(`local gate: ${command}`);
+          const result = yield* shell(command, worktree, repo.env);
 
-        if (result.exitCode !== 0) {
-          return {
-            ok: false,
-            failure: `\`${command}\` exited ${result.exitCode}:\n\n${tail(result.output)}`,
-          };
+          if (result.exitCode !== 0) {
+            return {
+              ok: false,
+              failure: `\`${command}\` exited ${result.exitCode}:\n\n${tail(result.output)}`,
+            };
+          }
         }
-      }
 
-      return { ok: true, failure: "" };
+        return { ok: true, failure: "" };
+      });
+
+      // Every command of the gate runs in one slot, so gates take turns.
+      const slots = yield* Effect.serviceOption(GateSlots);
+
+      return yield* Option.match(slots, {
+        onNone: () => commands,
+        onSome: (held) => held.hold(commands, log.log("local gate: waiting for a gate slot")),
+      });
     }),
     LocalGateResult,
   );

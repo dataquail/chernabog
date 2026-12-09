@@ -455,6 +455,8 @@ export const MachineConfigFile = Schema.Struct({
   accounts: Schema.optionalKey(Schema.Record(Schema.String, AccountFile)),
   usageGate: Schema.optionalKey(UsageGateFile),
   concurrency: Schema.optionalKey(Schema.Int),
+  // How many local gates (check, lint, test) may run at once on this machine.
+  gates: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 }))),
   quietHours: Schema.optionalKey(Schema.String),
   humanOnly: Schema.optionalKey(Strings),
   // Every persona's events, unless its github: entry says otherwise.
@@ -508,6 +510,8 @@ export type MachineConfig = {
   readonly sandbox: Option.Option<string>;
   readonly usageGate: GateConfig;
   readonly concurrency: number;
+  // How many local gates may run at once on this machine, across every run.
+  readonly gates: number;
   readonly quietHours: Option.Option<string>;
   readonly humanOnly: ReadonlyArray<string>;
   // Which events tick each persona's flows: machine config's own, and each login's over it.
@@ -786,6 +790,7 @@ export const normalizeMachineConfig = (file: MachineConfigFile, home: string): M
   sandbox: Option.fromUndefinedOr(file.sandbox),
   usageGate: file.usageGate ?? DEFAULT_GATE,
   concurrency: file.concurrency ?? 1,
+  gates: file.gates ?? 1,
   quietHours: Option.fromUndefinedOr(file.quietHours),
   humanOnly: file.humanOnly ?? [],
   events: eventsOf(file),

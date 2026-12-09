@@ -45,6 +45,8 @@ export const homePaths = (root: string) => ({
   // Each run's workflow journal, a file of its own while the run lasts (ADR 23).
   journals: `${root}/journals`,
   journal: (runId: string) => `${root}/journals/${runId}.db`,
+  // The machine's gate slots, a lock file each (gate-slots.ts).
+  gates: `${root}/gates`,
   // What the hub hands each live spoke: its run's work item, a file a run.
   spokes: `${root}/spokes`,
   socket: `${root}/daemon.sock`,

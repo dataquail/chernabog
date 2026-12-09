@@ -1086,6 +1086,24 @@ export class Machine extends Context.Service<
   }
 >()("@chernabog/sdk/Machine") {}
 
+// A slot in the machine's gates (machine config's `gates:`, default 1): the
+// local gate's commands run one gate at a time per slot across every run and
+// process on this machine, sandboxed or not, since several gates at once
+// starve the machine. `hold` waits for a free slot, runs `use` holding it and
+// lets it go however `use` ends. `waiting` runs when the wait starts and
+// again every 30 seconds while it lasts, so a flow can say so in its run log.
+// A flow reads it with Effect.serviceOption,
+// since a binary from before it provides none: then `use` runs at once.
+export class GateSlots extends Context.Service<
+  GateSlots,
+  {
+    readonly hold: <A, E, R>(
+      use: Effect.Effect<A, E, R>,
+      waiting: Effect.Effect<void>,
+    ) => Effect.Effect<A, E, R>;
+  }
+>()("@chernabog/sdk/GateSlots") {}
+
 // A run of the repo that ended on this machine, as RunHistory reports it.
 // `status` is how it ended (`failed`, `needs-human`, `interrupted`, …),
 // `summary` what it said of it; `persona` none for the implicit one. Times

@@ -244,6 +244,7 @@ limits: { reviewRounds: 2 }
 | `accounts.<name>`       | `work`, on `~/.claude` | `configDir`, `expectedEmail`, `oauthTokenEnv`, `usageGate` (`none` to run ungated), `agent` (default `claude`); `chernabog setup` adds them |
 | `usageGate`             | see [the gate](/chernabog/agents/usage-gate/) | all four thresholds, or none            |
 | `concurrency`           | `1`          | runs at once on this machine; caps every repo and flow            |
+| `gates`                 | `1`          | local gates (check, lint, test) running at once on this machine, sandboxed or not; others wait for a slot |
 | `quietHours`            | none         | start no runs within these hours                                  |
 | `events`                | `{ local: true, notifications: false }` | which [events](/chernabog/operate/daemon/#ticks-on-events) tick flows sooner than cron; `github.<login>.events` overrides it for one persona |
 | `humanOnly`             | `[]`         | decisions every repo's agent must stop for                        |

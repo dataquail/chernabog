@@ -1582,6 +1582,11 @@ declare const Machine_base: Context.ServiceClass<Machine, "@chernabog/sdk/Machin
 }>;
 export declare class Machine extends Machine_base {
 }
+declare const GateSlots_base: Context.ServiceClass<GateSlots, "@chernabog/sdk/GateSlots", {
+    readonly hold: <A, E, R>(use: Effect.Effect<A, E, R>, waiting: Effect.Effect<void>) => Effect.Effect<A, E, R>;
+}>;
+export declare class GateSlots extends GateSlots_base {
+}
 export type EndedRun = {
     readonly runId: string;
     readonly flow: string;
