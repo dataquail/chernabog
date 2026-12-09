@@ -12,6 +12,7 @@ import { NotificationsClientLive } from "./infrastructure/clients/notifications.
 import { RunCleanupClientLive } from "./infrastructure/clients/run-cleanup.client-live.ts";
 import { RunLogsClientLive } from "./infrastructure/clients/run-logs.client-live.ts";
 import { RunSpokesClientLive } from "./infrastructure/clients/run-spokes.client-live.ts";
+import { SnapshotsClientLive } from "./infrastructure/clients/snapshots.client-live.ts";
 import { WorkflowsClientLive } from "./infrastructure/clients/workflows.client-live.ts";
 import { WorktreesClientLive } from "./infrastructure/clients/worktrees.client-live.ts";
 import { HoldsRepositoryLive } from "./infrastructure/repositories/holds.repository-live.ts";
@@ -93,6 +94,10 @@ const loadedRepos = (registry: FlowRegistry) =>
     (one, other) => one.repo === other.repo,
   );
 
+// The .chernabog/ trees the registry's flows were loaded from, once each.
+const loadedTrees = (registry: FlowRegistry) =>
+  Arr.dedupe(registry.handles.flatMap((handle) => Option.toArray(handle.tree)));
+
 export const RunsModule = {
   // What any process may ask: the run logs, which the CLI reads while the
   // daemon writes them, and each persona's GitHub notifications, which the
@@ -134,6 +139,7 @@ export const RunsModule = {
         Layer.provide(Exec.layer),
       ),
       WorktreesClientLive(registry.services, loadedRepos(registry)).pipe(Layer.provide(Exec.layer)),
+      SnapshotsClientLive(loadedTrees(registry)).pipe(Layer.provide(Exec.layer)),
       RunSpokesClientLive(Option.fromUndefinedOr(registry.spokes)),
     ).pipe(Layer.provide(Layer.mergeAll(RunsRepositoryLive, RunLogsClientLive))),
 

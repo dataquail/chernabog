@@ -95,6 +95,8 @@ A worktree is removed only when all of these hold:
 
 A worktree whose work the daemon can't tell, such as a branch no pull request came from, stays. So does any worktree outside `~/.config/chernabog/worktrees/`, such as your own.
 
+The same sweep removes snapshots of `.chernabog/` (`~/.config/chernabog/snapshots/<tree>`, each with its own `node_modules`) that nothing runs from. A snapshot stays if a loaded repo runs its tree now, if a run in flight started from it, or if it was used within the last day. A half-made snapshot, left by an extraction that crashed, goes once it's an hour old. A run that needs a removed snapshot makes it again.
+
 `chernabog gc` asks the daemon to sweep now. It prints what it removed, what it kept and why, and the disk it freed. `chernabog gc --dry-run` only says what it would remove, and `--json` prints the result as JSON. `gc` needs the daemon; a stopped daemon sweeps when it starts.
 
 ## Logs

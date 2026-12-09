@@ -1,6 +1,7 @@
 // What `chernabog gc` prints of the daemon's sweep of finished work (#926):
-// what it removed, or a dry run would, with the disk each held; what it kept,
-// and why; what failed; and the disk freed, or that would be.
+// the worktrees and snapshots it removed, or a dry run would, with the disk
+// each held; the worktrees it kept, and why; what failed; and the disk
+// freed, or that would be.
 
 import * as Arr from "effect/Array";
 
@@ -17,9 +18,14 @@ const verbs = (dryRun: boolean) => {
 };
 
 export const describeGc = (result: GcResult): ReadonlyArray<string> => {
-  const { worktrees } = result;
+  const { snapshots, worktrees } = result;
   const { freeing, removing } = verbs(worktrees.dryRun);
-  const freed = Arr.reduce(worktrees.removed, 0, (total, each) => total + each.bytes);
+
+  const freed = Arr.reduce(
+    [...worktrees.removed, ...snapshots.removed],
+    0,
+    (total, each) => total + each.bytes,
+  );
 
   return [
     ...worktrees.removed.map(
@@ -28,6 +34,11 @@ export const describeGc = (result: GcResult): ReadonlyArray<string> => {
     ),
     ...worktrees.kept.map((each) => `kept worktree ${each.path}: ${each.reason}`),
     ...worktrees.failed.map((each) => `failed in ${each.repo}: ${each.message}`),
+    ...snapshots.removed.map(
+      (each) =>
+        `${removing} snapshot ${each.name} (${formatBytes(each.bytes)}), which nothing runs from`,
+    ),
+    ...snapshots.failed.map((each) => `failed on snapshot ${each.name}: ${each.message}`),
     `${freeing} ${formatBytes(freed)}`,
   ];
 };

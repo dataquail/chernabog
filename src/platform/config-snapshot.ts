@@ -285,6 +285,10 @@ export const snapshotTree = (path: string, tree: string) =>
       );
     }
 
+    // Marked as used, so the sweep of snapshots (#926) keeps one in use.
+    const now = new Date();
+    yield* fs.utimes(root, now, now).pipe(Effect.ignore);
+
     return { tree, configDir } satisfies Snapshot;
   }).pipe(
     Effect.catchTag("PlatformError", (error) =>
