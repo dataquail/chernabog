@@ -199,7 +199,12 @@ describe("a review the author disputes", () => {
     sandbox = openSandbox(
       {
         reviewers: ["bob"],
-        flows: { review: { agent: "codex" }, "re-review": { agent: "codex" } },
+        // Without the arbiter, which settles a dispute before a person (#909).
+        flows: {
+          review: { agent: "codex" },
+          "re-review": { agent: "codex" },
+          "address-review": { settings: { arbiterRounds: 0 } },
+        },
       },
       {
         github: ["alice", "bob"],

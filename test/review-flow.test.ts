@@ -11,6 +11,7 @@ import { flowHandle } from "../src/modules/runs/infrastructure/runtime/engine.ts
 import addressReview from "./compiled-organisms/address-review.ts";
 import reReview from "./compiled-organisms/re-review.ts";
 import review from "./compiled-organisms/review.ts";
+import { inRepo } from "./compose-scenarios.ts";
 import { effect } from "./effect-test.ts";
 import {
   type Fake,
@@ -27,8 +28,12 @@ import {
 } from "./sdk-fakes.ts";
 
 const reviewing = flowHandle(repo, "review", review);
-const reReviewing = flowHandle(repo, "re-review", reReview);
-const addressing = flowHandle(repo, "address-review", addressReview);
+
+// These tests are of the dead ends that go to a person, so the arbiter that
+// settles them first (#909, test/arbiter-organisms.test.ts) is off.
+const withoutArbiter = inRepo({ arbiterRounds: 0 });
+const reReviewing = flowHandle(withoutArbiter, "re-review", reReview);
+const addressing = flowHandle(withoutArbiter, "address-review", addressReview);
 const work = item(`pr-${PULL}`, { pullRequest: PULL, headRef: "auto/issue-3", agentWritten: true });
 
 // A pull request that asks data-quail, the persona these runs act as, for a
@@ -472,7 +477,12 @@ describe("re-review", () => {
       const strict = flowHandle(
         {
           ...repo,
-          personas: [{ ...own, flows: { "re-review": { settings: { reviewRounds: 0 } } } }],
+          personas: [
+            {
+              ...own,
+              flows: { "re-review": { settings: { reviewRounds: 0, arbiterRounds: 0 } } },
+            },
+          ],
         },
         "re-review",
         reReview,

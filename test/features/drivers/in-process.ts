@@ -292,7 +292,21 @@ const play = (machine: Machine, fake: Fake, context: Platform, turn: Turn) =>
       { onNone: () => "address", onSome: () => "decline" },
     );
 
-    const handle = flowHandle(repoAs(repoSettingsOf(machine)), turn.name, turn.flow);
+    // The specs of the dead ends that go to a person are of the loop with no
+    // arbiter to settle them first (#909): arbiterRounds is 0 here.
+    const base = repoAs(repoSettingsOf(machine));
+
+    const handle = flowHandle(
+      {
+        ...base,
+        personas: Arr.map(base.personas, (persona) => ({
+          ...persona,
+          shared: { ...persona.shared, arbiterRounds: 0 },
+        })),
+      },
+      turn.name,
+      turn.flow,
+    );
 
     const what = `${turn.name} as ${turn.login} on ${turn.work.key}`;
 
