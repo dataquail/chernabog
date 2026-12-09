@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -12,6 +13,7 @@ import { RunCleanupClientLive } from "./infrastructure/clients/run-cleanup.clien
 import { RunLogsClientLive } from "./infrastructure/clients/run-logs.client-live.ts";
 import { RunSpokesClientLive } from "./infrastructure/clients/run-spokes.client-live.ts";
 import { WorkflowsClientLive } from "./infrastructure/clients/workflows.client-live.ts";
+import { WorktreesClientLive } from "./infrastructure/clients/worktrees.client-live.ts";
 import { HoldsRepositoryLive } from "./infrastructure/repositories/holds.repository-live.ts";
 import { RunCreatedIssuesRepositoryLive } from "./infrastructure/repositories/run-created-issues.repository-live.ts";
 import { RunLanesRepositoryLive } from "./infrastructure/repositories/run-lanes.repository-live.ts";
@@ -26,6 +28,7 @@ import { SkipsRepositoryLive } from "./infrastructure/repositories/skips.reposit
 import { StateDbTransactionDriverLive } from "./infrastructure/repositories/state-db.transaction-driver-live.ts";
 import { TokenUsageCursorsRepositoryLive } from "./infrastructure/repositories/token-usage-cursors.repository-live.ts";
 import { TokenUsagesRepositoryLive } from "./infrastructure/repositories/token-usages.repository-live.ts";
+import { defaultPersona } from "./infrastructure/runtime/engine.ts";
 import { type FlowRegistry } from "./infrastructure/runtime/flow-registry.ts";
 import {
   runFlowsCommandGroup,
@@ -79,6 +82,17 @@ const RunsUnitOfWorkLive = UnitOfWorkReactingAfterCommit.pipe(
 );
 
 // The runs module, wired.
+// Each repo the registry loaded flows of, once, with the persona its runs act
+// as by default: who its worktrees are read and removed as.
+const loadedRepos = (registry: FlowRegistry) =>
+  Arr.dedupeWith(
+    registry.handles.map((handle) => ({
+      repo: handle.repo.settings.name,
+      persona: defaultPersona(handle.repo),
+    })),
+    (one, other) => one.repo === other.repo,
+  );
+
 export const RunsModule = {
   // What any process may ask: the run logs, which the CLI reads while the
   // daemon writes them, and each persona's GitHub notifications, which the
@@ -119,6 +133,7 @@ export const RunsModule = {
       RunCleanupClientLive(registry.services, registry.sandboxes ?? []).pipe(
         Layer.provide(Exec.layer),
       ),
+      WorktreesClientLive(registry.services, loadedRepos(registry)).pipe(Layer.provide(Exec.layer)),
       RunSpokesClientLive(Option.fromUndefinedOr(registry.spokes)),
     ).pipe(Layer.provide(Layer.mergeAll(RunsRepositoryLive, RunLogsClientLive))),
 

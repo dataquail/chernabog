@@ -46,6 +46,7 @@
     "test/acceptance/ci-workflow.test.ts": 9008,
     "test/acceptance/daemon-commands.test.ts": 7264,
     "test/acceptance/telemetry.test.ts": 7043,
+    "test/acceptance/reap-worktrees.test.ts": 7000,
     "test/acceptance/left-sessions.test.ts": 5841,
     "test/acceptance/dashboard-trust.test.ts": 5000,
     "test/acceptance/molecule-majors.test.ts": 4695,

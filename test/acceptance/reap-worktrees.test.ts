@@ -1,0 +1,82 @@
+// The daemon removes the worktrees of finished work (#926): an implement
+// branch whose pull request merged goes, with its local branch, and a branch
+// whose pull request is still open stays, for the runs that go back to it.
+
+import { type ChildProcess, execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+
+import { openSandbox, type Sandbox, waitFor } from "./sandbox.ts";
+
+// A flow with nothing to do, so the daemon loads the repo and runs nothing.
+const QUIET = `import { defineFlow } from "@chernabog/sdk";
+import * as Effect from "effect/Effect";
+
+export default defineFlow({
+  trigger: Effect.succeed([]),
+  workflow: () => Effect.succeed("nothing"),
+});
+`;
+
+describe("the daemon's sweep of finished worktrees", () => {
+  let sandbox: Sandbox;
+  let daemon: ChildProcess;
+
+  const worktree = (name: string) => join(sandbox.home, "worktrees", "demo", name);
+
+  // A worktree under the home on `branch`, with a commit pushed to origin.
+  const pushedWorktree = (branch: string, name: string) => {
+    sandbox.git(sandbox.checkout, "worktree", "add", "--quiet", "-b", branch, worktree(name));
+    sandbox.git(worktree(name), "commit", "--quiet", "--allow-empty", "-m", `work on ${branch}`);
+    sandbox.git(worktree(name), "push", "--quiet", "origin", branch);
+  };
+
+  const localBranches = () =>
+    execFileSync("git", ["branch", "--list", "--format=%(refname:short)"], {
+      cwd: sandbox.checkout,
+      encoding: "utf8",
+    });
+
+  beforeAll(async () => {
+    sandbox = openSandbox(
+      {},
+      {
+        flows: { quiet: { schedule: "0 0 1 1 *" } },
+        recipes: [],
+        repoFiles: { "flows/quiet.ts": QUIET },
+      },
+    );
+    await sandbox.runCli(["trust", "demo"]);
+  });
+
+  afterAll(async () => {
+    await sandbox.stopDaemon(daemon);
+    await sandbox.github.stop();
+  });
+
+  test("removes a merged pull request's worktree and branch, and keeps an open one's", async () => {
+    pushedWorktree("auto/issue-7", "auto-issue-7");
+    pushedWorktree("feature/open", "feature-open");
+
+    const merged = sandbox.github.addPull("Done", "auto/issue-7", "bob", []);
+    sandbox.github.closePull(merged, true);
+    sandbox.github.addPull("Still going", "feature/open", "bob", []);
+
+    daemon = sandbox.cli(["daemon"]);
+    await sandbox.daemonReady();
+
+    await waitFor(
+      // git names it by its real path, which a temporary home's may not be.
+      () => /removed worktree \S*\/worktrees\/demo\/auto-issue-7 /.test(sandbox.daemonLog()),
+      "the sweep to remove the merged pull request's worktree",
+    );
+
+    expect(sandbox.daemonLog()).toContain(`pull request #${merged} (merged) is done`);
+    expect(existsSync(worktree("auto-issue-7"))).toBe(false);
+    expect(localBranches()).not.toContain("auto/issue-7");
+    expect(existsSync(worktree("feature-open"))).toBe(true);
+    expect(localBranches()).toContain("feature/open");
+  }, 90_000);
+});
