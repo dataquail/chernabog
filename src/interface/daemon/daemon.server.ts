@@ -24,6 +24,7 @@ import * as Record from "effect/Record";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 // The dashboard's page: Bun bundles it and what it loads, and `bun build
@@ -1130,7 +1131,10 @@ export const runDaemon = Effect.gen(function* () {
       // What finished work left on disk (#926), swept, or with `dryRun` only
       // listed: its worktrees, and the snapshots of .chernabog/ nothing runs
       // from. Each removal is logged with the disk it held, and each failure,
-      // for a person.
+      // for a person. One sweep at a time: a `gc` asked during the hourly
+      // sweep waits for it, rather than both removing the same worktree.
+      const sweeping = yield* Semaphore.make(1);
+
       const sweepFinished = (dryRun: boolean) =>
         Effect.gen(function* () {
           const commands = yield* RunFlowsCommands;
@@ -1158,7 +1162,7 @@ export const runDaemon = Effect.gen(function* () {
           }
 
           return { worktrees, snapshots };
-        });
+        }).pipe(sweeping.withPermits(1));
 
       // At start and every hour after, on a fiber of its own; a failure is
       // logged hourly until it clears.

@@ -57,4 +57,24 @@ describe("SnapshotsClientLive", () => {
       expect(yield* client.list).toEqual([]);
     }),
   );
+
+  effect("ages a half-made one by the newest write an install made in it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const folder = homePaths((yield* Home).root).snapshots;
+      const partial = `${folder}/abc.partial-x1`;
+      yield* fs.makeDirectory(`${partial}/.chernabog/node_modules/pkg`, { recursive: true });
+      const lastWeek = DateTime.toDateUtc(DateTime.makeUnsafe("2026-12-02T12:00:00Z"));
+      const yesterday = DateTime.toDateUtc(DateTime.makeUnsafe("2026-12-08T12:00:00Z"));
+      yield* fs.utimes(`${partial}/.chernabog/node_modules/pkg`, yesterday, yesterday);
+      yield* fs.utimes(`${partial}/.chernabog/node_modules`, lastWeek, lastWeek);
+      yield* fs.utimes(`${partial}/.chernabog`, lastWeek, lastWeek);
+      yield* fs.utimes(partial, lastWeek, lastWeek);
+
+      const client = yield* opened;
+      const entry = Option.getOrThrow(Arr.head(yield* client.list));
+
+      expect(entry.usedAt).toBe(yesterday.getTime());
+    }),
+  );
 });
