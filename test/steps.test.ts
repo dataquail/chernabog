@@ -447,6 +447,40 @@ const claimedOn = (fake: Fake) =>
     Option.toArray(Option.map(claimMarker.read(comment.body), (claim) => claim.base)),
   );
 
+describe("an ambiguous issue", () => {
+  const WORKTREE = `/tmp/demo-worktrees/auto/issue-${ISSUE}`;
+
+  effect(
+    "is implemented on stated assumptions: commented on the issue and first in the pull request's description",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFake("approve");
+        fake.author.assumes.set(WORKTREE, "1. Read 'recent' as the last 7 days.");
+        expect((yield* runToEnd(fake, "on-repo-base")).status).toBe("done");
+
+        const posted = fake.comments.map((comment) => comment.body);
+        expect(posted.some((body) => body.includes("Read 'recent' as the last 7 days."))).toBe(
+          true,
+        );
+        expect(posted.some((body) => body.includes("assum"))).toBe(true);
+        expect(fake.pullText.body.startsWith(`Closes #${ISSUE}\n\n## Assumptions\n\n`)).toBe(true);
+        expect(fake.pullText.body).toContain("Reviewer: check each one");
+        expect(fake.pullText.body).toContain("1. Read 'recent' as the last 7 days.\n\nThe change.");
+        expect(fake.pullText.body).toContain("The change.");
+        expect(fake.labelsOf(ISSUE)).not.toContain("auto:needs-clarification");
+      }),
+  );
+
+  effect("with no assumptions, comments nothing and adds no section", () =>
+    Effect.gen(function* () {
+      const fake = makeFake("approve");
+      expect((yield* runToEnd(fake, "on-repo-base")).status).toBe("done");
+      expect(fake.pullText.body).not.toContain("Assumptions");
+      expect(fake.comments.some((comment) => comment.body.includes("assum"))).toBe(false);
+    }),
+  );
+});
+
 describe("a pull request that ships by default", () => {
   effect("is labelled auto:ship when its issue is queued by auto:eligible alone", () =>
     Effect.gen(function* () {

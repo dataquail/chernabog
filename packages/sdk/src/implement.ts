@@ -833,6 +833,9 @@ export const ImplementOutcome = Schema.Struct({
   title: Schema.String,
   body: Schema.String,
   questions: Schema.optionalKey(Schema.String),
+  // What the agent assumed to go on, as a numbered list, when the issue was
+  // ambiguous and it picked the most reasonable reading.
+  assumptions: Schema.optionalKey(Schema.String),
 });
 
 export type ImplementOutcome = typeof ImplementOutcome.Type;
@@ -857,6 +860,11 @@ export const implementOutcomeJsonSchema = {
       type: "string",
       description: "For needs-clarification: numbered questions, each led by a recommendation",
     },
+    assumptions: {
+      type: "string",
+      description:
+        "For done: a numbered list of the assumptions made where the issue was ambiguous; leave out when there were none",
+    },
   },
   required: ["status", "summary", "title", "body"],
   additionalProperties: false,
@@ -871,6 +879,41 @@ const decodeOutcome = (result: AgentResult) =>
       (issue) => new StepFailed({ step: "agent", message: `agent answer: ${issue.message}` }),
     ),
   );
+
+// The assumptions an agent went on, said where a person will look: the issue,
+// and first in the pull request's description, where the reviewer is told to
+// check them. The outcome comes back with its body so, which is what opens the
+// pull request; none stated leaves it as it was.
+const stateAssumptions = (issue: number, outcome: ImplementOutcome) =>
+  Effect.gen(function* () {
+    const assumptions = (outcome.assumptions ?? "").trim();
+
+    if (outcome.status !== "done" || assumptions === "") {
+      return outcome;
+    }
+
+    yield* (yield* GitHub).comment(
+      issue,
+      [
+        "The issue was ambiguous, so Chernabog went on these assumptions. Say so on the pull request if one is wrong:",
+        "",
+        assumptions,
+      ].join("\n"),
+    );
+
+    return {
+      ...outcome,
+      body: [
+        "## Assumptions",
+        "",
+        "The issue was ambiguous, so this change goes on the assumptions below. Reviewer: check each one, and request changes if one is wrong.",
+        "",
+        assumptions,
+        "",
+        outcome.body,
+      ].join("\n"),
+    };
+  });
 
 // The agent implements the issue in the worktree and commits, from
 // .chernabog/prompts/implement.md. It answers done, with the pull request's
@@ -914,7 +957,7 @@ export const implementWithAgent = (
         adapter: Option.none(),
       });
 
-      return yield* decodeOutcome(result);
+      return yield* stateAssumptions(issue, yield* decodeOutcome(result));
     }),
     ImplementOutcome,
   );
