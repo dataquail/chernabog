@@ -540,6 +540,7 @@ export const makeFake = (
   // How the author answers a review it is asked to consider, how it answers a
   // merge conflict, and whether the person closes a session with them before it answers.
   // `asks` are worktrees whose next implement session answers with questions.
+  // `assumes` are worktrees whose next implement session finishes on the assumptions it names.
   // `leaves` is what an implement session, or a person's, leaves in the worktree, as `git status
   // --porcelain` lists it, instead of committing it. `meanwhile` is what
   // happens elsewhere while the next implement session in a worktree runs, by
@@ -549,6 +550,7 @@ export const makeFake = (
     resolve: "resolved",
     closes: false,
     asks: new Array<string>(),
+    assumes: new Map<string, string>(),
     leaves: new Array<string>(),
     meanwhile: new Map<string, () => void>(),
   };
@@ -840,11 +842,15 @@ export const makeFake = (
         git.commits += 1;
       }
 
+      const assumed = author.assumes.get(request.cwd);
+      author.assumes.delete(request.cwd);
+
       return {
         status: "done",
         summary: "Mentioned the change.",
         title: "feat: a change",
         body: "The change.",
+        ...(assumed === undefined ? {} : { assumptions: assumed }),
       };
     }
 

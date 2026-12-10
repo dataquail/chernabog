@@ -447,6 +447,50 @@ const claimedOn = (fake: Fake) =>
     Option.toArray(Option.map(claimMarker.read(comment.body), (claim) => claim.base)),
   );
 
+describe("an ambiguous issue", () => {
+  const WORKTREE = `/tmp/demo-worktrees/auto/issue-${ISSUE}`;
+
+  effect(
+    "is implemented on stated assumptions: commented on the issue and first in the pull request's description",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFake("approve");
+        fake.author.assumes.set(WORKTREE, "1. Read 'recent' as the last 7 days.");
+        expect((yield* runToEnd(fake, "on-repo-base")).status).toBe("done");
+
+        const posted = fake.comments.map((comment) => comment.body);
+        expect(posted.some((body) => body.includes("Read 'recent' as the last 7 days."))).toBe(
+          true,
+        );
+        expect(posted.some((body) => body.includes("assum"))).toBe(true);
+        expect(fake.pullText.body).toContain(
+          `Closes #${ISSUE}\n\n## Assumptions\n\n1. Read 'recent' as the last 7 days.`,
+        );
+        expect(fake.pullText.body).toContain("The change.");
+        expect(fake.labelsOf(ISSUE)).not.toContain("auto:needs-clarification");
+      }),
+  );
+
+  effect("with no assumptions, comments nothing and adds no section", () =>
+    Effect.gen(function* () {
+      const fake = makeFake("approve");
+      expect((yield* runToEnd(fake, "on-repo-base")).status).toBe("done");
+      expect(fake.pullText.body).not.toContain("Assumptions");
+      expect(fake.comments.some((comment) => comment.body.includes("assum"))).toBe(false);
+    }),
+  );
+
+  effect("a question the agent still has goes to the issue's author, as before", () =>
+    Effect.gen(function* () {
+      const fake = makeFake("approve");
+      fake.author.asks.push(WORKTREE);
+      yield* runToEnd(fake, "on-repo-base");
+      expect(fake.comments.some((comment) => comment.body.includes("Which way?"))).toBe(true);
+      expect(fake.pullText.body).toBe("");
+    }),
+  );
+});
+
 describe("a base branch per item", () => {
   effect(
     "without one, the implement blocks build on the repo's base branch, as they always have",
