@@ -8,7 +8,7 @@
     "packages/*"
   ],
   "scripts": {
-    "test": "bun test --parallel --timeout=15000 --timings test/acceptance/timings.json",
+    "test": "bun test --parallel=${CHERNABOG_TEST_WORKERS:-2} --timeout=15000 --timings test/acceptance/timings.json",
     "test:unit": "bun test --parallel --timeout=15000 --path-ignore-patterns 'test/acceptance/**'",
     "test:acceptance": "bun test --parallel --timeout=15000 --timings test/acceptance/timings.json test/acceptance",
     "check": "tsc --noEmit && tsc --noEmit -p packages/dashboard",
