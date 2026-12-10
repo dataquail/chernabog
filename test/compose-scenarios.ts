@@ -2396,11 +2396,11 @@ export const HUMAN_INITIATED_SCENARIOS = scenarios((scenario) => {
     },
     "needs-human",
     void 0,
-    {},
+    { freshAttempts: 0 },
     (recipe) => {
-      expect(recipe.summary).toContain("CI is still red after 3 fix attempts");
+      expect(recipe.summary).toContain("CI is still red after 5 fix attempts");
       // Each fix, from the person's session, pushed.
-      expect(recipe.pushes).toBe(4);
+      expect(recipe.pushes).toBe(6);
       expect(recipe.sessions.every(([, , withPerson]) => withPerson === true)).toBe(true);
     },
   );
