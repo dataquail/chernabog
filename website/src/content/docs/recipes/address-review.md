@@ -23,14 +23,15 @@ A pull request with no record yet, one handed off before chernabog recorded phas
 1. `Review.changesAsked` and `Review.authorSession` — the review, and the session that implemented the pull request, from the session marker `implement` left.
 2. `Review.prepareAuthorWorktree` — the author's worktree, brought up to date.
 3. `Implement.considerFindings` — resumes that session and asks whether to address the findings:
-   - **Disagree.** It posts "Not addressing review N:" with its reasons and hands the pull request to a person. It doesn't push, and doesn't ask the reviewer again.
+   - **Disagree.** It posts "Not addressing review N:" with its reasons and asks the reviewer to rule on the dispute as the arbiter (see [`re-review`](/chernabog/recipes/re-review/)), recording `review-asked-again`. It doesn't push. Once the arbiter has ruled `arbiterRounds` times on the pull request, or when that is 0, it hands the pull request to a person instead.
+   - **The arbiter's list.** A review that is the arbiter's binding list of changes isn't weighed: the author makes the changes, and can't dispute them.
    - **Agree.** `Implement.addressFindings` makes and commits the changes.
 4. `Review.checkChanged`, `Implement.localGate`, `Implement.push` and `Implement.waitForCi` — checks something was committed and nothing was left uncommitted, runs the local gate, pushes, and waits for CI, fixing red up to `ciRounds`. In a [CI job](/chernabog/operate/github-actions/), CI that is still pending ends the job instead: see [On GitHub Actions](#on-github-actions).
 5. `Review.askAgain` — comments "Addressed review N:" with what changed, asks the reviewer who requested the changes to review again, and records `review-asked-again`.
 
 On a pull request from the [hybrid path](/chernabog/recipes/human-initiated/), the session marker says a person worked in the session, so `address-review` reopens it in front of them: the person and the agent weigh the review, make the changes, and fix the local gate and CI there, together. Its push passes `{ withPerson: session.withPerson }`, so a fix that touches `humanOnlyPaths` pushes on that pull request, and goes to a person on one an unattended run opened. See [Trust](/chernabog/operate/trust/).
 
-Anything else that stops it, such as CI still red, a failing local gate, the agent needing an answer, or a failed step, hands the pull request to a person with `auto:needs-human`. A person settles a dispute, removes the label, and asks the reviewer again if it should look again.
+Anything else that stops it, such as CI still red, a failing local gate, the agent needing an answer, or a failed step, hands the pull request to a person with `auto:needs-human`. A person settles a dispute the arbiter couldn't, removes the label, and asks the reviewer again if it should look again.
 
 ## On GitHub Actions
 

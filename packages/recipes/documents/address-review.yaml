@@ -1,7 +1,9 @@
 # The address-review organism (ADR 25): what a team tunes. It answers a
 # review that asks for changes on a pull request this persona wrote, in the
 # session that wrote the code. The author weighs the findings first: a
-# dispute goes to a person, unpushed. Otherwise it makes the changes, which
+# dispute goes to the arbiter, unpushed, and to a person only once it has
+# ruled as often as arbiterRounds allows. The arbiter's list of changes is
+# binding: it isn't weighed, and is made. Otherwise it makes the changes, which
 # the local gate checks and the push sends, and says what changed on the
 # pull request. While CI runs the run parks, and ends; a new run takes the
 # pull request up at the reading once CI settles. Red CI the author fixes for
@@ -52,19 +54,30 @@ steps:
     use: author.consider
     in: { pr: trigger.pr, review: asked, session: author }
     on:
-      # A dispute is a person's to settle: it never pushes, nor asks the reviewer again.
+      # A dispute is the arbiter's to settle, never pushing: the reviewer is
+      # asked to rule, and a person only when the arbiter has ruled as often
+      # as arbiterRounds allows.
       decline:
         as: dispute
         steps:
           - id: replied
             use: author.dispute
             in: { pr: trigger.pr, review: asked, dispute: dispute }
-          - id: disputed
-            use: pr.handToPerson
-            failure: { StepFailed: fail }
-            in: { pr: trigger.pr, reason: replied }
-          - end: needs-human
-            reason: disputed
+          - id: arbiterAsked
+            use: review.askArbiter
+            in: { pr: trigger.pr, review: asked, reviewer: trigger.reviewer, dispute: replied }
+            on:
+              spent:
+                as: spentFor
+                steps:
+                  - id: disputed
+                    use: pr.handToPerson
+                    failure: { StepFailed: fail }
+                    in: { pr: trigger.pr, reason: spentFor.reason }
+                  - end: needs-human
+                    reason: disputed
+          - end: done
+            summary: arbiterAsked.summary
   - id: addressed
     use: author.address
     in: { pr: trigger.pr, review: asked, session: author }

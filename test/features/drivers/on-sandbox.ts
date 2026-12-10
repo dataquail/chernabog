@@ -89,7 +89,13 @@ const sandboxOf = (cast: Cast, on: Json, repoConfig: Readonly<Record<string, Jso
     {
       personas: [...cast.personas],
       reviewers: [...cast.pool],
-      flows: { review: { agent: "codex" }, "re-review": { agent: "codex" } },
+      // The specs of the dead ends that go to a person are of the loop with no
+      // arbiter to settle them first (#909).
+      flows: {
+        review: { agent: "codex" },
+        "re-review": { agent: "codex", settings: { arbiterRounds: 0 } },
+        "address-review": { settings: { arbiterRounds: 0 } },
+      },
       ...repoConfig,
     },
     {

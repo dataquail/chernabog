@@ -8,6 +8,7 @@ import { activity, GitHub, reportAs, type WorkItem } from "@chernabog/core";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import * as Arbiter from "./arbiter.ts";
 import {
   BaseBranch,
   BranchName,
@@ -139,7 +140,7 @@ export const addressReviewBlocks = {
   "author.consider": defineAtom({
     name: "author.consider",
     about:
-      "Resumes the author's session with the review and asks whether it will address the findings, or decline them with its reasons. It changes nothing. Its prompt is .chernabog/prompts/consider.md, or the SDK's own.",
+      "Resumes the author's session with the review and asks whether it will address the findings, or decline them with its reasons. It changes nothing. A review that is the arbiter's binding list is not asked: it is addressed. Its prompt is .chernabog/prompts/consider.md, or the SDK's own.",
     inputKinds: {
       pr: "PullRequestNumber",
       review: "the review, from review.changesAsked",
@@ -155,7 +156,14 @@ export const addressReviewBlocks = {
       readonly pr: PullRequestNumber;
       readonly review: ChangesAsked;
       readonly session: AuthorSession;
-    }) => Implement.considerFindings(input.pr, input.review.review, input.session),
+    }) => {
+      // The arbiter's list is binding: the author is not asked, and can't dispute it.
+      if (input.review.review.arbiter === true) {
+        return Effect.succeed<Implement.Consideration>({ status: "address", reasons: "" });
+      }
+
+      return Implement.considerFindings(input.pr, input.review.review, input.session);
+    },
     raises: ["NeedsHuman", "NotFound", "Skip", "StepFailed"],
     outcomes: {
       decline: (decision: Implement.Consideration): Option.Option<Dispute> =>
@@ -190,6 +198,57 @@ export const addressReviewBlocks = {
     outcomes: {},
     mustRoute: [],
     contributes: {},
+  }),
+
+  "review.askArbiter": defineAtom({
+    name: "review.askArbiter",
+    about:
+      "Gives the author's dispute to the arbiter rather than to a person: asks the reviewer who requested the changes, trigger.reviewer, to review again, as the arbiter, which starts their re-review, and records review-asked-again with the dispute. It comes to spent, with the reason a person decides by, when the arbiter has ruled arbiterRounds times already (or 0), asking no one. Follow it with end: done.",
+    inputKinds: {
+      pr: "PullRequestNumber",
+      review: "the review, from review.changesAsked",
+      reviewer: "the login that requested the changes, trigger.reviewer",
+      dispute: "the reason the author's dispute gives, from author.dispute",
+    },
+    outputKinds: {
+      summary: "a summary, for `end`'s summary",
+      reason: "why a person decides, empty unless it comes to spent",
+    },
+    outcomeKinds: {
+      spent: "a reason, for pr.handToPerson: the dispute, and that the arbiter has ruled enough",
+    },
+    stepNames: ["ask-arbiter"],
+    inputs: { pr: "required", review: "required", reviewer: "required", dispute: "required" },
+    run: (input: {
+      readonly pr: PullRequestNumber;
+      readonly review: ChangesAsked;
+      readonly reviewer: string;
+      readonly dispute: string;
+    }) =>
+      Effect.gen(function* () {
+        const { rounds } = yield* Settings.arbiter;
+
+        const reason = Arbiter.spent(input.review.review.rulings ?? 0, rounds, input.dispute);
+
+        if (Option.isSome(reason)) {
+          return { reason: reason.value, summary: "" };
+        }
+
+        yield* Review.askArbiter(input.pr, input.review.round, input.reviewer);
+
+        return {
+          reason: "",
+          summary: `#${input.pr}: disputed review ${input.review.round}; asked ${input.reviewer} to rule as the arbiter`,
+        };
+      }),
+    raises: ["NeedsHuman", "PullRequestClosed", "Skip", "StepFailed"],
+    outcomes: {
+      spent: (asked: { readonly reason: string; readonly summary: string }) =>
+        Option.liftPredicate({ reason: asked.reason }, () => asked.summary === ""),
+    },
+    mustRoute: ["spent"],
+    records: [{ item: "pull-request", phase: PHASES.pullRequest.reviewAskedAgain }],
+    contributes: { settings: Settings.Arbiter.fields },
   }),
 
   "author.address": defineAtom({
