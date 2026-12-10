@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { RepoSlug } from "../../../../kernel/repo-slug.id.ts";
+import { AutoTrustChoices } from "./auto-trust-choices.value-object.ts";
 import { PersonaEntry } from "./persona-choices.aggregate.ts";
 
 // A repo enrolled on this machine: its entry in machine config. A dumb value;
@@ -19,6 +20,8 @@ export class EnrolledRepoRoot extends Schema.Class<
   path: Schema.String,
   // A short name, which keeps two clones of one repo apart.
   name: Schema.optionalKey(Schema.String),
+  // Trusting a new tree of .chernabog/ with no person (#924), off unless set.
+  autoTrust: Schema.optionalKey(AutoTrustChoices),
   defaults: PersonaEntry,
   // The GitHub personas, by login from machine config's github:, that run
   // this repo's flows, each with its own choices. Defaults to the only one;

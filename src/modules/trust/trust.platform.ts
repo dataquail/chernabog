@@ -3,6 +3,7 @@
 // value objects its messages answer with. It declares nothing; anything not
 // re-exported here is private to the module.
 
+export { type AutoTrustOutcome } from "./commands/auto-trust-repo.command.ts";
 export { type TrustOutcome } from "./commands/trust-repo.command.ts";
 export { RepoTrusted } from "./domain/trust-record/trust-record.events.ts";
 export { type TrustCheck } from "./queries/check-trust.query.ts";

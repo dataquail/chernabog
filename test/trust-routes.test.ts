@@ -20,6 +20,7 @@ import { EnrolledRepoSummary } from "../src/modules/enrollment/domain/enrolled-r
 import { EnrolledRepos } from "../src/modules/enrollment/queries/list-enrolled-repos.query.ts";
 import { type TrustOutcome } from "../src/modules/trust/commands/trust-repo.command.ts";
 import { ConfigTreeClientFake } from "../src/modules/trust/infrastructure/clients/config-tree.client-fake.ts";
+import { MergeEvidenceClientFake } from "../src/modules/trust/infrastructure/clients/merge-evidence.client-fake.ts";
 import { ReloadsRepositoryFake } from "../src/modules/trust/infrastructure/repositories/reloads.repository-fake.ts";
 import { TrustRecordsRepositoryLive } from "../src/modules/trust/infrastructure/repositories/trust-records.repository-live.ts";
 import { trustRoutes } from "../src/modules/trust/interface/daemon/trust.endpoint-groups.ts";
@@ -59,6 +60,7 @@ const trusting = Layer.mergeAll(TrustCommandsLive, TrustQueriesLive).pipe(
       TrustRecordsRepositoryLive,
       ReloadsRepositoryFake([]),
       ConfigTreeClientFake(trees),
+      MergeEvidenceClientFake({}),
       FileStoresUnitOfWork,
     ),
   ),

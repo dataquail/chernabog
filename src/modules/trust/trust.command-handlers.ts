@@ -4,14 +4,21 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { ownUnitOfWork } from "../../platform/unit-of-work.ts";
+import { AutoTrustRepoCommand } from "./commands/auto-trust-repo.command.ts";
+import { autoTrustRepoHandler } from "./commands/auto-trust-repo.handler.ts";
 import { ClaimReloadCommand } from "./commands/claim-reload.command.ts";
 import { claimReloadHandler } from "./commands/claim-reload.handler.ts";
 import { TrustRepoCommand } from "./commands/trust-repo.command.ts";
 import { trustRepoHandler } from "./commands/trust-repo.handler.ts";
 
-export const trustCommandGroup = Command.group(ClaimReloadCommand, TrustRepoCommand);
+export const trustCommandGroup = Command.group(
+  AutoTrustRepoCommand,
+  ClaimReloadCommand,
+  TrustRepoCommand,
+);
 
 const TrustCommandHandlersLive = Command.handlersOf(trustCommandGroup, {
+  AutoTrustRepoCommand: (payload) => autoTrustRepoHandler(payload),
   ClaimReloadCommand: (payload) => claimReloadHandler(payload),
   TrustRepoCommand: (payload) => trustRepoHandler(payload),
 });

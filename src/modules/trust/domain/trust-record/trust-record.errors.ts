@@ -22,3 +22,12 @@ export class ConfigTreeMoved extends Schema.TaggedError<
   found: Schema.String,
   message: Schema.String,
 }) {}
+
+// GitHub couldn't say how a commit on the default branch got there, so an
+// automatic trust can't be decided: the tree waits for a person.
+export class MergeEvidenceUnavailable extends Schema.TaggedError<
+  MergeEvidenceUnavailable,
+  { readonly brand: "MergeEvidenceUnavailable" }
+>()("MergeEvidenceUnavailable", {
+  message: Schema.String,
+}) {}

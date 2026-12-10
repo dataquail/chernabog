@@ -89,7 +89,7 @@ export const configBranch = (path: string, fetch = true) =>
 
 // The packages .chernabog/package.json at `ref` reads from the repo's own
 // tree (`chernabog.fromRepo`); none without that file or that key.
-const repoPackagesAt = (path: string, ref: string) =>
+export const repoPackagesAt = (path: string, ref: string) =>
   Effect.gen(function* () {
     const shown = yield* (yield* Exec).run("git", [
       "-C",
@@ -170,7 +170,7 @@ export const inRepoLayout = (path: string, tree: string) =>
 // of a tree holding .chernabog/ and those packages, so a change to one of
 // them is a change to approve. `fetch: false` reads what the checkout already
 // has, without asking the remote.
-export const configTree = (path: string, fetch = true) =>
+export const configHead = (path: string, fetch = true) =>
   Effect.gen(function* () {
     const branch = yield* configBranch(path, fetch);
 
@@ -195,10 +195,10 @@ export const configTree = (path: string, fetch = true) =>
         const packages = yield* repoPackagesAt(path, ref);
 
         if (packages.length === 0) {
-          return tree;
+          return { ref, tree };
         }
 
-        return yield* withRepoPackages(path, ref, tree, packages);
+        return { ref, tree: yield* withRepoPackages(path, ref, tree, packages) };
       }
     }
 
@@ -206,6 +206,9 @@ export const configTree = (path: string, fetch = true) =>
       message: `${path}: no .chernabog/ on ${branch}, GitHub's default branch; run chernabog init and merge it first`,
     });
   });
+
+export const configTree = (path: string, fetch = true) =>
+  Effect.map(configHead(path, fetch), (head) => head.tree);
 
 // Where a tree is extracted to: a tree with the repo's packages holds
 // .chernabog/ itself, and .chernabog/'s own tree goes inside it.
