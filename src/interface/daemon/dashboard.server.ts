@@ -50,6 +50,8 @@ export const DEFAULT_DASHBOARD_PORT = 4848;
 export const SOCKET_ONLY_ROUTES: ReadonlyArray<RegExp> = [
   /^\/dashboard(\/|$)/i,
   /^\/commands(\/|$)/i,
+  // Removing what finished work left on disk is the person's, from the CLI.
+  /^\/gc$/i,
 ];
 
 // The commands a browser may send, each as the socket's router routes it,
