@@ -36,6 +36,7 @@ import { RepoSlug } from "../../kernel/repo-slug.id.ts";
 import { RunId, runLabel, shortRunId } from "../../kernel/run-id.id.ts";
 import {
   breachSummary,
+  formatBytes,
   formatDuration,
   silentExitEnding,
   type SpokeBreach,
@@ -1125,6 +1126,31 @@ export const runDaemon = Effect.gen(function* () {
         sweepContainers.pipe(
           Effect.andThen(
             Effect.forever(Effect.sleep("1 minute").pipe(Effect.andThen(sweepContainers))),
+          ),
+        ),
+      );
+
+      // The worktrees of finished work (#926), at start and every hour after,
+      // on a fiber of its own: each removal is logged with the disk it held,
+      // and each failure, for a person, hourly until it clears.
+      const reapWorktrees = Effect.gen(function* () {
+        const reaped = yield* (yield* RunFlowsCommands).ReapWorktreesCommand({ dryRun: false });
+
+        for (const removed of reaped.removed) {
+          yield* log(
+            `removed worktree ${removed.path} (${formatBytes(removed.bytes)}): ${removed.describe} is done`,
+          );
+        }
+
+        for (const failed of reaped.failed) {
+          yield* log(`sweeping ${failed.repo}'s worktrees failed: ${failed.message}`);
+        }
+      }).pipe(Effect.catchCause((cause) => log(`sweeping worktrees failed: ${String(cause)}`)));
+
+      yield* Effect.forkScoped(
+        reapWorktrees.pipe(
+          Effect.andThen(
+            Effect.forever(Effect.sleep("1 hour").pipe(Effect.andThen(reapWorktrees))),
           ),
         ),
       );
