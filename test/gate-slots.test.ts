@@ -108,7 +108,7 @@ describe("gate slots across processes", () => {
 
       const lines = (yield* fs.readFileString(log)).split("\n").filter((line) => line !== "");
       const first = (lines[0] ?? "").slice("start ".length);
-      const second = first === "a" ? "b" : "a";
+      const second = ["a", "b"].filter((tag) => tag !== first)[0] ?? "";
 
       expect(lines).toEqual([`start ${first}`, `end ${first}`, `start ${second}`, `end ${second}`]);
     }).pipe(Effect.provide(Exec.layer)),
