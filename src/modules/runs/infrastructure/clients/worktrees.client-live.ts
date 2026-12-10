@@ -37,6 +37,7 @@ import {
   type WorktreeWork,
   WorkUnknown,
 } from "../../domain/worktree/worktree.value-object.ts";
+import { diskUsage } from "../runtime/disk-usage.ts";
 
 // What reading a repo's worktrees uses of its persona's services.
 type WorktreeServices = GitHub | Repo | Git;
@@ -102,13 +103,6 @@ const pullDescribed = (number: number, state: "open" | "closed" | "merged") => {
 
 const issueOfBranch = (branch: string) =>
   Option.map(Option.fromNullishOr(ISSUE_BRANCH.exec(branch)), (match) => Number(match[1]));
-
-// What `du -sk` printed, in kilobytes; 0 for output that isn't a size.
-const kilobytesIn = (output: string) =>
-  Option.getOrElse(
-    Option.filter(Option.some(Number.parseInt(output.trim(), 10)), Number.isFinite),
-    () => 0,
-  );
 
 // What `git rev-list --count` printed, as a count.
 const counted = (output: string) => Number(output.trim());
@@ -372,10 +366,7 @@ export const WorktreesClientLive = (
       });
 
       const sizeOf = (worktree: WorktreeFacts) =>
-        exec.run("du", ["-sk", worktree.path]).pipe(
-          Effect.map((result) => kilobytesIn(result.stdout) * 1024),
-          Effect.orElseSucceed(() => 0),
-        );
+        diskUsage(worktree.path).pipe(Effect.provideService(Exec, exec));
 
       const remove = (worktree: WorktreeFacts) =>
         Option.match(loadedRepo(worktree.repo), {

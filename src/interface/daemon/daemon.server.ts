@@ -25,6 +25,7 @@ import * as Record from "effect/Record";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 // The dashboard's page: Bun bundles it and what it loads, and `bun build
@@ -1132,37 +1133,53 @@ export const runDaemon = Effect.gen(function* () {
         ),
       );
 
-      // The worktrees of finished work (#926), swept, or with `dryRun` only
-      // listed: each removal is logged with the disk it held, and each
-      // failure, for a person.
-      const reapWorktrees = (dryRun: boolean) =>
-        Effect.gen(function* () {
-          const reaped = yield* (yield* RunFlowsCommands).ReapWorktreesCommand({ dryRun });
+      // What finished work left on disk (#926), swept, or with `dryRun` only
+      // listed: its worktrees, and the snapshots of .chernabog/ nothing runs
+      // from. Each removal is logged with the disk it held, and each failure,
+      // for a person. One sweep at a time: a `gc` asked during the hourly
+      // sweep waits for it, rather than both removing the same worktree.
+      const sweeping = yield* Semaphore.make(1);
 
-          for (const removed of reaped.removed.filter(() => !dryRun)) {
+      const sweepFinished = (dryRun: boolean) =>
+        Effect.gen(function* () {
+          const commands = yield* RunFlowsCommands;
+          const worktrees = yield* commands.ReapWorktreesCommand({ dryRun });
+          const snapshots = yield* commands.SweepSnapshotsCommand({ dryRun });
+
+          for (const removed of worktrees.removed.filter(() => !dryRun)) {
             yield* log(
               `removed worktree ${removed.path} (${formatBytes(removed.bytes)}): ${removed.describe} is done`,
             );
           }
 
-          for (const failed of reaped.failed) {
+          for (const failed of worktrees.failed) {
             yield* log(`sweeping ${failed.repo}'s worktrees failed: ${failed.message}`);
           }
 
-          return reaped;
-        });
+          for (const removed of snapshots.removed.filter(() => !dryRun)) {
+            yield* log(
+              `removed snapshot ${removed.name} (${formatBytes(removed.bytes)}), which nothing runs from`,
+            );
+          }
+
+          for (const failed of snapshots.failed) {
+            yield* log(`sweeping snapshot ${failed.name} failed: ${failed.message}`);
+          }
+
+          return { worktrees, snapshots };
+        }).pipe(sweeping.withPermits(1));
 
       // At start and every hour after, on a fiber of its own; a failure is
       // logged hourly until it clears.
-      const sweepWorktrees = reapWorktrees(false).pipe(
+      const sweepFinishedWork = sweepFinished(false).pipe(
         Effect.asVoid,
-        Effect.catchCause((cause) => log(`sweeping worktrees failed: ${String(cause)}`)),
+        Effect.catchCause((cause) => log(`sweeping finished work failed: ${String(cause)}`)),
       );
 
       yield* Effect.forkScoped(
-        sweepWorktrees.pipe(
+        sweepFinishedWork.pipe(
           Effect.andThen(
-            Effect.forever(Effect.sleep("1 hour").pipe(Effect.andThen(sweepWorktrees))),
+            Effect.forever(Effect.sleep("1 hour").pipe(Effect.andThen(sweepFinishedWork))),
           ),
         ),
       );
@@ -2531,12 +2548,12 @@ export const runDaemon = Effect.gen(function* () {
       });
 
       // POST /gc: `chernabog gc`, the sweep of finished work now, or a dry run
-      // of it (#926). Socket-only: it removes worktrees on this machine.
+      // of it (#926). Socket-only: it removes files on this machine.
       const gc = Effect.gen(function* () {
         const body = yield* HttpServerRequest.schemaBodyJson(GcRequest);
-        const worktrees = yield* reapWorktrees(body.dryRun);
+        const finished = yield* sweepFinished(body.dryRun);
 
-        return yield* HttpServerResponse.schemaJson(GcResult)({ worktrees });
+        return yield* HttpServerResponse.schemaJson(GcResult)(finished);
       });
 
       // POST /runs/:id/attach: the dashboard's "Open in launcher". A browser

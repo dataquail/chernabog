@@ -1,10 +1,11 @@
 // The daemon removes the worktrees of finished work (#926): an implement
 // branch whose pull request merged goes, with its local branch, and a branch
 // whose pull request is still open stays, for the runs that go back to it.
-// `chernabog gc` asks the daemon to sweep now.
+// A snapshot of .chernabog/ nothing runs from goes too. `chernabog gc` asks
+// the daemon to sweep now.
 
 import { type ChildProcess, execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -65,6 +66,12 @@ describe("the daemon's sweep of finished worktrees", () => {
     sandbox.github.closePull(merged, true);
     sandbox.github.addPull("Still going", "feature/open", "bob", []);
 
+    // A snapshot nothing has run from for a week.
+    const stale = join(sandbox.home, "snapshots", "0123456789abcdef0123456789abcdef01234567");
+    mkdirSync(join(stale, ".chernabog"), { recursive: true });
+    const lastWeek = new Date(Date.parse("2026-12-01T00:00:00Z"));
+    utimesSync(stale, lastWeek, lastWeek);
+
     daemon = sandbox.cli(["daemon"]);
     await sandbox.daemonReady();
 
@@ -79,6 +86,11 @@ describe("the daemon's sweep of finished worktrees", () => {
     expect(localBranches()).not.toContain("auto/issue-7");
     expect(existsSync(worktree("feature-open"))).toBe(true);
     expect(localBranches()).toContain("feature/open");
+
+    // The stale snapshot goes; the one the daemon loaded the repo from stays.
+    await waitFor(() => !existsSync(stale), "the sweep to remove the stale snapshot");
+    expect(sandbox.daemonLog()).toContain(`removed snapshot ${stale.split("/").at(-1)}`);
+    expect(readdirSync(join(sandbox.home, "snapshots")).length).toBeGreaterThan(0);
   }, 90_000);
 
   test("`chernabog gc` sweeps now, and `--dry-run` only says what would go", async () => {
