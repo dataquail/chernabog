@@ -44,6 +44,8 @@ import { PlanTickCommand } from "./commands/plan-tick.command.ts";
 import { planTickHandler } from "./commands/plan-tick.handler.ts";
 import { PruneRunLogsCommand } from "./commands/prune-run-logs.command.ts";
 import { pruneRunLogsHandler } from "./commands/prune-run-logs.handler.ts";
+import { ReapWorktreesCommand } from "./commands/reap-worktrees.command.ts";
+import { reapWorktreesHandler } from "./commands/reap-worktrees.handler.ts";
 import { RecordCreatedIssueCommand } from "./commands/record-created-issue.command.ts";
 import { recordCreatedIssueHandler } from "./commands/record-created-issue.handler.ts";
 import { RecordNodeCommand } from "./commands/record-node.command.ts";
@@ -70,6 +72,8 @@ import { SweepContainersCommand } from "./commands/sweep-containers.command.ts";
 import { sweepContainersHandler } from "./commands/sweep-containers.handler.ts";
 import { SweepJournalsCommand } from "./commands/sweep-journals.command.ts";
 import { sweepJournalsHandler } from "./commands/sweep-journals.handler.ts";
+import { SweepSnapshotsCommand } from "./commands/sweep-snapshots.command.ts";
+import { sweepSnapshotsHandler } from "./commands/sweep-snapshots.handler.ts";
 import {
   runFlowsCommandSpanAttributes,
   runsCommandSpanAttributes,
@@ -208,11 +212,13 @@ export const runFlowsCommandGroup = Command.group(
   ExecuteRunCommand,
   GateFlowCommand,
   PlanTickCommand,
+  ReapWorktreesCommand,
   ReleaseMarkersCommand,
   ReportRunEndedCommand,
   StartSpokeRunCommand,
   SweepContainersCommand,
   SweepJournalsCommand,
+  SweepSnapshotsCommand,
 );
 
 const RunFlowsCommandHandlersLive = Command.handlersOf(runFlowsCommandGroup, {
@@ -221,17 +227,19 @@ const RunFlowsCommandHandlersLive = Command.handlersOf(runFlowsCommandGroup, {
   ExecuteRunCommand: (payload) => executeRunHandler(payload),
   GateFlowCommand: (payload) => gateFlowHandler(payload),
   PlanTickCommand: (payload) => planTickHandler(payload),
+  ReapWorktreesCommand: (payload) => reapWorktreesHandler(payload),
   ReleaseMarkersCommand: () => releaseMarkersHandler(),
   ReportRunEndedCommand: (payload) => reportRunEndedHandler(payload),
   StartSpokeRunCommand: (payload) => startSpokeRunHandler(payload),
   SweepContainersCommand: () => sweepContainersHandler(),
   SweepJournalsCommand: () => sweepJournalsHandler(),
+  SweepSnapshotsCommand: (payload) => sweepSnapshotsHandler(payload),
 });
 
 // The runs module's slice of the write side over the loaded flows, which the
 // daemon dispatches to check and renew its runs' leases, to plan each tick of
 // a flow, to ask its gate, to record the runs its spokes execute, to sweep
-// the journals and containers of ended runs, to release the markers ended runs hold and to
+// the journals and containers of ended runs and the worktrees and snapshots of finished work, to release the markers ended runs hold and to
 // end a run; a spoke to execute the run it was handed and report how it
 // ended; the foreground `run`, `rehearse` and `ci run` under Actions, each its
 // own hub, to record a run, execute it and end it; and `cancel` to end one

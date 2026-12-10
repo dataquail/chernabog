@@ -105,6 +105,8 @@ export {
   WORKFLOW_FILE as CI_WORKFLOW_FILE,
   CiWorkflow,
 } from "./domain/domain-services/ci-workflow.domain-service.ts";
+export { SweptSnapshots } from "./domain/snapshot/snapshot.value-object.ts";
+export { ReapedWorktrees } from "./domain/worktree/worktree.value-object.ts";
 export {
   type AttachCommand,
   attachCommand,

@@ -10,6 +10,7 @@ import * as Struct from "effect/Struct";
 import type YAML from "yaml";
 
 import { RepoSlug } from "../../../../kernel/repo-slug.id.ts";
+import { AutoTrustChoices } from "../../domain/enrolled-repo/auto-trust-choices.value-object.ts";
 import { EnrolledRepoRoot } from "../../domain/enrolled-repo/enrolled-repo.root.ts";
 import {
   PersonaChoices,
@@ -23,6 +24,7 @@ export const EnrolledRepoEntry = Schema.Struct({
   path: Schema.String,
   // A short name, which keeps two clones of one repo apart.
   name: Schema.optionalKey(Schema.String),
+  autoTrust: Schema.optionalKey(AutoTrustChoices),
   ...PersonaChoices,
   // The GitHub personas, by login from machine config's github:, that run
   // this repo's flows, each with its own choices. Defaults to the only one;
@@ -33,7 +35,7 @@ export const EnrolledRepoEntry = Schema.Struct({
 export type EnrolledRepoEntry = typeof EnrolledRepoEntry.Type;
 
 // The keys of an entry that aren't the repo entry's own choices.
-const IDENTITY = ["repo", "path", "name", "personas"] as const;
+const IDENTITY = ["repo", "path", "name", "personas", "autoTrust"] as const;
 
 export const toRoot = (entry: EnrolledRepoEntry, paused: boolean) =>
   EnrolledRepoRoot.make({

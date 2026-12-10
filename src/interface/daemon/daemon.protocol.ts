@@ -21,6 +21,7 @@ import {
   HoldView,
   LaneLayouts,
   PullRequestOpened,
+  ReapedWorktrees,
   RunEnteredNode,
   RunEnteredStep,
   RunFinished,
@@ -36,6 +37,7 @@ import {
   RunTookBranch,
   RunView,
   SkipView,
+  SweptSnapshots,
   TokenUsageRecorded,
 } from "../../modules/runs/runs.contracts.ts";
 import { RepoTrusted } from "../../modules/trust/trust.contracts.ts";
@@ -360,6 +362,17 @@ export const CancelRequest = Schema.Struct({
 });
 
 export type CancelRequest = typeof CancelRequest.Type;
+
+// A person asking the daemon to sweep what finished work left on disk (#926),
+// or, with `dryRun`, to say what it would remove.
+export const GcRequest = Schema.Struct({ dryRun: Schema.Boolean });
+
+export type GcRequest = typeof GcRequest.Type;
+
+// What the sweep removed, or would, and kept.
+export const GcResult = Schema.Struct({ worktrees: ReapedWorktrees, snapshots: SweptSnapshots });
+
+export type GcResult = typeof GcResult.Type;
 
 // What the daemon itself says on the /events stream, beside the modules'
 // events. Each carries an eventId of its own, as theirs do.

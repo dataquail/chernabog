@@ -7,6 +7,7 @@ import { describeError } from "@chernabog/core";
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";
 import type { CommandBus } from "@effect-server-utils/cqrs";
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -24,6 +25,7 @@ import * as Record from "effect/Record";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 // The dashboard's page: Bun bundles it and what it loads, and `bun build
@@ -35,6 +37,7 @@ import { RepoSlug } from "../../kernel/repo-slug.id.ts";
 import { RunId, runLabel, shortRunId } from "../../kernel/run-id.id.ts";
 import {
   breachSummary,
+  formatBytes,
   formatDuration,
   silentExitEnding,
   type SpokeBreach,
@@ -133,6 +136,8 @@ import {
   DaemonStatus,
   DashboardStart,
   DashboardState,
+  GcRequest,
+  GcResult,
   type PersonaStatus,
   Refusal,
   Reloaded,
@@ -411,6 +416,10 @@ const notifiedPersonas = (machine: MachineConfig): ReadonlyArray<Persona> =>
 const NOTIFICATIONS_RETRY = Duration.minutes(5);
 
 const formatOption = (at: Option.Option<DateTime.Utc>) => Option.map(at, DateTime.formatIso);
+
+// The label PullRequest.merge needs before it merges: what an automatic trust
+// asks of a pull request that brought a change.
+const SHIP_LABEL = "auto:ship";
 
 const sameTree = Option.makeEquivalence(Equivalence.String);
 
@@ -1120,6 +1129,57 @@ export const runDaemon = Effect.gen(function* () {
         sweepContainers.pipe(
           Effect.andThen(
             Effect.forever(Effect.sleep("1 minute").pipe(Effect.andThen(sweepContainers))),
+          ),
+        ),
+      );
+
+      // What finished work left on disk (#926), swept, or with `dryRun` only
+      // listed: its worktrees, and the snapshots of .chernabog/ nothing runs
+      // from. Each removal is logged with the disk it held, and each failure,
+      // for a person. One sweep at a time: a `gc` asked during the hourly
+      // sweep waits for it, rather than both removing the same worktree.
+      const sweeping = yield* Semaphore.make(1);
+
+      const sweepFinished = (dryRun: boolean) =>
+        Effect.gen(function* () {
+          const commands = yield* RunFlowsCommands;
+          const worktrees = yield* commands.ReapWorktreesCommand({ dryRun });
+          const snapshots = yield* commands.SweepSnapshotsCommand({ dryRun });
+
+          for (const removed of worktrees.removed.filter(() => !dryRun)) {
+            yield* log(
+              `removed worktree ${removed.path} (${formatBytes(removed.bytes)}): ${removed.describe} is done`,
+            );
+          }
+
+          for (const failed of worktrees.failed) {
+            yield* log(`sweeping ${failed.repo}'s worktrees failed: ${failed.message}`);
+          }
+
+          for (const removed of snapshots.removed.filter(() => !dryRun)) {
+            yield* log(
+              `removed snapshot ${removed.name} (${formatBytes(removed.bytes)}), which nothing runs from`,
+            );
+          }
+
+          for (const failed of snapshots.failed) {
+            yield* log(`sweeping snapshot ${failed.name} failed: ${failed.message}`);
+          }
+
+          return { worktrees, snapshots };
+        }).pipe(sweeping.withPermits(1));
+
+      // At start and every hour after, on a fiber of its own; a failure is
+      // logged hourly until it clears.
+      const sweepFinishedWork = sweepFinished(false).pipe(
+        Effect.asVoid,
+        Effect.catchCause((cause) => log(`sweeping finished work failed: ${String(cause)}`)),
+      );
+
+      yield* Effect.forkScoped(
+        sweepFinishedWork.pipe(
+          Effect.andThen(
+            Effect.forever(Effect.sleep("1 hour").pipe(Effect.andThen(sweepFinishedWork))),
           ),
         ),
       );
@@ -1950,6 +2010,48 @@ export const runDaemon = Effect.gen(function* () {
           }
         });
 
+      // A repo that opted in (autoTrust.fromRepo) has a new tree trusted with no
+      // person when AutoTrust's rule holds (#924); whether it did is answered, and
+      // what was found is logged either way. Whatever fails leaves the tree for a
+      // person, never trusts it.
+      const trustAutomatically = (repo: RepoState, tree: string) =>
+        Effect.gen(function* () {
+          if (repo.enrolled.autoTrust?.fromRepo !== true) {
+            return false;
+          }
+
+          const outcome = yield* (yield* TrustCommands).AutoTrustRepoCommand({
+            repo: RepoSlug.make(repo.enrolled.repo),
+            path: repo.enrolled.path,
+            enabled: true,
+            personas: machine.github,
+            shipLabel: SHIP_LABEL,
+          });
+
+          const why = Option.getOrElse(outcome.reason, () => "");
+
+          if (!outcome.trusted) {
+            yield* log(`${repo.name}: ${tree.slice(0, 8)} waits for a person's trust: ${why}`);
+
+            return false;
+          }
+
+          yield* log(`${repo.name}: trusted ${tree.slice(0, 8)} automatically: ${why}`);
+          yield* notifyUntrusted(
+            { name: repo.name, slug: repo.enrolled.repo },
+            tree,
+            Option.some(why),
+          );
+
+          return true;
+        }).pipe(
+          Effect.catchCause((cause) =>
+            log(
+              `${repo.name}: could not check ${tree.slice(0, 8)} for automatic trust: ${Cause.pretty(cause)}`,
+            ).pipe(Effect.as(false)),
+          ),
+        );
+
       // Notices a new .chernabog/ on a config branch, GitHub's default: trusted, it restarts the
       // daemon on it once nothing is executing; untrusted, the repo starts no new runs.
       const checkConfig = Effect.gen(function* () {
@@ -1975,7 +2077,7 @@ export const runDaemon = Effect.gen(function* () {
 
           if (trusted) {
             yield* reloadOn(repo, tree.success);
-          } else {
+          } else if (!(yield* trustAutomatically(repo, tree.success))) {
             yield* notifyUntrusted({ name: repo.name, slug: repo.enrolled.repo }, tree.success);
           }
         }
@@ -2445,6 +2547,15 @@ export const runDaemon = Effect.gen(function* () {
         return yield* HttpServerResponse.schemaJson(CancelledRun)(cancelled.success);
       });
 
+      // POST /gc: `chernabog gc`, the sweep of finished work now, or a dry run
+      // of it (#926). Socket-only: it removes files on this machine.
+      const gc = Effect.gen(function* () {
+        const body = yield* HttpServerRequest.schemaBodyJson(GcRequest);
+        const finished = yield* sweepFinished(body.dryRun);
+
+        return yield* HttpServerResponse.schemaJson(GcResult)(finished);
+      });
+
       // POST /runs/:id/attach: the dashboard's "Open in launcher". A browser
       // can't take over a terminal, so the daemon brings the run's latest
       // session up in its launcher (Orca's tab, a tmux client), on this machine.
@@ -2540,6 +2651,7 @@ export const runDaemon = Effect.gen(function* () {
         ),
         HttpRouter.add("POST", "/run", answer(runOrTick(false))),
         HttpRouter.add("POST", "/cancel", answer(cancel)),
+        HttpRouter.add("POST", "/gc", answer(gc)),
         HttpRouter.add("POST", "/tick", answer(runOrTick(true))),
         HttpRouter.add("POST", "/runs/:id/attach", answer(attachRun)),
       );

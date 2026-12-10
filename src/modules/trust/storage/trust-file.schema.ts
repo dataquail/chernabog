@@ -6,7 +6,12 @@
 
 import * as Schema from "effect/Schema";
 
-export const TrustEntry = Schema.Struct({ tree: Schema.String, at: Schema.String });
+export const TrustEntry = Schema.Struct({
+  tree: Schema.String,
+  at: Schema.String,
+  commit: Schema.OptionFromOptionalKey(Schema.String),
+  automatic: Schema.OptionFromOptionalKey(Schema.String),
+});
 
 export type TrustEntry = typeof TrustEntry.Type;
 

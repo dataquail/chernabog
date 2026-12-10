@@ -172,7 +172,12 @@ describe("the sessions of a run a stopped process left", () => {
     await waitFor(() => statusOf(sandbox, runId) === "interrupted", "the reap to end the run");
     await waitFor(() => !alive(agent), "the agent's session to close");
     expect(alive(person)).toBe(true);
-    expect(sandbox.daemonLog()).toContain("closed its tmux session chernabog-agent-2");
+    // The reap logs what it closed once the run's cancel returns, a moment
+    // after the session is gone.
+    await waitFor(
+      () => sandbox.daemonLog().includes("closed its tmux session chernabog-agent-2"),
+      "the reap to log the session it closed",
+    );
     expect(sandbox.daemonLog()).toContain(
       "left tmux session chernabog-person-2 open: a person works in it",
     );

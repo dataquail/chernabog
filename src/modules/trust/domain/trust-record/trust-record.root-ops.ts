@@ -9,17 +9,30 @@ import { TrustRecordRoot } from "./trust-record.root.ts";
 const trusts = (record: Option.Option<TrustRecordRoot>, tree: string) =>
   Option.exists(record, (found) => found.tree === tree);
 
-// A person approving a tree of a repo's .chernabog/, at `at`: the record that
-// trusts it, none when it's already the trusted one.
+// Approving a tree of a repo's .chernabog/, at `at`: the record that trusts
+// it, none when it's already the trusted one. `commit` is the default
+// branch's commit it was read at, and `automatic` why chernabog trusted it
+// with no person (#924); a person's approval gives neither.
 const approve = (
   record: Option.Option<TrustRecordRoot>,
   repo: RepoSlug,
   tree: string,
   at: string,
+  how: {
+    readonly commit?: Option.Option<string>;
+    readonly automatic?: Option.Option<string>;
+  } = {},
 ) =>
   Option.map(
     Option.liftPredicate(tree, () => !trusts(record, tree)),
-    (approved) => TrustRecordRoot.make({ repo, tree: approved, at }),
+    (approved) =>
+      TrustRecordRoot.make({
+        repo,
+        tree: approved,
+        at,
+        commit: how.commit ?? Option.none(),
+        automatic: how.automatic ?? Option.none(),
+      }),
   );
 
 // The tree on the default branch, when it's the one a person reviewed. A

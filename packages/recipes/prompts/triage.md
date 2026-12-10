@@ -26,16 +26,19 @@ Look for one cause behind several runs: runs that died the same way go in one is
 ## Choose a verdict
 
 - **`fix`**: a flaw an agent can fix in one pull request in this repo: in a flow document, a prompt, a molecule of the repo's own, or the repo's code a step runs. The issue is queued for the implement flow.
-- **`person`**: the environment or the setup, not the code: Docker or the sandbox down or killing the gate, a token missing a scope, a reviewer seat or persona not set up, an account out of usage, a machine-config choice; a flaw in a package the repo doesn't hold (the SDK, a recipe package's molecules, chernabog itself), which a person reports upstream; or a fix that needs one of these decisions, or touches one of these paths, which only a person may change:
+- **`person`**: only what a person alone can do: credentials or a token missing a scope, billing or an account's usage limit, the physical machine (Docker not installed, a disk full), a decision about product intent, a reviewer seat or persona to set up; or a fix that needs one of these decisions, or touches one of these paths, which only a person may change:
 
 {{humanOnly}}
 
 {{humanOnlyPaths}}
 
+A flaw in a package the repo doesn't hold (the SDK, a recipe package's molecules) is also `person`, which a person reports upstream. Chernabog's own code is in this repo's `src/`, so a flaw there is a `fix`.
+
+- **A person's problem that chernabog made worse is also a `fix`.** When the cause is one of the above but chernabog behaved badly when it happened (it handed work to a person where it should have waited or retried, ended a run `failed` or `needs-human` on a setup failure it could name, left an item stranded), write two findings for the same runs: the `person` one for what the person must do, and a `fix` for the behaviour, in `src/` as readily as in a recipe or flow. A run may be in exactly these two findings and no more.
 - **`intended`**: the run ended as its flow means it to, and nothing is wrong: a re-review cap handing a pull request to a person, a question asked on an issue, an issue closed under a run. Say why, so a person can check it in a minute.
 - **`known`**: an open issue already has this cause. Give its number as `existing`; the runs' evidence is added to it as a comment.
 
-When in doubt between `fix` and `person`, choose `person`. A run that worked on an issue or pull request triage wrote is written for a person whatever you choose; still diagnose it.
+When in doubt whether an agent can fix it, choose `person`; but never use `person` for what chernabog could have handled itself. A run that worked on an issue or pull request triage wrote is written for a person whatever you choose; still diagnose it.
 
 Repo notes:
 
@@ -55,4 +58,4 @@ Repo notes:
 
 ## Your final answer
 
-- `issues`: one entry per root cause, each with `runs` (the run ids above), `verdict`, `title`, `body`, and `existing` for `known`. Every run you were given must appear in exactly one issue.
+- `issues`: one entry per root cause, each with `runs` (the run ids above), `verdict`, `title`, `body`, and `existing` for `known`. Every run you were given must appear in an issue, in two only for the `person` and `fix` pair above. Set `setupFailure` to true on a finding whose runs ended `needs-human` on a failure of this machine's setup (the sandbox, the container, the launcher), shown in their logs, and not on the work or on a person's own hand-off.

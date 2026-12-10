@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { ConfigTreeClientLive } from "./infrastructure/clients/config-tree.client-live.ts";
+import { MergeEvidenceClientLive } from "./infrastructure/clients/merge-evidence.client-live.ts";
 import { ReloadsRepositoryLive } from "./infrastructure/repositories/reloads.repository-live.ts";
 import { TrustRecordsRepositoryLive } from "./infrastructure/repositories/trust-records.repository-live.ts";
 import { trustCommandGroup, TrustCommands, TrustCommandsLive } from "./trust.command-handlers.ts";
@@ -14,7 +15,12 @@ import { TrustQueries, TrustQueriesLive, trustQueryGroup } from "./trust.query-h
 export const TrustModule = {
   layer: Layer.mergeAll(TrustCommandsLive, TrustQueriesLive).pipe(
     Layer.provide(
-      Layer.mergeAll(TrustRecordsRepositoryLive, ReloadsRepositoryLive, ConfigTreeClientLive),
+      Layer.mergeAll(
+        TrustRecordsRepositoryLive,
+        ReloadsRepositoryLive,
+        ConfigTreeClientLive,
+        MergeEvidenceClientLive,
+      ),
     ),
   ),
 

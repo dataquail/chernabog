@@ -222,4 +222,51 @@ describe("ConfigTreeClientLive", () => {
       expect(refused.message).toContain("../elsewhere isn't a path inside the repo");
     }),
   );
+
+  effect("tells the commit a tree was read at, and none for a tree the branch doesn't hold", () =>
+    Effect.gen(function* () {
+      const { client, git, path } = yield* readingLib;
+      const tree = yield* client.treeOf(path);
+      const head = (yield* git("rev-parse", "HEAD")).trim();
+
+      expect(yield* client.commitOf(path, tree)).toEqual(Option.some(head));
+      expect(yield* client.commitOf(path, "0".repeat(40))).toEqual(Option.none());
+    }),
+  );
+
+  effect("lists the commits and paths since a trusted commit, and the packages it read", () =>
+    Effect.gen(function* () {
+      const { client, fs, git, path } = yield* readingLib;
+      const trusted = (yield* git("rev-parse", "HEAD")).trim();
+      yield* fs.writeFileString(`${path}/packages/lib/index.ts`, "export const one = 2;\n");
+      yield* git("commit", "--quiet", "-am", "change lib");
+      const second = (yield* git("rev-parse", "HEAD")).trim();
+      const tree = yield* client.treeOf(path);
+
+      expect(yield* client.historySince(path, trusted, tree)).toEqual({
+        commits: [second],
+        changedPaths: ["packages/lib/index.ts"],
+        packagePaths: ["packages/lib"],
+      });
+    }),
+  );
+
+  effect("is unavailable when the branch moved past the tree or history was rewritten", () =>
+    Effect.gen(function* () {
+      const { client, fs, git, path } = yield* readingLib;
+      const trusted = (yield* git("rev-parse", "HEAD")).trim();
+      const tree = yield* client.treeOf(path);
+      yield* fs.writeFileString(`${path}/packages/lib/index.ts`, "export const one = 3;\n");
+      yield* git("commit", "--quiet", "-am", "moves on");
+
+      const moved = yield* Effect.flip(client.historySince(path, trusted, tree));
+      expect(moved._tag).toBe("ConfigTreeUnavailable");
+
+      const unrelated = yield* Effect.flip(
+        client.historySince(path, "1".repeat(40), yield* client.treeOf(path)),
+      );
+
+      expect(unrelated._tag).toBe("ConfigTreeUnavailable");
+    }),
+  );
 });
