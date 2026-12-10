@@ -326,6 +326,12 @@ export const Reviewed = Schema.Struct({
   verdict: Schema.Literals(["approve", "request-changes"]),
   sessionId: Schema.optionalKey(Schema.String),
   adapter: Schema.optionalKey(Schema.String),
+  // The arbiter's binding list of changes, not a reviewer's findings: the
+  // author can't dispute it, and a re-review checks only it.
+  arbiter: Schema.optionalKey(Schema.Boolean),
+  // How many times the arbiter has ruled on the pull request, carried
+  // through every review after the ruling.
+  rulings: Schema.optionalKey(Schema.Finite),
 });
 
 export type Reviewed = typeof Reviewed.Type;

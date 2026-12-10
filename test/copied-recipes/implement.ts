@@ -94,6 +94,7 @@ const settings = Schema.Struct({
   ...Routing.Settings.fields,
   ...Settings.Labels.fields,
   ...Settings.Base.fields,
+  ...Settings.Ship.fields,
   ...Settings.Board.fields,
   ...Settings.LocalGate.fields,
   ...Settings.Rules.fields,

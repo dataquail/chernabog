@@ -123,6 +123,17 @@ export const ISSUE = 3;
 // The head the first push makes; each later push moves it.
 export const HEAD = "abc1234def";
 
+// What the arbiter rules and the prompts it was given, one per ruling: a
+// ruling's list of changes and its follow-ups are read only by the ruling
+// that uses them.
+export type ArbiterFake = {
+  ruling: "approve" | "revise" | "person";
+  summary: string;
+  changes: Array<string>;
+  followUps: Array<{ readonly title: string; readonly body: string }>;
+  prompts: Array<string>;
+};
+
 export const settings: RepoSettings = {
   name: "demo",
   slug: "dataquail/demo",
@@ -304,6 +315,9 @@ export const makeFake = (
   ]);
 
   const comments: Array<Comment> = [];
+
+  // Every PATCH sent, such as one that closes a pull request or an issue.
+  const patches: Array<{ readonly path: string; readonly body: Option.Option<Json> }> = [];
   // The last comment id given: ids only grow, as GitHub's do, so a comment a
   // test deletes leaves its id unused.
   let commentIds = 0;
@@ -471,6 +485,8 @@ export const makeFake = (
       readonly reviewer?: string;
       readonly sessionId?: string;
       readonly adapter?: string;
+      readonly arbiter?: boolean;
+      readonly rulings?: number;
     },
     phase?: string,
   ) => {
@@ -548,6 +564,11 @@ export const makeFake = (
   const author = {
     consider: "address",
     resolve: "resolved",
+    // What a resolving agent that says "superseded" names on the base, and
+    // whether it says the base resolved the issue; how the redo session ends.
+    by: "#768",
+    resolvesIssue: false,
+    redo: "redone",
     closes: false,
     asks: new Array<string>(),
     assumes: new Map<string, string>(),
@@ -652,6 +673,15 @@ export const makeFake = (
   // What a re-check answers of each finding.
   const rechecked = {
     findings: [{ finding: "Mention the change", remediated: true, blocking: true }],
+  };
+
+  // What the arbiter rules, and the prompts it was given, one per ruling.
+  const arbiter: ArbiterFake = {
+    ruling: "approve",
+    summary: "What is left isn't worth another round.",
+    changes: ["Rename the helper"],
+    followUps: [],
+    prompts: [],
   };
 
   const plans: Array<Json> = [];
@@ -763,6 +793,7 @@ export const makeFake = (
   // An edit of a comment, by its id, of the pull request's body, or of
   // another branch's pull request's base.
   const edit = (path: string, body: Option.Option<Json>): Json => {
+    patches.push({ path, body });
     const editing = Option.flatMap(body, Schema.decodeUnknownOption(Editing));
     const commentId = path.match(/^\/repos\/[^/]+\/[^/]+\/issues\/comments\/(\d+)$/);
 
@@ -788,9 +819,47 @@ export const makeFake = (
     return {};
   };
 
+  // What the agent answers resolve-conflicts: a redone change or a resolved
+  // merge is a commit.
+  const conflictAnswer = (schema: string): Option.Option<Json> => {
+    if (schema.includes('"redone"')) {
+      if (author.redo === "redone") {
+        git.commits += 1;
+      }
+
+      return Option.some({ status: author.redo, summary: "Redid the change on the base." });
+    }
+
+    if (schema.includes('"resolved"')) {
+      if (author.resolve === "resolved") {
+        git.commits += 1;
+      }
+
+      return Option.some({
+        status: author.resolve,
+        summary: "Kept both sides of README.md.",
+        by: author.by,
+        resolvesIssue: author.resolvesIssue,
+      });
+    }
+
+    return Option.none();
+  };
+
   // What the agent answers, by the shape the step asked for.
   const answerFor = (request: AgentRequest): Json => {
     const schema = Option.match(request.outputSchema, { onNone: () => "", onSome: printJson });
+
+    if (schema.includes('"ruling"')) {
+      arbiter.prompts.push(request.prompt);
+
+      return {
+        ruling: arbiter.ruling,
+        summary: arbiter.summary,
+        changes: [...arbiter.changes],
+        followUps: [...arbiter.followUps],
+      };
+    }
 
     if (schema.includes("blockedBy")) {
       planned += 1;
@@ -807,13 +876,10 @@ export const makeFake = (
       };
     }
 
-    // resolve-conflicts: a resolved merge is a commit.
-    if (schema.includes('"resolved"')) {
-      if (author.resolve === "resolved") {
-        git.commits += 1;
-      }
+    const conflict = conflictAnswer(schema);
 
-      return { status: author.resolve, summary: "Kept both sides of README.md." };
+    if (Option.isSome(conflict)) {
+      return conflict.value;
     }
 
     if (schema.includes("decline")) {
@@ -1594,6 +1660,7 @@ export const makeFake = (
   return {
     services,
     git,
+    arbiter,
     author,
     agent,
     existing,
@@ -1612,6 +1679,7 @@ export const makeFake = (
     labelsOf,
     setLabels,
     comments,
+    patches,
     reviews,
     adapters,
     comment,

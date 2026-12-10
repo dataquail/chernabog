@@ -310,7 +310,7 @@ const waitsOn = (pull: PullRequest, below: PullRequest) => {
 };
 
 // The issue a pull request closes: the one its body names, or its claim branch's.
-const closedIssue = (pull: PullRequest) =>
+export const closedIssue = (pull: PullRequest) =>
   Option.map(
     Option.fromNullishOr(
       pull.body.match(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) #(\d+)/i) ??

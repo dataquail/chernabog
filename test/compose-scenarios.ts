@@ -1122,6 +1122,9 @@ export const RE_REVIEW_SCENARIOS = scenarios((scenario) => {
     "when it still asks for changes",
     () => askedAgain("request-changes", { labels: SHIP, findings: OPEN }),
     "needs-human",
+    void 0,
+    // The recipe has no arbiter; with none allowed, the organism goes to a person as it does.
+    { arbiterRounds: 0 },
   );
 
   scenario(
@@ -1184,7 +1187,7 @@ export const RE_REVIEW_SCENARIOS = scenarios((scenario) => {
     () => askedAgain("approve", { earlier: [{ round: 1 }, { round: 2 }] }),
     "needs-human",
     void 0,
-    {},
+    { arbiterRounds: 0 },
     (recipe) => {
       expect(recipe.steps).toEqual([
         `spec-guard-pr-${PULL}`,
@@ -1200,7 +1203,7 @@ export const RE_REVIEW_SCENARIOS = scenarios((scenario) => {
     () => askedAgain("approve"),
     "needs-human",
     void 0,
-    { reviewRounds: 0 },
+    { reviewRounds: 0, arbiterRounds: 0 },
   );
 
   scenario(
@@ -1385,7 +1388,7 @@ export const ADDRESS_REVIEW_SCENARIOS = scenarios((scenario) => {
     () => changesAsked({ consider: "decline" }),
     "needs-human",
     void 0,
-    {},
+    { arbiterRounds: 0 },
     (recipe) => {
       toPerson(recipe);
       expect(recipe.comments).toContainEqual("Not addressing review 1:\n\nThe review is right.");
@@ -2767,7 +2770,7 @@ export const EPIC_SCENARIOS = scenarios((define) => {
       setup,
       ends,
       { signal: [Epic.LAYER_CHANGED, "waiting"], changes },
-      oneAtATime(shared),
+      oneAtATime({ ship: false, ...shared }),
       did,
     );
   };

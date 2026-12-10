@@ -1400,7 +1400,10 @@ layer on the one below, and read the issue _and_ the PR beneath yours first.
 Decisions that cut across them:
 
 - Chernabog merges only pull requests labelled `auto:ship`; everything else is
-  merged by a person.
+  merged by a person. `implement` and the epic's tasks label their pull requests
+  `auto:ship` by default (`ship: true`), unless the issue carries `hold`
+  (`labels.hold`) or a person set `ship: false`. `PullRequest.merge`'s checks
+  still apply, `humanOnlyPaths` and the spec guard included.
 - `auto:needs-human` is the one hand-off to a person; review flows skip
   pull requests that carry it.
 - Breaking config changes are fine (only this repo and goodbones use

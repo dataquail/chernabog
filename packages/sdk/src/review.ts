@@ -582,6 +582,13 @@ export const ReviewResult = Schema.Struct({
   comments: Schema.optionalKey(ReviewComments),
   sessionId: Schema.optionalKey(Schema.String),
   adapter: Schema.optionalKey(Schema.String),
+  // Set on the arbiter's binding list of changes, and how many times it has
+  // ruled on the pull request (Phases.Reviewed).
+  arbiter: Schema.optionalKey(Schema.Boolean),
+  rulings: Schema.optionalKey(Schema.Finite),
+  // That the author disputed the review and asked the arbiter to rule, which
+  // the record of a review asked again says (Review.askArbiter).
+  disputed: Schema.optionalKey(Schema.Boolean),
 });
 
 export type ReviewResult = typeof ReviewResult.Type;
@@ -625,7 +632,11 @@ export const settledVerdict = (
   return "approve";
 };
 
-const earlierVerdict = (verdict: Verdict["verdict"]) => {
+const earlierVerdict = (verdict: Verdict["verdict"], arbiter: boolean) => {
+  if (arbiter) {
+    return "ruled as the arbiter of this pull request, whose binding list of changes is the whole of what it asks. Check only that list: say for each change whether it is made, raise no new finding, and request changes only for a change still not made";
+  }
+
   if (verdict === "approve") {
     return "approved it. Its points did not block that approval, so none of them blocks now";
   }
@@ -675,14 +686,14 @@ const withoutMarkers = (body: string): string => {
   return withoutMarkers(body.slice(0, start) + body.slice(end + "-->".length));
 };
 
-const describeNote = (note: ReviewNote) =>
+export const describeNote = (note: ReviewNote) =>
   Option.match(note.location, {
     onNone: () => `${note.author}: ${withoutMarkers(note.body)}`,
     onSome: (location) =>
       `${note.author} on ${location.path}:${location.line}: ${withoutMarkers(note.body)}`,
   });
 
-const headingFor = (verdict: Verdict["verdict"], reviewer: string) => {
+export const headingFor = (verdict: Verdict["verdict"], reviewer: string) => {
   if (verdict === "approve") {
     return `Approved by ${reviewer}`;
   }
@@ -707,6 +718,23 @@ const eventOf = (verdict: Verdict["verdict"]): ReviewEvent => {
   return "REQUEST_CHANGES";
 };
 
+// How many times the arbiter has ruled, which a recheck carries on.
+export const rulingsKept = (review: { readonly rulings?: number }) =>
+  Option.match(Option.fromUndefinedOr(review.rulings), {
+    onNone: () => ({}),
+    onSome: (rulings) => ({ rulings }),
+  });
+
+// What a review keeps of the arbiter, for a result read back from a record:
+// the count, and whether the review is the arbiter's own binding list.
+export const arbiterKept = (review: { readonly arbiter?: boolean; readonly rulings?: number }) => ({
+  ...rulingsKept(review),
+  ...Option.match(Option.fromUndefinedOr(review.arbiter), {
+    onNone: () => ({}),
+    onSome: (arbiter) => ({ arbiter }),
+  }),
+});
+
 // Posts a review of the head: as a real review, approving or requesting
 // changes, and as a plain comment, both for people. The pull request's record
 // keeps what the review saw and who gave it in which session (ADR 21,
@@ -721,7 +749,7 @@ const eventOf = (verdict: Verdict["verdict"]): ReviewEvent => {
 // Until the post lands, GitHub still asks this persona for the review, which
 // askedOf reads as its own review posting rather than a request to review
 // again; and the status label already shows the verdict the post will carry.
-const postReview = (
+export const postReview = (
   pull: PullRequest,
   review: Phases.Reviewed,
   verdict: Verdict,
@@ -951,7 +979,7 @@ const rechecking = (
     const prompt = yield* renderPromptOr("recheck", RECHECK, {
       pullRequest,
       round: round - 1,
-      earlier: earlierVerdict(review.verdict),
+      earlier: earlierVerdict(review.verdict, review.arbiter === true),
       reviewedSha: review.sha,
       headSha: pull.headSha,
     });
@@ -991,6 +1019,7 @@ const rechecking = (
         reviewer: me,
         sessionId,
         adapter: by,
+        ...rulingsKept(review),
       },
       verdict,
       heading,
@@ -1006,6 +1035,7 @@ const rechecking = (
       sessionId,
       adapter: by,
       findings: verdict.findings,
+      ...rulingsKept(review),
     };
   });
 
@@ -1051,6 +1081,14 @@ export const doneReviewing = (pullRequest: number) =>
     Worktree.use((worktree) => worktree.remove(`review-pr-${pullRequest}`)),
   );
 
+// The data a review asked again of the arbiter carries, which a re-review
+// reads as the author's dispute of the review it resumes.
+const ARBITER_ASKED = { arbiter: "dispute" };
+
+const askedForArbiter = (found: PhaseRecord) =>
+  found.phase === P.reviewAskedAgain &&
+  Option.exists(found.data, (data) => data.arbiter === ARBITER_ASKED.arbiter);
+
 // This persona's latest review of the pull request, as its record keeps it
 // (Phases.reviewOf), to resume: none when the record keeps none, or another
 // persona's.
@@ -1059,11 +1097,13 @@ export const latestOwnReview = (pullRequest: number) =>
     "find-review",
     Effect.gen(function* () {
       const me = yield* reviewerLogin;
+      const current = yield* Phases.current(Phases.pullRequestItem(pullRequest));
 
-      const mine = Option.filter(
-        Option.flatMap(yield* Phases.current(Phases.pullRequestItem(pullRequest)), Phases.reviewOf),
-        (review) => sameLogin(review.reviewer, me),
+      const mine = Option.filter(Option.flatMap(current, Phases.reviewOf), (review) =>
+        sameLogin(review.reviewer, me),
       );
+
+      const disputed = Option.exists(current, askedForArbiter);
 
       return Option.map(mine, (review): ReviewResult => ({
         verdict: review.verdict,
@@ -1077,6 +1117,14 @@ export const latestOwnReview = (pullRequest: number) =>
           onNone: () => ({}),
           onSome: (adapter) => ({ adapter }),
         }),
+        ...arbiterKept(review),
+        ...Option.match(
+          Option.liftPredicate(disputed, (asked) => asked),
+          {
+            onNone: () => ({}),
+            onSome: () => ({ disputed: true }),
+          },
+        ),
       }));
     }),
     Schema.Option(ReviewResult),
@@ -1687,6 +1735,7 @@ export const changesAsked = (
         sha: address.reviewedSha,
         round,
         summary: notes.map(describeReviewLine).join("\n\n"),
+        ...Option.match(kept, { onNone: () => ({}), onSome: arbiterKept }),
       };
     }),
     ReviewResult,
@@ -1757,6 +1806,22 @@ export const askAgain = (pullRequest: number, round: number, reviewer: string, s
   activity(
     `ask-again-${round}`,
     requestAgain(pullRequest, reviewer, `Addressed review ${round}: ${summary}`),
+  );
+
+// The author disputes review `round`: asks the reviewer, as the arbiter, to
+// rule, which starts its re-review, and records review-asked-again with the
+// dispute in its data, so the re-review rules instead of checking the code.
+export const askArbiter = (pullRequest: number, round: number, reviewer: string) =>
+  activity(
+    `ask-arbiter-${round}`,
+    Effect.gen(function* () {
+      yield* askReviewer(pullRequest, reviewer);
+      yield* Phases.record(
+        Phases.pullRequestItem(pullRequest),
+        Phases.PHASES.pullRequest.reviewAskedAgain,
+        ARBITER_ASKED,
+      );
+    }),
   );
 
 // Asks the reviewer who requested the changes to review again, and records

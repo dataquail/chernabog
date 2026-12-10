@@ -8,8 +8,10 @@
 import {
   activity,
   Agent,
+  Git,
   GitHub,
   type Json,
+  type NotFound,
   Repo,
   reportAs,
   Run,
@@ -17,6 +19,7 @@ import {
   type WorkItem,
 } from "@chernabog/core";
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -58,9 +61,17 @@ const ConflictItem = Schema.Struct({
 
 type ConflictItem = typeof ConflictItem.Type;
 
+// What the agent decides of the conflict. resolved: a textual merge, committed.
+// superseded: the base already does what the pull request does, `by` naming
+// the commit or pull request there, and `resolvesIssue` whether the base
+// resolved the issue the pull request closes. redo: the conflict is semantic,
+// so the pull request's intent is made again on the base. needs-human: the
+// intent itself is in question.
 const Resolution = Schema.Struct({
-  status: Schema.Literals(["resolved", "needs-human"]),
+  status: Schema.Literals(["resolved", "superseded", "redo", "needs-human"]),
   summary: Schema.String,
+  by: Schema.optionalKey(Schema.String),
+  resolvesIssue: Schema.optionalKey(Schema.Boolean),
 });
 
 type Resolution = typeof Resolution.Type;
@@ -70,13 +81,45 @@ const resolutionJsonSchema = {
   properties: {
     status: {
       type: "string",
-      enum: ["resolved", "needs-human"],
-      description: "resolved once the merge is committed; needs-human when a person must decide",
+      enum: ["resolved", "superseded", "redo", "needs-human"],
+      description:
+        "resolved once the merge is committed; superseded when the base already does what the pull request does; redo when the conflict is semantic and the change should be made again on the base; needs-human only when the intent itself is in question",
     },
     summary: {
       type: "string",
       description:
-        "Which files conflicted and how you resolved each, or what a person must decide and why",
+        "Which files conflicted and how you resolved each; or why the base supersedes the pull request; or why the conflict is semantic; or what a person must decide and why",
+    },
+    by: {
+      type: "string",
+      description:
+        "For superseded: the commit or pull request on the base that already does it, such as #768 or a short SHA",
+    },
+    resolvesIssue: {
+      type: "boolean",
+      description: "For superseded: whether the base resolved the issue this pull request closes",
+    },
+  },
+  required: ["status", "summary"],
+  additionalProperties: false,
+} satisfies Json;
+
+const Redone = Schema.Struct({
+  status: Schema.Literals(["redone", "needs-human"]),
+  summary: Schema.String,
+});
+
+const redoneJsonSchema = {
+  type: "object",
+  properties: {
+    status: {
+      type: "string",
+      enum: ["redone", "needs-human"],
+      description: "redone once the change is committed and the local gate passes",
+    },
+    summary: {
+      type: "string",
+      description: "What you re-implemented, or what a person must decide and why",
     },
   },
   required: ["status", "summary"],
@@ -144,6 +187,116 @@ const resolveStep = (
     Resolution,
   );
 
+// A pull request or record read outside an activity that isn't there.
+const goneAs = (step: string) => (gone: NotFound) =>
+  Effect.fail(new StepFailed({ step, message: gone.message }));
+
+// The most of the pull request's original diff a redo's prompt carries.
+const DIFF_LIMIT = 60_000;
+
+// Makes the pull request's intent again on top of the current base, in a
+// session of its own. The branch is the pull request's, so nothing is
+// force-pushed: the base is merged in keeping its tree (so the branch holds
+// the base and only adds commits), and the agent writes the change on top,
+// given the pull request's original diff and its issue. The plain push that
+// follows sends it.
+const redoStep = (conflict: ConflictItem, worktree: string, sessionId: string) =>
+  activity(
+    "redo",
+    Effect.gen(function* () {
+      const git = yield* Git;
+      const github = yield* GitHub;
+      const repo = yield* Repo;
+      const rules = yield* Settings.rules;
+      const localGate = yield* Settings.localGate;
+      const base = `origin/${conflict.baseRef}`;
+
+      const diff = (yield* git.run(["diff", `${base}...HEAD`], worktree)).slice(0, DIFF_LIMIT);
+
+      const pull = yield* github
+        .pullRequest(conflict.pullRequest)
+        .pipe(Effect.catchTag("NotFound", goneAs("redo")));
+
+      const issue = yield* Option.match(PullRequest.closedIssue(pull), {
+        onNone: () => Effect.succeed("The pull request names no issue."),
+        onSome: (number) =>
+          github.issue(number).pipe(
+            Effect.map((found) => `#${number} ${found.title}\n\n${found.body}`),
+            Effect.catchTag("NotFound", () => Effect.succeed(`#${number} is gone.`)),
+          ),
+      });
+
+      // Leave no merge in progress, then take the base's tree on a merge
+      // commit that keeps the branch's history.
+      yield* git.run(["merge", "--abort"], worktree).pipe(Effect.ignore);
+      yield* git.run(["merge", "-s", "ours", "--no-edit", base], worktree);
+      yield* git.run(["read-tree", "-u", "--reset", base], worktree);
+      yield* git.run(["commit", "--amend", "--no-edit"], worktree);
+
+      const prompt = [
+        `# Redo pull request #${conflict.pullRequest} in ${repo.slug} on top of \`${conflict.baseRef}\``,
+        "",
+        `You are running **unattended** in the worktree of branch \`${conflict.headRef}\`, the head of pull request #${conflict.pullRequest}. Its conflict with \`${conflict.baseRef}\` is semantic, so a textual merge can't settle it. The worktree now holds exactly \`${conflict.baseRef}\`'s files. Make the pull request's intent again on top of them, the way \`${conflict.baseRef}\` is now written, and commit it. Nobody will answer questions. Chernabog runs the local gate, pushes and waits for CI after you answer.`,
+        "",
+        "## The pull request",
+        "",
+        `${pull.title}`,
+        "",
+        pull.body,
+        "",
+        "## Its issue",
+        "",
+        issue,
+        "",
+        "## Its original diff against the base",
+        "",
+        "```diff",
+        diff,
+        "```",
+        "",
+        "## Ground rules",
+        "",
+        "- Never rebase, reset, amend, force-push, push, or switch branches. Only add commits.",
+        "- Don't widen the change: do what the pull request did, adapted to what the base is now.",
+        "- Answer `needs-human` instead of guessing when the intent itself is in question.",
+        "- Stop with `needs-human` before any change that needs one of these decisions:",
+        "",
+        ...rules.humanOnly.map((line) => `- ${line}`),
+        "",
+        "## Repo notes",
+        "",
+        ...rules.notes.map((line) => `- ${line}`),
+        "",
+        "## The local gate",
+        "",
+        "Run these yourself before you answer.",
+        "",
+        ...localGate.commands.map((line) => `- ${line}`),
+        "",
+        "## Your answer",
+        "",
+        "`status`: `redone` once the change is committed and the local gate passes, or `needs-human`. `summary`: what you re-implemented.",
+      ].join("\n");
+
+      const result = yield* (yield* Agent).run({
+        cwd: worktree,
+        prompt,
+        sessionId,
+        resumePrompt: Option.none(),
+        outputSchema: Option.some(redoneJsonSchema),
+        adapter: Option.none(),
+      });
+
+      return yield* Schema.decodeUnknownEffect(Redone)(result.output).pipe(
+        Effect.mapError(
+          (invalid) =>
+            new StepFailed({ step: "redo", message: `agent answer: ${invalid.message}` }),
+        ),
+      );
+    }),
+    Redone,
+  );
+
 // Resolves the conflict, after recording a squash- or rebase-merged layer
 // below as already here when there is one. That record is a merge the flow
 // makes (Stack.syncBase), and the agent resolves what it leaves in progress.
@@ -200,7 +353,7 @@ const resolveWithBelow = (conflict: ConflictItem, worktree: string, sessionId: s
 
     for (const done of rounds) {
       if (Option.isSome(done.resolution)) {
-        if (done.resolution.value.status === "needs-human") {
+        if (done.resolution.value.status !== "resolved") {
           return done.resolution.value;
         }
 
@@ -213,6 +366,51 @@ const resolveWithBelow = (conflict: ConflictItem, worktree: string, sessionId: s
     }
 
     return { status: "resolved", summary: summaries.join("\n\n") } satisfies Resolution;
+  });
+
+// Closes a pull request the base already does, and the issue it closes when
+// the base resolved it.
+const supersede = (pr: number, by: string, reason: string, resolvesIssue: boolean) =>
+  Effect.gen(function* () {
+    const github = yield* GitHub;
+    const repo = yield* Repo;
+
+    const pull = yield* github
+      .pullRequest(pr)
+      .pipe(
+        reportAs("supersede-comment"),
+        Effect.catchTag("NotFound", goneAs("supersede-comment")),
+      );
+
+    yield* activity(
+      "supersede-comment",
+      github.comment(pr, `Closing: the base already has this change, in ${by}.\n\n${reason}`),
+    );
+
+    yield* activity(
+      "close-pr",
+      github.request("PATCH", `/repos/${repo.slug}/pulls/${pr}`, Option.some({ state: "closed" })),
+    );
+
+    const issue = PullRequest.closedIssue(pull);
+
+    if (resolvesIssue && Option.isSome(issue)) {
+      yield* activity(
+        "close-issue",
+        github.request(
+          "PATCH",
+          `/repos/${repo.slug}/issues/${issue.value}`,
+          Option.some({ state: "closed", state_reason: "completed" }),
+        ),
+      );
+    }
+
+    const closedIssue = Option.filter(issue, () => resolvesIssue);
+
+    return `#${pr}: closed, as ${by} already has it${Option.match(closedIssue, {
+      onNone: () => "",
+      onSome: (number) => `, and closed #${number} as completed`,
+    })}`;
   });
 
 // What conflict.resolve gives: the agent's account, the session it resolved
@@ -229,7 +427,7 @@ export const resolveConflictsBlocks = {
   "conflict.resolve": defineAtom({
     name: "conflict.resolve",
     about:
-      "Merges the pull request's base into its branch, never by a rebase, and has an agent resolve the conflicts and commit the merge, in a session of the run's own. On a layer of a stack whose layer below squash- or rebase-merged into the base, it first records that layer's commits as already here (merged-below, update-from-base#resolve), so the merge doesn't bring back what the base has since moved or deleted; the agent resolves what that leaves, and with nothing left no agent runs. A conflict in the base before that layer's commits stops the record short, and once the agent commits it the flow merges again (resolve-2). Its prompt is .chernabog/prompts/resolve-conflicts.md, which `chernabog recipes add resolve-conflicts` bakes.",
+      "Merges the pull request's base into its branch, never by a rebase, and has an agent resolve the conflicts and commit the merge, in a session of the run's own. On a layer of a stack whose layer below squash- or rebase-merged into the base, it first records that layer's commits as already here (merged-below, update-from-base#resolve), so the merge doesn't bring back what the base has since moved or deleted; the agent resolves what that leaves, and with nothing left no agent runs. A conflict in the base before that layer's commits stops the record short, and once the agent commits it the flow merges again (resolve-2). Superseded by conflict.decide, which also routes a superseded pull request and redoes a semantic conflict; an answer of either here goes to a person. Its prompt is .chernabog/prompts/resolve-conflicts.md, which `chernabog recipes add resolve-conflicts` bakes.",
     inputKinds: {
       pr: "PullRequestNumber",
       branch: "BranchName: the pull request's, trigger.branch",
@@ -277,11 +475,148 @@ export const resolveConflictsBlocks = {
       "needs-human": (done: { readonly resolution: Resolution }) =>
         Option.liftPredicate(
           { reason: `the merge conflict needs a person:\n\n${done.resolution.summary}` },
-          () => done.resolution.status === "needs-human",
+          () => done.resolution.status !== "resolved",
         ),
     },
     mustRoute: ["needs-human"],
     contributes: { settings: { ...Settings.Rules.fields, ...Settings.LocalGate.fields } },
+  }),
+
+  "conflict.decide": defineAtom({
+    name: "conflict.decide",
+    about:
+      "Merges the pull request's base into its branch, never by a rebase, and has an agent decide what the conflict is: a textual merge it resolves and commits, in a session of the run's own; a pull request the base already does (superseded, routed to conflict.supersede); a semantic conflict, which it redoes (redo: the base merged in keeping its tree, then the pull request's intent made again on top in a fresh session given the original diff and the issue, with a plain push, never a force-push, and never on a branch a person works on); or one whose intent is in question (needs-human, the only way to a person). On a layer of a stack whose layer below squash- or rebase-merged into the base, it first records that layer's commits as already here (merged-below, update-from-base#resolve), so the merge doesn't bring back what the base has since moved or deleted; the agent resolves what that leaves, and with nothing left no agent runs. A conflict in the base before that layer's commits stops the record short, and once the agent commits it the flow merges again (resolve-2). Its prompt is .chernabog/prompts/resolve-conflicts.md, which `chernabog recipes add resolve-conflicts` bakes.",
+    inputKinds: {
+      pr: "PullRequestNumber",
+      branch: "BranchName: the pull request's, trigger.branch",
+      base: "BaseBranch: the pull request's base, the layer below's branch on a layer of a stack, trigger.base",
+      worktree: "WorktreePath: from author.worktree",
+    },
+    outputKinds: {
+      resolution: "what the agent said: status and summary",
+      summary: "which files conflicted and how each was resolved, for conflict.report",
+      session: "the session that resolved the conflict, for change.check and ci.fix",
+      committed: "Committed: proof for branch.push",
+    },
+    outcomeKinds: {
+      "needs-human":
+        "an object: reason, why only a person can settle the conflict, for pr.handToPerson",
+      superseded:
+        "an object: reason, by (the commit or pull request on the base that already does it) and resolvesIssue, for conflict.supersede",
+    },
+    stepNames: ["merged-below", "update-from-base", "resolve", "redo"],
+    before: ["gate.local", "branch.push"],
+    inputs: { pr: "required", branch: "required", base: "required", worktree: "required" },
+    run: (input: {
+      readonly pr: PullRequestNumber;
+      readonly branch: BranchName;
+      readonly base: BaseBranch;
+      readonly worktree: WorktreePath;
+    }) =>
+      Effect.gen(function* () {
+        const run = yield* Run;
+        const sessionId = Implement.sessionIdFor(run.runId, "resolve-conflicts");
+
+        const conflict = { pullRequest: input.pr, headRef: input.branch, baseRef: input.base };
+        const resolved = yield* resolveWithBelow(conflict, input.worktree, sessionId);
+
+        if (resolved.status !== "redo") {
+          return {
+            resolution: resolved,
+            summary: resolved.summary,
+            session: { sessionId: Option.some(sessionId), adapter: Option.none<string>() },
+            committed: new Committed({}),
+          };
+        }
+
+        // A branch a person works on is never rewritten under them.
+
+        const records = yield* Phases.records.pipe(reportAs("redo"));
+
+        const withPerson = Phases.isWithPerson(
+          Phases.recordOf(records, Phases.pullRequestItem(input.pr)),
+        );
+
+        if (withPerson) {
+          const kept: Resolution = {
+            status: "needs-human",
+            summary: `The conflict is semantic, and a person works on this branch, so it isn't redone: ${resolved.summary}`,
+          };
+
+          return {
+            resolution: kept,
+            summary: kept.summary,
+            session: { sessionId: Option.some(sessionId), adapter: Option.none<string>() },
+            committed: new Committed({}),
+          };
+        }
+
+        const redoSession = Implement.sessionIdFor(run.runId, "resolve-conflicts-redo");
+        const redone = yield* redoStep(conflict, input.worktree, redoSession);
+
+        const resolution = Match.value(redone.status).pipe(
+          Match.when("needs-human", (): Resolution => ({
+            status: "needs-human",
+            summary: redone.summary,
+          })),
+          Match.orElse((): Resolution => ({
+            status: "resolved",
+            summary: `The conflict was semantic (${resolved.summary}), so the pull request was made again on top of \`${input.base}\`.\n\n${redone.summary}`,
+          })),
+        );
+
+        return {
+          resolution,
+          summary: resolution.summary,
+          session: { sessionId: Option.some(redoSession), adapter: Option.none<string>() },
+          committed: new Committed({}),
+        };
+      }),
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    outcomes: {
+      "needs-human": (done: { readonly resolution: Resolution }) =>
+        Option.liftPredicate(
+          { reason: `the merge conflict needs a person:\n\n${done.resolution.summary}` },
+          () => done.resolution.status === "needs-human",
+        ),
+      superseded: (done: { readonly resolution: Resolution }) =>
+        Option.liftPredicate(
+          {
+            reason: done.resolution.summary,
+            by: done.resolution.by ?? "the base branch",
+            resolvesIssue: done.resolution.resolvesIssue ?? false,
+          },
+          () => done.resolution.status === "superseded",
+        ),
+    },
+    mustRoute: ["needs-human", "superseded"],
+    contributes: { settings: { ...Settings.Rules.fields, ...Settings.LocalGate.fields } },
+  }),
+
+  "conflict.supersede": defineAtom({
+    name: "conflict.supersede",
+    about:
+      "Closes a pull request whose change the base already has: comments, naming the commit or pull request on the base and why, closes the pull request, and, when the base resolved it, closes the issue it closes as completed.",
+    inputKinds: {
+      pr: "PullRequestNumber",
+      reason: "why the base supersedes it, from conflict.resolve",
+      by: "the commit or pull request on the base that already does it, from conflict.resolve",
+      resolvesIssue: "whether the base resolved the pull request's issue, from conflict.resolve",
+    },
+    outputKinds: "a summary, for `end`'s summary",
+    outcomeKinds: {},
+    stepNames: ["supersede-comment", "close-pr", "close-issue"],
+    inputs: { pr: "required", reason: "required", by: "required", resolvesIssue: "required" },
+    run: (input: {
+      readonly pr: PullRequestNumber;
+      readonly reason: string;
+      readonly by: string;
+      readonly resolvesIssue: boolean;
+    }) => supersede(input.pr, input.by, input.reason, input.resolvesIssue),
+    raises: ["NeedsHuman", "Skip", "StepFailed"],
+    outcomes: {},
+    mustRoute: [],
+    contributes: {},
   }),
 
   "conflict.report": defineAtom({

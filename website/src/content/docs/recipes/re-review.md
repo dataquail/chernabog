@@ -21,10 +21,18 @@ An [organism](/chernabog/flows/documents/): copying it writes `.chernabog/docume
 
 1. `PullRequest.specGuard` — a pull request that changes a behavior spec goes to a person, unreviewed, as in [`review`](/chernabog/recipes/review/).
 1. `Review.latestOwnReview` — the persona's latest review of the pull request, as the pull request's record keeps it: the head it saw, its round and its session. Without one to resume, such as when another reviewer reviewed it last, it reviews afresh, as `review` does. Editing or deleting the review's comment changes nothing here.
-2. `reviewRounds` caps the re-reviews of one pull request, 1 by default: past it, `PullRequest.handToPerson` hands the pull request to a person without reviewing.
+2. `reviewRounds` caps the re-reviews of one pull request, 1 by default: past it, `Review.arbitrate` settles the dead end without reviewing again, as below.
 3. `Review.recheck` — resumes the session of its own review with the change since, and posts its review.
 4. `Review.doneReviewing`, then `PullRequest.comment` — lists which findings are remediated and which are still open.
-5. An approval merges on the automated path, as `review` does: a merge GitHub refuses because the pull request conflicts with its base is left for [`resolve-conflicts`](/chernabog/recipes/resolve-conflicts/), and any other refusal goes to a person. Changes requested again hand the pull request to a person.
+5. An approval merges on the automated path, as `review` does: a merge GitHub refuses because the pull request conflicts with its base is left for [`resolve-conflicts`](/chernabog/recipes/resolve-conflicts/), and any other refusal goes to a person. Changes requested again, after a round of fixes, are a dead end the arbiter settles.
+
+**The arbiter** settles a dead end before a person is asked: a re-review past `reviewRounds`, a review that still asks for changes after a round of fixes, and a review the author disputed (address-review's `decline`, which asks the reviewer to rule). It is a fresh agent session with none of the reviewer's or author's context, run as the reviewer persona, since only it can approve. It reads the diff, the issue, every review and every reply or dispute (its prompt is `.chernabog/prompts/arbiter.md`, or the SDK's own), and rules:
+
+- **approve**: what is left isn't worth another round. It approves, files each finding still worth doing as a follow-up issue labelled `auto:eligible`, and the pull request merges as any approved one does.
+- **revise**: it requests changes with a short, binding list. `address-review` makes them without weighing them, and the next re-review checks only that list, whatever `reviewRounds` says.
+- **person**: it can't decide, and says why in a comment on the pull request. This, with the limit below, is the only path to `auto:needs-human` from these dead ends.
+
+`arbiterRounds` (a setting of the flow, 1 by default) is how many times the arbiter rules on one pull request: once it has, the next dead end goes to a person, with no agent asked. `0` sends every dead end to a person, as before the arbiter. A ruling is recorded as the review it posts: `approved`, or `changes-asked` with the review's record marked as the arbiter's, and the count of rulings rides in the review record of every review after it.
 
 A repo that baked `re-review` before this keeps handing a conflicting approval to a person until it brings the change over: `chernabog recipes diff re-review` shows it.
 
