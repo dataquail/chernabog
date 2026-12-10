@@ -842,7 +842,7 @@ export const makeFake = (
         git.commits += 1;
       }
 
-      const assumed = author.assumes.get(request.cwd);
+      const assumed = Option.fromUndefinedOr(author.assumes.get(request.cwd));
       author.assumes.delete(request.cwd);
 
       return {
@@ -850,7 +850,7 @@ export const makeFake = (
         summary: "Mentioned the change.",
         title: "feat: a change",
         body: "The change.",
-        ...(assumed === undefined ? {} : { assumptions: assumed }),
+        assumptions: Option.getOrElse(assumed, () => ""),
       };
     }
 

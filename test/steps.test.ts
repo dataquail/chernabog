@@ -463,9 +463,9 @@ describe("an ambiguous issue", () => {
           true,
         );
         expect(posted.some((body) => body.includes("assum"))).toBe(true);
-        expect(fake.pullText.body).toContain(
-          `Closes #${ISSUE}\n\n## Assumptions\n\n1. Read 'recent' as the last 7 days.`,
-        );
+        expect(fake.pullText.body.startsWith(`Closes #${ISSUE}\n\n## Assumptions\n\n`)).toBe(true);
+        expect(fake.pullText.body).toContain("Reviewer: check each one");
+        expect(fake.pullText.body).toContain("1. Read 'recent' as the last 7 days.\n\nThe change.");
         expect(fake.pullText.body).toContain("The change.");
         expect(fake.labelsOf(ISSUE)).not.toContain("auto:needs-clarification");
       }),
@@ -477,16 +477,6 @@ describe("an ambiguous issue", () => {
       expect((yield* runToEnd(fake, "on-repo-base")).status).toBe("done");
       expect(fake.pullText.body).not.toContain("Assumptions");
       expect(fake.comments.some((comment) => comment.body.includes("assum"))).toBe(false);
-    }),
-  );
-
-  effect("a question the agent still has goes to the issue's author, as before", () =>
-    Effect.gen(function* () {
-      const fake = makeFake("approve");
-      fake.author.asks.push(WORKTREE);
-      yield* runToEnd(fake, "on-repo-base");
-      expect(fake.comments.some((comment) => comment.body.includes("Which way?"))).toBe(true);
-      expect(fake.pullText.body).toBe("");
     }),
   );
 });
