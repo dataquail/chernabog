@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.23.0](https://github.com/dataquail/chernabog/compare/v0.22.0...v0.23.0) (2026-12-11)
+
+
+### Features
+
+* **cli:** chernabog gc sweeps the worktrees of finished work now ([#926](https://github.com/dataquail/chernabog/issues/926)) ([#934](https://github.com/dataquail/chernabog/issues/934)) ([06ede7b](https://github.com/dataquail/chernabog/commit/06ede7b95cf6f12a8afcbaee8e484312541b3fdc))
+* **recipes:** resolve-conflicts closes superseded pull requests and redoes semantic conflicts ([#923](https://github.com/dataquail/chernabog/issues/923)) ([2c7ecb1](https://github.com/dataquail/chernabog/commit/2c7ecb123f8bbfbed0bc4457f418ea94a8d2605b)), closes [#911](https://github.com/dataquail/chernabog/issues/911)
+* **runs:** the daemon removes the worktrees of finished work ([#926](https://github.com/dataquail/chernabog/issues/926)) ([#933](https://github.com/dataquail/chernabog/issues/933)) ([da1324e](https://github.com/dataquail/chernabog/commit/da1324e7e8596aadde727b1801921619fadcb85c))
+* **runs:** the sweep of finished work removes snapshots nothing runs from ([#926](https://github.com/dataquail/chernabog/issues/926)) ([#935](https://github.com/dataquail/chernabog/issues/935)) ([b94d88f](https://github.com/dataquail/chernabog/commit/b94d88ff02954d22c0c3fc7370c23933f52eb4a3))
+* **sdk:** an arbiter settles review dead ends before a person is asked ([#922](https://github.com/dataquail/chernabog/issues/922)) ([4fde827](https://github.com/dataquail/chernabog/commit/4fde827a7706d335355458617b18085eace1e280))
+* **sdk:** implement proceeds on stated assumptions instead of asking ([#939](https://github.com/dataquail/chernabog/issues/939)) ([d440f0e](https://github.com/dataquail/chernabog/commit/d440f0e16ccdd420bf319dd157c3d581f8756765)), closes [#912](https://github.com/dataquail/chernabog/issues/912)
+* **sdk:** implement's pull requests ship by default, unless the issue is labelled hold ([#917](https://github.com/dataquail/chernabog/issues/917)) ([05d96b2](https://github.com/dataquail/chernabog/commit/05d96b2c4c792b79e6c661086aad18eb909eed8e)), closes [#914](https://github.com/dataquail/chernabog/issues/914)
+* **triage:** person only for what a person alone can do; queue known issues; requeue stranded items ([#938](https://github.com/dataquail/chernabog/issues/938)) ([8b7a094](https://github.com/dataquail/chernabog/commit/8b7a09482f9ed4ccc6fa79952cf67aa89cd00035)), closes [#913](https://github.com/dataquail/chernabog/issues/913)
+* **trust:** trust a new tree automatically when only fromRepo packages changed, through persona-approved merges (opt-in) ([#928](https://github.com/dataquail/chernabog/issues/928)) ([56f40e2](https://github.com/dataquail/chernabog/commit/56f40e23550ad9979c6194a60282815e118ea9f8)), closes [#924](https://github.com/dataquail/chernabog/issues/924)
+
 ## [0.22.0](https://github.com/dataquail/chernabog/compare/v0.21.0...v0.22.0) (2026-12-08)
 
 
