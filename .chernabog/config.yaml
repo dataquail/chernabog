@@ -82,7 +82,18 @@ notes:
 # persona, and re-review when it's asked again. On the automated path (an
 # auto:ship pull request) the approving reviewer merges, so each needs write
 # access to the repo. Unset: the pull request is labelled for a person to review.
-reviewers: [zacharyweidenbach, data-quail]
+reviewers: [zacharyweidenbach, data-quail, app:reviewer]
+
+# The team's GitHub Apps (#477), which CI acts as instead of a person's token.
+# Each App's bot is listed under personas:, the one place that says who the
+# repo's personas are. The people who run flows here on a daemon aren't listed
+# yet: listing them changes who counts as a person to the spec guard.
+apps:
+  author: { id: 5714322, slug: chernabog-author }
+  reviewer: { id: 5714350, slug: chernabog-review }
+personas:
+  - chernabog-author[bot]
+  - chernabog-review[bot]
 
 # Per flow: schedule, concurrency, enabled (the default chernabog enroll
 # offers), agent, runners, assignee and reviewRequested. A reviewer on another agent than the one that wrote the code
@@ -102,6 +113,9 @@ reviewers: [zacharyweidenbach, data-quail]
 # account in machine config.
 flows:
   review:
+    # In CI it acts as the reviewer App, which reviews a pull request with
+    # green CI through its chernabog review check; on a daemon, as before.
+    as: reviewer
     agents: { reviewer: claude }
   re-review:
     agents: { reviewer: claude }
@@ -119,6 +133,14 @@ flows:
 # headless as the default.
 # launcher: orca
 # allowedLaunchers: [orca, tmux, headless]
+
+# Flows that run on GitHub Actions (.github/workflows/chernabog.yml). For now
+# only review, as the reviewer App, and only when a person starts the workflow
+# by hand (workflow_dispatch): its event triggers and sweep are taken out of
+# the generated file until the loop is proven here.
+ci:
+  flows: [review]
+  maxParallel: 1
 
 limits:
   localGateRounds: 2
