@@ -23,7 +23,9 @@ localGate:
   # kernel lets it go if the holder dies. In a sandbox (ADR 24) the gate runs
   # in a container, whose lockf is .chernabog/sandbox/lockf and whose /tmp is
   # its own, so the lock serializes nothing there: sandboxed gates can overlap.
-  - lockf -k /tmp/chernabog-test-gate.lock bun run test
+  # On a GitHub-hosted runner (Ubuntu) there is no lockf, and the job's
+  # runner is its own, so the suite runs there without the lock.
+  - if command -v lockf >/dev/null; then lockf -k /tmp/chernabog-test-gate.lock bun run test; else bun run test; fi
 
 # Decisions the agent must stop for and leave to a person.
 humanOnly:
@@ -112,6 +114,10 @@ personas:
 # author's. Claude for now; moving to Codex is one line each, once Codex has an
 # account in machine config.
 flows:
+  # In CI it acts as the author App, which opens the pull request; on a
+  # daemon, as before.
+  implement:
+    as: author
   review:
     # In CI it acts as the reviewer App, which reviews a pull request with
     # green CI through its chernabog review check; on a daemon, as before.
@@ -135,11 +141,11 @@ flows:
 # allowedLaunchers: [orca, tmux, headless]
 
 # Flows that run on GitHub Actions (.github/workflows/chernabog.yml). For now
-# only review, as the reviewer App, and only when a person starts the workflow
-# by hand (workflow_dispatch): its event triggers and sweep are taken out of
-# the generated file until the loop is proven here.
+# implement, as the author App, and review, as the reviewer App, and only when
+# a person starts the workflow by hand (workflow_dispatch): its event triggers
+# and sweep are taken out of the generated file until the loop is proven here.
 ci:
-  flows: [review]
+  flows: [implement, review]
   maxParallel: 1
 
 limits:

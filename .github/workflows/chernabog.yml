@@ -11,10 +11,12 @@
 # ANTHROPIC_API_KEY: claude would bill it per token.
 
 name: chernabog
-# Started by hand only, while CI's review is proven on this repo: the events
+# Started by hand only, while CI's flows are proven on this repo: the events
 # the flows declare, phase dispatches and the sweep's schedule are taken out
 # of what chernabog wrote, so chernabog doctor reports this file as changed.
-# Write it again with chernabog ci workflow --write to put them back.
+# The run job's Bun step is added by hand too: the action installs no Bun,
+# which this repo's install and local gate need. Write it again with
+# chernabog ci workflow --write to put the events back.
 on:
   workflow_dispatch: {}
 permissions:
@@ -67,6 +69,9 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
           fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.3
       - name: The App's token
         id: app-token
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
@@ -76,7 +81,7 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-issues: write
-          permission-checks: write
+          permission-checks: ${{ matrix.role == 'author' && 'read' || 'write' }}
           permission-actions: read
           permission-statuses: read
       - uses: dataquail/chernabog/action@v0.22.0
