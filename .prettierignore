@@ -32,3 +32,5 @@ test/compiled-organisms/
 .chernabog/flows/resolve-conflicts.ts
 .chernabog/flows/review.ts
 .chernabog/flows/triage.ts
+# Generated: chernabog ci workflow --write writes it, and chernabog doctor checks it.
+.github/workflows/chernabog.yml
