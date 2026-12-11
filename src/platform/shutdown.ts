@@ -91,6 +91,7 @@ export const withShutdownDeadline =
 export type StdinHost = {
   readonly watch: (closed: () => void) => () => void;
   readonly stop: () => void;
+  readonly warn: (line: string) => void;
 };
 
 const processStdin: StdinHost = {
@@ -107,6 +108,7 @@ const processStdin: StdinHost = {
       process.stdin.destroy();
     };
   },
+  warn: processHost.warn,
   // A spoke leads its own process group (ADR 23, decision 1): it stops it
   // all as its hub's stop would, SIGTERM to the group, itself included, and
   // `killGroupOnStop` SIGKILLs what's left on its way out. A process that
@@ -133,6 +135,8 @@ export const stopWhenStdinCloses = (host: StdinHost = processStdin) =>
       return host.watch(() => {
         if (!stopped) {
           stopped = true;
+          // A stop with no word of why is an exit nobody can explain (#831).
+          host.warn("chernabog: stdin closed (its hub went away); stopping as on SIGTERM");
           host.stop();
         }
       });

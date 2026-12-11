@@ -96,8 +96,12 @@ describe("stopWhenStdinCloses", () => {
   const fakeStdin = () => {
     let closed: Array<() => void> = [];
     const stops: Array<string> = [];
+    const said: Array<string> = [];
 
     const host: StdinHost = {
+      warn: (line) => {
+        said.push(line);
+      },
       watch: (listener) => {
         closed.push(listener);
 
@@ -116,7 +120,7 @@ describe("stopWhenStdinCloses", () => {
       }
     };
 
-    return { host, close, stops };
+    return { host, close, stops, said };
   };
 
   effect("stops as on SIGTERM, once, when stdin closes", () => {
@@ -132,6 +136,9 @@ describe("stopWhenStdinCloses", () => {
       );
 
       expect(stdin.stops).toEqual(["SIGTERM"]);
+      expect(stdin.said).toEqual([
+        "chernabog: stdin closed (its hub went away); stopping as on SIGTERM",
+      ]);
     });
   });
 
