@@ -110,7 +110,7 @@ export type RunOptions = {
 };
 
 // The persona a person asked for, which must be one of the repo's, or its only one.
-export const choosePersona = (repo: EffectiveRepo, wanted: Option.Option<string>) =>
+export const choosePersona = (repo: EffectiveRepo, wanted: Option.Option<string>, flow = "") =>
   Effect.gen(function* () {
     const logins = repo.personas.flatMap((own) => Option.toArray(own.persona));
 
@@ -134,8 +134,13 @@ export const choosePersona = (repo: EffectiveRepo, wanted: Option.Option<string>
     }
 
     if (repo.personas.length > 1) {
+      const flowPrefix = Option.match(
+        Option.liftPredicate(flow, (name) => name !== ""),
+        { onNone: () => "", onSome: (name) => `${name} ` },
+      );
+
       return yield* new ConfigError({
-        message: `${repo.settings.name} runs as ${logins.join(", ")}; name one with --as`,
+        message: `${repo.settings.name} runs ${flowPrefix}as ${logins.join(", ")}; name one with --as`,
       });
     }
 
@@ -253,7 +258,7 @@ export const runInForeground = (options: RunOptions) =>
       homePaths((yield* Home).root).engineLock,
       `run ${options.flow} --repo ${repo.settings.name}`,
     );
-    const persona = yield* choosePersona(repo, options.persona);
+    const persona = yield* choosePersona(repo, options.persona, options.flow);
     const contexts = yield* buildPersonaContexts(repo, machine);
 
     const context = yield* yield* Effect.fromOption(servicesFrom(contexts)(persona)).pipe(

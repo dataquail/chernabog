@@ -4,6 +4,7 @@
 import { describeError } from "@chernabog/core";
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
@@ -534,6 +535,11 @@ if (import.meta.main) {
   migrated.pipe(
     Effect.andThen(Command.run(chernabog, { version: VERSION })),
     Effect.catch((error) => fail(`chernabog: ${describeError(error)}`)),
+    // A defect or an interruption that nothing handled would otherwise exit
+    // non-zero with nothing said, as a spoke once did at its park (#831).
+    Effect.catchCause((cause) =>
+      fail(`chernabog: stopped without handling: ${Cause.pretty(cause)}`),
+    ),
     Effect.provide(AppLive),
     // Stopping is bookkeeping; whatever it cuts short resumes at the next start.
     withShutdownDeadline("3 seconds"),

@@ -778,7 +778,19 @@ const followSpoke = (
     const flows = yield* RunFlowsQueries;
 
     for (;;) {
-      const polled = yield* flows.PollExecutionQuery({ runId: over.run.id, executionId, flow });
+      // A poll that fails once the engine has told this process the run
+      // parked doesn't unpark it: the park is what the hub is told (#831).
+      const polled = yield* flows
+        .PollExecutionQuery({ runId: over.run.id, executionId, flow })
+        .pipe(
+          Effect.catchCause((cause) => {
+            if (parked.has(over.run.id)) {
+              return Effect.succeed({ ended: Option.none<never>() });
+            }
+
+            return Effect.failCause(cause);
+          }),
+        );
 
       for (const ended of Option.toArray(polled.ended)) {
         return { kind: "ended", status: ended.status, summary: ended.summary };
