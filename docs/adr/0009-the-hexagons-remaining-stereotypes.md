@@ -2,7 +2,9 @@
 
 Status: accepted, 2026-10-31. Issue #291, part of the architecture cleanup.
 Extends [ADR 1](0001-ddd-use-cases-and-ports.md) and
-[ADR 6](0006-use-cases-become-commands-and-queries.md).
+[ADR 6](0006-use-cases-become-commands-and-queries.md). That a stray file fails
+`bun run lint` is superseded by
+[ADR 26](0026-goodbones-is-the-one-architecture-gate.md).
 
 ## Context
 

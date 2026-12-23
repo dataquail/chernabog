@@ -9,6 +9,8 @@ what was left behind are superseded by [ADR 7](0007-module-gateways.md), and
 [ADR 13](0013-modules-import-and-export.md).
 Specifications, among what was left behind, are adopted by
 [ADR 8](0008-repository-vocabulary-and-specifications.md).
+How goodbones runs, in decision 8, is superseded by
+[ADR 26](0026-goodbones-is-the-one-architecture-gate.md).
 
 ## Context
 

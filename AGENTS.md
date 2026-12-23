@@ -335,7 +335,9 @@ not an npm package: `prepare` in `package.json` names its version, and
 `scripts/install-goodbones.sh`, goodbones' own install script committed
 unchanged, puts it in `node_modules/.bin`. `bun install` runs that; with
 `--ignore-scripts` it doesn't. `goodbones-lsp`, beside it, shows violations in
-an editor.
+an editor. It reads no `.js`, `.jsx`, `.mjs` or `.d.ts` file, no folder named
+`build`, and nothing outside its four roots, so a pass says nothing of those
+(ADR 26).
 
 - **The layout.** `src/modules/<module>/` holds `domain/<aggregate>/`
   (`x.root.ts`, a `Schema.Class` exporting `XRoot`; `x.root-ops.ts`, the
