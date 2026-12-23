@@ -95,8 +95,8 @@ deny:
       @opentui is the TUI's renderer. Only the TUI names it, so the rest of the code stays
       runnable without a terminal.
 
-# Rules about the shape of the whole import graph. Only `bun run
-# lint:architecture` evaluates them; the oxlint plugin compiles and probes them.
+# Rules about the shape of the whole import graph: cycles, orphans and what a
+# file reaches through others.
 graph:
   cycles:
     - name: no-cycles

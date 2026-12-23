@@ -327,10 +327,17 @@ into `.chernabog/documents/` and compiles, and never imports.
 `src/` is moving to use-cases over a domain of aggregates, invoked by inbound
 adapters, with persistence and external systems behind ports (the plan's
 settled decisions are recorded in `docs/adr/`). `architecture.yaml` is the
-policy, and [goodbones](https://dataquail.github.io/goodbones) enforces it: the
-`architecture/*` oxlint rules run in `bun run lint`, one file at a time, and
-`bun run lint:architecture` adds the whole-graph rules (cycles, orphans,
-transitive reach), the coverage floors and the baseline.
+policy, and [goodbones](https://dataquail.github.io/goodbones) enforces it:
+`bun run lint:architecture` checks each file's rules, the whole-graph rules
+(cycles, orphans, transitive reach), the coverage floors and the baseline.
+`bun run lint` knows nothing of the policy. `goodbones` is a released binary,
+not an npm package: `prepare` in `package.json` names its version, and
+`scripts/install-goodbones.sh`, goodbones' own install script committed
+unchanged, puts it in `node_modules/.bin`. `bun install` runs that; with
+`--ignore-scripts` it doesn't. `goodbones-lsp`, beside it, shows violations in
+an editor. It reads no `.js`, `.jsx`, `.mjs` or `.d.ts` file, no folder named
+`build`, and nothing outside its four roots, so a pass says nothing of those
+(ADR 26).
 
 - **The layout.** `src/modules/<module>/` holds `domain/<aggregate>/`
   (`x.root.ts`, a `Schema.Class` exporting `XRoot`; `x.root-ops.ts`, the
@@ -702,12 +709,12 @@ Query.subsetOf(recipesQueryGroup, "ReadTeamConfigQuery")`, named
   left and may only shrink. A change that moves one runs
   `bun run architecture:clear` and commits the ledger with it;
   `bun run architecture:campaigns` shows what's left. Always clear through
-  the script: a bare `architecture objectives clear` walks `packages/`, finds
+  the script: a bare `goodbones objectives clear` walks `packages/`, finds
   no module, and closes every holdout. Never `objectives concede` to make the
   gate pass. A phase no objective can see is `attested: true`, and each
-  sector leaves it by `architecture campaigns attest`, with its reason. To
+  sector leaves it by `goodbones campaigns attest`, with its reason. To
   retire a finished campaign, delete its entry and its ledger.
-- **Every rule carries a probe**, and the plugin refuses to load a rule that
+- **Every rule carries a probe**, and goodbones refuses to load a rule that
   can't fire. To change the policy, edit `architecture.yaml` (the
   `yaml-language-server` schema completes and checks it), plant the violation
   you mean to catch, and see it reported. `bun run architecture:explain <file>`
