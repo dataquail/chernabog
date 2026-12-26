@@ -4,7 +4,8 @@ Status: accepted, 2026-12-23. dataquail/goodbones#291. Supersedes, in decision
 8 of [ADR 1](0001-ddd-use-cases-and-ports.md), how goodbones runs, and the
 consequence of [ADR 9](0009-the-hexagons-remaining-stereotypes.md) that a file
 that drifts from its stereotype fails `bun run lint`. That goodbones enforces
-the layering stands.
+the layering stands. Amended 2026-12-26 for goodbones 0.4.0: JavaScript and
+declaration files are held to the policy again.
 
 ## Context
 
@@ -32,6 +33,10 @@ did. So nothing holds these to the policy any more:
 - **`.js`, `.jsx`, `.mjs` and `.d.ts` files**, even in a folder that admits
   only named files
   ([goodbones#317](https://github.com/dataquail/goodbones/issues/317)).
+  **Amended (goodbones 0.4.0): these are judged again**, as TypeScript is, and
+  so are `.cjs`, `.d.mts` and `.d.cts`. One that a committed `.gitignore`
+  names is still left out, even if git tracks it
+  ([goodbones#335](https://github.com/dataquail/goodbones/issues/335)).
 - **Files in a folder named `build`, `.next` or `storybook-static`**, at any
   depth ([goodbones#330](https://github.com/dataquail/goodbones/issues/330)).
   It skips `dist` and `coverage` too, but git ignores those here, so oxlint
